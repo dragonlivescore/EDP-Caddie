@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, KeyRound, ShieldAlert, UserCheck } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { getPrimaryRole, ROLE_META } from "@/lib/rbac/permissions";
 import type { RoleCode } from "@/types/domain";
@@ -80,20 +81,35 @@ export function LoginClient({
       <div className="flex-1 flex items-start justify-center px-4 pb-12">
         <div className="max-w-5xl w-full grid lg:grid-cols-12 gap-5 sm:gap-6">
           {/* Login Form */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-[#e3e8e2] shadow-sm p-5 sm:p-8">
-            <div className="flex items-center gap-3 mb-5">
-              <div className="w-10 h-10 rounded-xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold shrink-0">
-                EDP
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-[#13221d]">
-                  Đăng nhập Nội bộ
-                </h1>
-                <p className="text-xs text-[#54665f]">
-                  Nhập <strong>Mã số CD</strong> (VD: 01, 03, 78) hoặc <strong>Email</strong>
-                </p>
-              </div>
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
+            <div className="relative h-28 sm:h-32 w-full overflow-hidden bg-[#092c22]">
+              <img
+                src="/images/dragon-golf-course.jpg"
+                alt="Dragon Golf Links"
+                className="w-full h-full object-cover object-center"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#092c22]/80 via-[#092c22]/25 to-transparent" />
+              <span className="absolute top-3 right-3 text-[10px] font-bold tracking-widest uppercase px-2.5 py-1 rounded-full bg-[#062018]/65 backdrop-blur-xs text-[#e7cf96] border border-white/20">
+                DRAGON GOLF LINKS
+              </span>
             </div>
+
+            <div className="p-5 sm:p-8 pt-0 sm:pt-0">
+              <div className="-mt-8 relative z-10 mb-5 flex items-end gap-3.5">
+                <BrandLogo
+                  size="xl"
+                  surface="light"
+                  className="shadow-md border-2 border-white"
+                />
+                <div className="pt-8 min-w-0">
+                  <h1 className="text-xl font-bold text-[#13221d]">
+                    Đăng nhập Nội bộ
+                  </h1>
+                  <p className="text-xs text-[#54665f]">
+                    Nhập <strong>Mã số CD</strong> (VD: 01, 03, 78) hoặc <strong>Email</strong>
+                  </p>
+                </div>
+              </div>
 
             {error && (
               <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
@@ -161,6 +177,7 @@ export function LoginClient({
               <p>
                 • <strong>Assistant</strong>: Đánh dấu Phạt/Nghỉ/Đổi ca toàn bộ phận (ẩn điểm tổng &amp; PII).
               </p>
+            </div>
             </div>
           </div>
 

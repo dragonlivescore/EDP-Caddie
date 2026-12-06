@@ -90,7 +90,15 @@ export default async function AdminDashboardPage({
       </div>
 
       {/* Phase 2 Highlight: Current Month Ops KPIs */}
-      <div className="bg-gradient-to-br from-[#092c22] to-[#0f4c3a] text-white rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+      <div className="relative overflow-hidden bg-gradient-to-br from-[#092c22] to-[#0f4c3a] text-white rounded-2xl p-4 sm:p-5 shadow-sm">
+        <img
+          src="/images/dragon-golf-course.jpg"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover object-center opacity-25 pointer-events-none"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#07241c]/92 via-[#092c22]/84 to-[#0f4c3a]/78 pointer-events-none" />
+        <div className="relative z-10 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#e7cf96]">
@@ -163,10 +171,11 @@ export default async function AdminDashboardPage({
               {stats.opsCurrentMonth.caddiesWithAlert}
               <span className="text-xs font-sans font-normal text-emerald-100/75 ml-1">CD</span>
             </p>
-            <p className="text-[11px] text-emerald-100/75 mt-0.5">
+              <p className="text-[11px] text-emerald-100/75 mt-0.5">
               Vượt ngưỡng cảnh báo tháng
             </p>
           </div>
+        </div>
         </div>
       </div>
 

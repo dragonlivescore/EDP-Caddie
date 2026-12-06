@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { LogoutButton } from "@/components/layout/LogoutButton";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { cn } from "@/lib/utils";
 
 export interface AdminNavItem {
@@ -88,11 +89,9 @@ export function AdminNavShell({
       <header className="lg:hidden sticky top-0 z-30 bg-[#092c22] text-white border-b border-white/10">
         <div className="px-3.5 h-14 flex items-center justify-between gap-2">
           <Link href="/admin" className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#e7cf96] text-[#092c22] font-bold text-xs flex items-center justify-center shrink-0">
-              EDP
-            </div>
+            <BrandLogo size="sm" surface="dark" />
             <div className="min-w-0">
-              <p className="font-bold text-sm leading-tight truncate">EDP Caddie</p>
+              <p className="font-bold text-sm leading-tight truncate">Dragon Golf Links</p>
               <p className="text-[10px] text-[#e7cf96] font-medium truncate">
                 {roleShortLabel} · {userName.split("(")[0].trim()}
               </p>
@@ -121,12 +120,15 @@ export function AdminNavShell({
           />
           <div className="relative z-10 w-80 max-w-[85vw] bg-[#092c22] text-emerald-50 flex flex-col justify-between h-full shadow-2xl overflow-y-auto">
             <div>
-              <div className="px-4 py-4 border-b border-white/10 flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
-                    {roleLabel}
-                  </span>
-                  <p className="text-sm font-bold text-white mt-1.5">{userName}</p>
+              <div className="px-4 py-4 border-b border-white/10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <BrandLogo size="sm" surface="dark" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
+                      {roleLabel}
+                    </span>
+                    <p className="text-sm font-bold text-white mt-1 truncate">{userName}</p>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -228,15 +230,13 @@ export function AdminNavShell({
         <div>
           <div className="px-5 py-5 border-b border-white/10">
             <Link href="/admin" className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#e7cf96] text-[#092c22] font-bold text-sm flex items-center justify-center shadow-xs">
-                EDP
-              </div>
-              <div>
-                <p className="font-bold text-sm text-white leading-tight">
-                  EDP Caddie Admin
+              <BrandLogo size="md" surface="dark" />
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-white leading-tight truncate">
+                  Dragon Golf Links
                 </p>
-                <p className="text-[11px] text-emerald-200/75">
-                  Quản lý Nhân sự Nội bộ · ~200 CD
+                <p className="text-[11px] text-emerald-200/75 truncate">
+                  EDP Caddie · Nội bộ ~200 CD
                 </p>
               </div>
             </Link>

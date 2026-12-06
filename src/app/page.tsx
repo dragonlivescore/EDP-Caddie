@@ -12,6 +12,7 @@ import {
 import { getSessionUser } from "@/lib/auth/session";
 import { canAccessAdminPortal, ROLE_META } from "@/lib/rbac/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 
 export const dynamic = "force-dynamic";
 
@@ -25,15 +26,13 @@ export default async function HomePage() {
       <header className="border-b border-[#e3e8e2] bg-white/95 backdrop-blur sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-sm tracking-tight shadow-xs shrink-0">
-              EDP
-            </div>
+            <BrandLogo size="md" surface="light" />
             <div className="min-w-0">
               <p className="font-bold text-sm text-[#13221d] leading-tight truncate">
-                EDP Caddie Internal
+                Dragon Golf Links
               </p>
               <p className="text-[11px] text-[#54665f] truncate">
-                Quản lý Nhân sự &amp; Phát triển ~200 CD
+                EDP Caddie · Quản lý Nhân sự &amp; Phát triển ~200 CD
               </p>
             </div>
           </div>
@@ -81,8 +80,15 @@ export default async function HomePage() {
 
       {/* Hero Section */}
       <main className="flex-1">
-        <section className="bg-gradient-to-b from-[#092c22] via-[#0f4c3a] to-[#145a44] text-white py-10 sm:py-16">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+        <section className="relative overflow-hidden bg-[#092c22] text-white py-10 sm:py-16">
+          <img
+            src="/images/dragon-golf-course.jpg"
+            alt="Toàn cảnh sân Dragon Golf Links"
+            className="absolute inset-0 w-full h-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#062018]/92 via-[#092c22]/82 to-[#0f4c3a]/68" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#092c22]/85 via-transparent to-transparent" />
+          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6">
             <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-semibold tracking-wide uppercase px-3 py-1 rounded-full bg-white/10 text-[#e7cf96] border border-white/15 mb-4">
               <Award className="w-3.5 h-3.5" />
               v3.0 · Ưu tiên Quản lý Nhân sự Nội bộ &amp; Mobile-First
@@ -122,7 +128,7 @@ export default async function HomePage() {
             </div>
 
             <div className="mt-8 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl">
-              <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 sm:p-4">
+              <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
                 <p className="text-xl sm:text-2xl font-bold font-mono text-[#e7cf96]">
                   01 → 200
                 </p>
@@ -130,7 +136,7 @@ export default async function HomePage() {
                   Định danh nổi bật Mã số CD
                 </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 sm:p-4">
+              <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
                 <p className="text-xl sm:text-2xl font-bold font-mono text-[#e7cf96]">
                   GOM &amp; Master
                 </p>
@@ -138,7 +144,7 @@ export default async function HomePage() {
                   7 vai trò · Hợp nhất HR
                 </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 sm:p-4">
+              <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
                 <p className="text-xl sm:text-2xl font-bold font-mono text-[#e7cf96]">
                   Phase 1–2
                 </p>
@@ -146,7 +152,7 @@ export default async function HomePage() {
                   Hồ sơ + Phạt/Nghỉ/Đổi ca
                 </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 sm:p-4">
+              <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
                 <p className="text-xl sm:text-2xl font-bold font-mono text-[#e7cf96]">
                   Mobile PWA
                 </p>

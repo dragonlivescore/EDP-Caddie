@@ -22,6 +22,7 @@ import {
   getInitials,
 } from "@/lib/utils";
 import { LogoutButton } from "@/components/layout/LogoutButton";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
 
@@ -50,18 +51,15 @@ export default async function MyProfilePage({
       <header className="bg-white border-b border-[#e3e8e2] sticky top-0 z-20">
         <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Link
-              href="/"
-              className="w-9 h-9 rounded-xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-xs shrink-0"
-            >
-              EDP
+            <Link href="/" className="shrink-0">
+              <BrandLogo size="md" surface="light" />
             </Link>
             <div className="min-w-0">
               <p className="text-sm font-bold text-[#13221d] truncate">
                 Hồ sơ Cá nhân CD
               </p>
               <p className="text-[11px] text-[#54665f] truncate">
-                Phạm vi riêng tư (Self-only)
+                Dragon Golf Links · Hồ sơ Cá nhân CD
               </p>
             </div>
           </div>
@@ -104,8 +102,15 @@ export default async function MyProfilePage({
         ) : (
           <>
             {/* Profile Hero Card — Mã số CD nổi bật ĐẦU TIÊN trước Họ tên */}
-            <div className="bg-gradient-to-r from-[#092c22] via-[#0f4c3a] to-[#145a44] text-white rounded-2xl p-5 sm:p-6 shadow-sm">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="relative overflow-hidden bg-gradient-to-r from-[#092c22] via-[#0f4c3a] to-[#145a44] text-white rounded-2xl p-5 sm:p-6 shadow-sm">
+              <img
+                src="/images/dragon-golf-course.jpg"
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-25 pointer-events-none"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#07241c]/92 via-[#0f4c3a]/85 to-[#145a44]/80 pointer-events-none" />
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start sm:items-center gap-3.5 sm:gap-4">
                   <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/15 border border-white/25 text-[#e7cf96] flex items-center justify-center font-bold text-lg sm:text-xl shrink-0">
                     {getInitials(detail.employee.fullName)}

@@ -17,13 +17,13 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "EDP Caddie — Quản lý Nhân sự & Phát triển ~200 CD",
+  title: "Dragon Golf Links — EDP Caddie (~200 CD)",
   description:
-    "Hệ thống quản lý hồ sơ nhân sự theo Mã số CD, theo dõi Phạt – Xin nghỉ – Xin đổi ca và phát triển năng lực nội bộ cho bộ phận Caddie sân golf.",
+    "Hệ thống quản lý hồ sơ nhân sự theo Mã số CD, theo dõi Phạt – Xin nghỉ – Xin đổi ca và phát triển năng lực nội bộ cho bộ phận Caddie tại Dragon Golf Links.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "EDP Caddie",
+    title: "Dragon EDP",
   },
 };
 

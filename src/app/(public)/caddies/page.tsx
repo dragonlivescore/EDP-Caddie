@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, Clock, Lock } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +8,7 @@ export default function PublicCaddiesDeferredPage() {
   return (
     <div className="min-h-screen bg-[#f7f8f5] flex items-center justify-center px-4 py-10">
       <div className="max-w-md w-full bg-white rounded-2xl border border-[#e3e8e2] shadow-sm p-6 sm:p-8 text-center space-y-4">
+        <BrandLogo size="lg" surface="light" className="mx-auto" />
         <div className="w-14 h-14 rounded-2xl bg-[#fbf4e4] text-[#a87e29] flex items-center justify-center mx-auto">
           <Clock className="w-7 h-7" />
         </div>
