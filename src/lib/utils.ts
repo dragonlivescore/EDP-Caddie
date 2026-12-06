@@ -15,6 +15,54 @@ export function normalizeVietnamese(input: string): string {
     .trim();
 }
 
+/**
+ * Chuẩn hóa Mã số CD theo quy ước sân golf:
+ * - 1 chữ số -> thêm tiền tố 0 (VD: 3 -> "03", 003 -> "03")
+ * - 2 chữ số -> giữ nguyên 2 chữ số (VD: 78 -> "78", 078 -> "78")
+ * - 3+ chữ số -> giữ nguyên (VD: 212 -> "212")
+ * Hỗ trợ tự bỏ tiền tố "CD" hoặc "#" nếu người dùng nhập "CD03" / "#3".
+ */
+export function normalizeCdCode(raw: string | number | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+
+  const stripped = trimmed.replace(/^(?:cd|#|\s)+/i, "").trim();
+  if (!stripped) return null;
+
+  if (/^\d+$/.test(stripped)) {
+    const num = Number.parseInt(stripped, 10);
+    if (Number.isNaN(num)) return null;
+    if (num < 10) return String(num).padStart(2, "0");
+    return String(num);
+  }
+
+  return stripped.toUpperCase();
+}
+
+export function sortCdCodeAsc(a: string | null, b: string | null): number {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const na = Number.parseInt(a.replace(/\D/g, ""), 10);
+  const nb = Number.parseInt(b.replace(/\D/g, ""), 10);
+  if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) {
+    return na - nb;
+  }
+  return a.localeCompare(b, "vi");
+}
+
+export function matchesCdCodeExact(cdCode: string | null, query: string): boolean {
+  if (!cdCode) return false;
+  const qNorm = normalizeCdCode(query);
+  return Boolean(qNorm && qNorm === cdCode);
+}
+
+export function formatPenaltyDays(days: number): string {
+  if (Number.isInteger(days)) return `${days} ngày`;
+  return `${String(days).replace(".", ",")} ngày`;
+}
+
 export function calculateExperienceYears(
   hireDateIso: string,
   referenceDate: Date = new Date()
@@ -35,6 +83,10 @@ export function formatExperienceLabel(years: number): string {
 
 export function formatDateVi(iso: string | null | undefined): string {
   if (!iso) return "—";
+  const parts = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (parts) {
+    return `${parts[3]}/${parts[2]}/${parts[1]}`;
+  }
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat("vi-VN", {
@@ -57,21 +109,44 @@ export function formatDateTimeVi(iso: string | null | undefined): string {
   }).format(d);
 }
 
+export function getTodayIsoLocal(reference: Date = new Date()): string {
+  const y = reference.getFullYear();
+  const m = String(reference.getMonth() + 1).padStart(2, "0");
+  const d = String(reference.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function getCurrentMonthKey(reference: Date = new Date()): string {
+  const y = reference.getFullYear();
+  const m = String(reference.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+export function getMonthDateRange(monthKey: string): {
+  fromDate: string;
+  toDate: string;
+} {
+  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const month = match ? Number(match[2]) : now.getMonth() + 1;
+  const lastDay = new Date(year, month, 0).getDate();
+  const mm = String(month).padStart(2, "0");
+  return {
+    fromDate: `${year}-${mm}-01`,
+    toDate: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+export function formatMonthLabelVi(monthKey: string): string {
+  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return monthKey;
+  return `Tháng ${Number(match[2])}/${match[1]}`;
+}
+
 export function getInitials(fullName: string): string {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "CD";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-export function sortBibAsc(a: string | null, b: string | null): number {
-  if (!a && !b) return 0;
-  if (!a) return 1;
-  if (!b) return -1;
-  const na = Number.parseInt(a.replace(/\D/g, ""), 10);
-  const nb = Number.parseInt(b.replace(/\D/g, ""), 10);
-  if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) {
-    return na - nb;
-  }
-  return a.localeCompare(b, "vi");
 }

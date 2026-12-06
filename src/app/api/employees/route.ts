@@ -8,10 +8,12 @@ import {
 import type { CaddieGrade, ContractType, EmploymentStatus } from "@/types/domain";
 
 const CreateEmployeeSchema = z.object({
-  employeeCode: z.string().min(2, "Mã nhân viên tối thiểu 2 ký tự").max(32),
-  bibNumber: z.string().max(16).nullable().optional(),
+  employeeCode: z.string().max(32).optional(),
+  cdCode: z.string().max(16).nullable().optional(),
   fullName: z.string().min(2, "Họ tên không được để trống").max(150),
-  hireDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày vào làm không hợp lệ (YYYY-MM-DD)"),
+  hireDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày vào làm không hợp lệ (YYYY-MM-DD)"),
   teamId: z.string().nullable(),
   positionId: z.string().min(1, "Vui lòng chọn vị trí"),
   contractType: z.enum(["full_time", "part_time"]),
@@ -47,8 +49,10 @@ export async function GET(request: Request) {
   const data = listEmployeesForUser(session, {
     search: searchParams.get("search") || undefined,
     teamId: searchParams.get("teamId") || undefined,
-    contractType: (searchParams.get("contractType") as ContractType | "all") || "all",
-    caddieGrade: (searchParams.get("caddieGrade") as CaddieGrade | "all") || "all",
+    contractType:
+      (searchParams.get("contractType") as ContractType | "all") || "all",
+    caddieGrade:
+      (searchParams.get("caddieGrade") as CaddieGrade | "all") || "all",
     status: (searchParams.get("status") as EmploymentStatus | "all") || "all",
     onlyCaddies: searchParams.get("onlyCaddies") === "true",
   });
@@ -66,6 +70,12 @@ export async function POST(request: Request) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Dữ liệu không hợp lệ" },
+        { status: 400 }
+      );
+    }
+    if (!parsed.data.cdCode?.trim() && !parsed.data.employeeCode?.trim()) {
+      return NextResponse.json(
+        { error: "Vui lòng nhập Mã số CD (VD: 03, 78, 212) hoặc Mã NV." },
         { status: 400 }
       );
     }

@@ -2,30 +2,51 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  canCreateEmployee,
   canEditEmployee,
   canEditPii,
+  canReadOpsForEmployee,
   canViewEmployee,
   canViewPii,
   canViewTotalScore,
+  canVoidOpsRecord,
+  canWriteOpsForEmployee,
   hasPermission,
   sanitizePrivateDetailsForUser,
 } from "@/lib/rbac/permissions";
 import {
   calculateExperienceYears,
+  formatMonthLabelVi,
+  getCurrentMonthKey,
+  getMonthDateRange,
+  getTodayIsoLocal,
+  matchesCdCodeExact,
+  normalizeCdCode,
   normalizeVietnamese,
-  sortBibAsc,
+  sortCdCodeAsc,
 } from "@/lib/utils";
 import type {
+  AttendanceMark,
+  AttendanceMarkType,
+  AttendanceMarkView,
   AuditLogEntry,
   CaddieGrade,
   ContractType,
   Employee,
   EmployeeHistoryEvent,
+  EmployeeOpsQuickSnapshot,
   EmployeePrivateDetails,
   EmployeeViewModel,
   EmploymentStatus,
   HistoryEventType,
   LanguageSkill,
+  OpsAlertThresholds,
+  OpsCaddieSummary,
+  OpsMonthlyTrendPoint,
+  OpsStatisticsResult,
+  OpsTeamBreakdown,
+  PenaltyRecord,
+  PenaltyRecordView,
   Position,
   PublicCaddieCard,
   ReportingLine,
@@ -35,8 +56,10 @@ import type {
   UserAccount,
 } from "@/types/domain";
 import {
+  DEFAULT_ALERT_THRESHOLDS,
   DEMO_PASSWORD,
   generateSandboxDatabase,
+  SANDBOX_SCHEMA_VERSION,
   type SandboxDatabase,
 } from "./seed-200";
 
@@ -48,20 +71,30 @@ const globalStore = globalThis as unknown as {
 };
 
 function loadDb(): SandboxDatabase {
-  if (globalStore.__edpSandboxDb) {
+  if (
+    globalStore.__edpSandboxDb &&
+    globalStore.__edpSandboxDb.version === SANDBOX_SCHEMA_VERSION
+  ) {
     return globalStore.__edpSandboxDb;
   }
   try {
     if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, "utf8");
       const parsed = JSON.parse(raw) as SandboxDatabase;
-      if (parsed && Array.isArray(parsed.employees) && parsed.employees.length > 0) {
+      if (
+        parsed &&
+        parsed.version === SANDBOX_SCHEMA_VERSION &&
+        Array.isArray(parsed.employees) &&
+        parsed.employees.length > 0 &&
+        Array.isArray(parsed.penaltyRecords) &&
+        Array.isArray(parsed.attendanceMarks)
+      ) {
         globalStore.__edpSandboxDb = parsed;
         return parsed;
       }
     }
   } catch {
-    // Fallback to clean seed if corrupted
+    // Fallback to clean v3 seed if corrupted or older schema version
   }
   const fresh = generateSandboxDatabase();
   saveDb(fresh);
@@ -92,8 +125,9 @@ export function resetSandboxDatabase(actor: SessionUser): void {
     entityType: "system",
     entityId: "sandbox",
     oldData: null,
-    newData: { totalCaddies: 200 },
-    reason: "Khôi phục dữ liệu mẫu 200 Caddy về trạng thái ban đầu",
+    newData: { totalCaddies: 200, schemaVersion: SANDBOX_SCHEMA_VERSION },
+    reason:
+      "Khôi phục dữ liệu mẫu v3.0 (GOM Trần Thị Miên, CD Master Nguyễn Hoài Nam, 200 CD & dữ liệu Phạt/Nghỉ/Đổi ca)",
     createdAt: new Date().toISOString(),
   });
   saveDb(fresh);
@@ -128,7 +162,7 @@ export function appendAuditLog(params: {
 }
 
 // =============================================================================
-// Auth Helpers (Local Sandbox)
+// Auth Helpers (Hỗ trợ đăng nhập bằng Mã số CD hoặc Email)
 // =============================================================================
 export function getSandboxUserById(id: string): UserAccount | null {
   const db = loadDb();
@@ -139,24 +173,51 @@ export function listDemoAccountsForLogin() {
   const db = loadDb();
   return db.users
     .filter((u) => u.isActive)
-    .map((u) => ({
-      id: u.id,
-      email: u.email,
-      fullName: u.fullName,
-      roles: u.roles,
-      scopedTeamIds: u.scopedTeamIds,
-    }));
+    .map((u) => {
+      const emp = u.employeeId
+        ? db.employees.find((e) => e.id === u.employeeId)
+        : null;
+      return {
+        id: u.id,
+        email: u.email,
+        fullName: u.fullName,
+        roles: u.roles,
+        scopedTeamIds: u.scopedTeamIds,
+        cdCode: emp?.cdCode ?? null,
+      };
+    });
 }
 
 export function authenticateSandboxUser(
-  email: string,
+  identifier: string,
   password: string
 ): UserAccount | null {
   const db = loadDb();
-  const normalized = email.trim().toLowerCase();
-  const user = db.users.find(
-    (u) => u.email.toLowerCase() === normalized && u.isActive
-  );
+  const trimmed = identifier.trim();
+  const lowered = trimmed.toLowerCase();
+
+  let user: UserAccount | undefined;
+
+  if (trimmed.includes("@")) {
+    user = db.users.find((u) => u.email.toLowerCase() === lowered && u.isActive);
+  } else {
+    // Cho phép đăng nhập bằng Mã số CD (VD: "01", "1", "CD01", "03", "78", "212") hoặc mã NV
+    const normCd = normalizeCdCode(trimmed);
+    const matchedEmp = db.employees.find(
+      (e) =>
+        e.employmentStatus !== "resigned" &&
+        ((normCd && e.cdCode === normCd) ||
+          e.employeeCode.toLowerCase() === lowered)
+    );
+    if (matchedEmp) {
+      user = db.users.find(
+        (u) =>
+          u.isActive &&
+          (u.employeeId === matchedEmp.id || u.id === matchedEmp.userId)
+      );
+    }
+  }
+
   if (!user) return null;
   const expected = user.passwordPlainDemo || DEMO_PASSWORD;
   if (password !== expected) return null;
@@ -169,16 +230,25 @@ export function authenticateSandboxUser(
 // =============================================================================
 // Reference Metadata
 // =============================================================================
-export function getOrgMetadata(): { teams: Team[]; positions: Position[] } {
+export function getOrgMetadata(): {
+  teams: Team[];
+  positions: Position[];
+  careerPathPositions: Position[];
+} {
   const db = loadDb();
+  const sortedPositions = [...db.positions].sort(
+    (a, b) => a.levelOrder - b.levelOrder
+  );
   return {
     teams: [...db.teams],
-    positions: [...db.positions].sort((a, b) => a.levelOrder - b.levelOrder),
+    positions: sortedPositions,
+    // Lộ trình thăng tiến & quy hoạch cán bộ nguồn chỉ dừng đến Caddie Master (không có GOM)
+    careerPathPositions: sortedPositions.filter((p) => p.isInCareerPath),
   };
 }
 
 // =============================================================================
-// Portal 1: Public Safe Caddies (ZERO PII, ZERO internal total score)
+// Portal 3 (Phase 7 — Tạm hoãn): Public Safe View (ZERO PII, ZERO internal score)
 // =============================================================================
 export function listPublicCaddies(): PublicCaddieCard[] {
   const db = loadDb();
@@ -189,23 +259,22 @@ export function listPublicCaddies(): PublicCaddieCard[] {
     .filter(
       (e) =>
         (e.employmentStatus === "active" || e.employmentStatus === "probation") &&
-        e.isPublicListed &&
-        Boolean(e.bibNumber)
+        Boolean(e.cdCode)
     )
-    .sort((a, b) => sortBibAsc(a.bibNumber, b.bibNumber))
+    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode))
     .map((e) => {
       const team = e.teamId ? teamMap.get(e.teamId) : null;
       const pos = posMap.get(e.positionId);
       return {
         id: e.id,
-        bibNumber: e.bibNumber as string,
+        cdCode: e.cdCode as string,
         fullName: e.fullName,
         fullNameNormalized: e.fullNameNormalized,
         avatarUrl: e.avatarUrl,
         experienceYears: calculateExperienceYears(e.hireDate),
         teamCode: team?.code ?? null,
         teamName: team?.name ?? null,
-        positionName: pos?.name ?? "Caddie",
+        positionName: pos?.name ?? "CD",
         caddieGrade: e.caddieGrade,
         languages: e.languages,
         personalityTags: e.personalityTags,
@@ -215,12 +284,71 @@ export function listPublicCaddies(): PublicCaddieCard[] {
 }
 
 // =============================================================================
-// Internal Employee Projections with Strict RBAC + [Q8] Enforcement
+// Internal Employee Projections with Strict RBAC + Current Month Ops Snapshot
 // =============================================================================
+function buildQuickOpsMapForMonth(
+  db: SandboxDatabase,
+  monthKey: string
+): Map<string, EmployeeOpsQuickSnapshot> {
+  const { fromDate, toDate } = getMonthDateRange(monthKey);
+  const thresholds = db.alertThresholds || DEFAULT_ALERT_THRESHOLDS;
+  const map = new Map<string, EmployeeOpsQuickSnapshot>();
+
+  const ensure = (empId: string) => {
+    let cur = map.get(empId);
+    if (!cur) {
+      cur = {
+        penaltyCount: 0,
+        totalPenaltyDays: 0,
+        leaveCount: 0,
+        shiftSwapCount: 0,
+        swapSupportCount: 0,
+        hasAlert: false,
+      };
+      map.set(empId, cur);
+    }
+    return cur;
+  };
+
+  for (const p of db.penaltyRecords) {
+    if (p.isVoided) continue;
+    if (p.incidentDate < fromDate || p.incidentDate > toDate) continue;
+    const item = ensure(p.employeeId);
+    item.penaltyCount += 1;
+    item.totalPenaltyDays = Number((item.totalPenaltyDays + p.penaltyDays).toFixed(1));
+  }
+
+  for (const m of db.attendanceMarks) {
+    if (m.isVoided) continue;
+    if (m.markDate < fromDate || m.markDate > toDate) continue;
+    const item = ensure(m.employeeId);
+    if (m.markType === "leave") {
+      item.leaveCount += 1;
+    } else {
+      item.shiftSwapCount += 1;
+      if (m.swapPartnerEmployeeId) {
+        const partner = ensure(m.swapPartnerEmployeeId);
+        partner.swapSupportCount += 1;
+      }
+    }
+  }
+
+  for (const item of map.values()) {
+    item.hasAlert =
+      item.penaltyCount >= thresholds.penaltyCountPerMonth ||
+      item.totalPenaltyDays >= thresholds.penaltyDaysPerMonth ||
+      item.leaveCount >= thresholds.leaveCountPerMonth ||
+      item.shiftSwapCount >= thresholds.shiftSwapCountPerMonth;
+  }
+
+  return map;
+}
+
 function toViewModel(
   db: SandboxDatabase,
   user: SessionUser,
-  emp: Employee
+  emp: Employee,
+  opsMap?: Map<string, EmployeeOpsQuickSnapshot>
 ): EmployeeViewModel {
   const team = emp.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
   const pos = db.positions.find((p) => p.id === emp.positionId);
@@ -236,13 +364,24 @@ function toViewModel(
   const rawPii = db.privateDetails.find((p) => p.employeeId === emp.id) ?? null;
 
   const { publicSkillRating, ...rest } = emp;
+  const quickOps =
+    opsMap && canReadOpsForEmployee(user, emp)
+      ? opsMap.get(emp.id) ?? {
+          penaltyCount: 0,
+          totalPenaltyDays: 0,
+          leaveCount: 0,
+          shiftSwapCount: 0,
+          swapSupportCount: 0,
+          hasAlert: false,
+        }
+      : undefined;
 
   return {
     ...rest,
     teamCode: team?.code ?? null,
     teamName: team?.name ?? null,
     positionCode: pos?.code ?? "CADDIE_C",
-    positionName: pos?.name ?? "Caddie",
+    positionName: pos?.name ?? "CD",
     directManagerId: manager?.id ?? null,
     directManagerName: manager?.fullName ?? null,
     experienceYears: calculateExperienceYears(emp.hireDate),
@@ -250,7 +389,9 @@ function toViewModel(
     canViewTotalScore: allowScore,
     canViewPii: allowPii,
     canEdit: canEditEmployee(user, emp),
+    canRecordOps: canWriteOpsForEmployee(user, emp),
     privateDetails: sanitizePrivateDetailsForUser(user, emp, rawPii),
+    currentMonthOps: quickOps,
   };
 }
 
@@ -268,12 +409,15 @@ export function listEmployeesForUser(
   filters: EmployeeFilterParams = {}
 ): EmployeeViewModel[] {
   const db = loadDb();
-  const q = filters.search ? normalizeVietnamese(filters.search) : "";
+  const rawSearch = filters.search?.trim() || "";
+  const q = rawSearch ? normalizeVietnamese(rawSearch) : "";
+  const qNormCd = rawSearch ? normalizeCdCode(rawSearch) : null;
+  const opsMap = buildQuickOpsMapForMonth(db, getCurrentMonthKey());
 
   return db.employees
     .filter((emp) => canViewEmployee(user, emp))
     .filter((emp) => {
-      if (filters.onlyCaddies && !emp.bibNumber) return false;
+      if (filters.onlyCaddies && !emp.cdCode) return false;
       if (filters.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
         return false;
       }
@@ -299,17 +443,23 @@ export function listEmployeesForUser(
         return false;
       }
       if (q) {
-        const hay = `${emp.employeeCode} ${emp.bibNumber || ""} ${emp.fullNameNormalized}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hay = `${emp.cdCode || ""} ${emp.employeeCode} ${emp.fullNameNormalized}`.toLowerCase();
+        const cdMatch = qNormCd && emp.cdCode === qNormCd;
+        if (!cdMatch && !hay.includes(q)) return false;
       }
       return true;
     })
     .sort((a, b) => {
-      const bibCmp = sortBibAsc(a.bibNumber, b.bibNumber);
-      if (bibCmp !== 0) return bibCmp;
+      if (rawSearch) {
+        const aExact = matchesCdCodeExact(a.cdCode, rawSearch) ? 0 : 1;
+        const bExact = matchesCdCodeExact(b.cdCode, rawSearch) ? 0 : 1;
+        if (aExact !== bExact) return aExact - bExact;
+      }
+      const cdCmp = sortCdCodeAsc(a.cdCode, b.cdCode);
+      if (cdCmp !== 0) return cdCmp;
       return a.employeeCode.localeCompare(b.employeeCode);
     })
-    .map((emp) => toViewModel(db, user, emp));
+    .map((emp) => toViewModel(db, user, emp, opsMap));
 }
 
 export function getEmployeeDetailForUser(
@@ -337,7 +487,7 @@ export function getEmployeeDetailForUser(
       return {
         ...rl,
         managerName: mgr?.fullName ?? "Chưa phân công",
-        managerCode: mgr?.employeeCode ?? "",
+        managerCode: mgr?.cdCode ? `CD ${mgr.cdCode}` : mgr?.employeeCode ?? "",
       };
     });
 
@@ -345,8 +495,10 @@ export function getEmployeeDetailForUser(
     (rl) => rl.managerEmployeeId === emp.id && !rl.effectiveTo
   ).length;
 
+  const opsMap = buildQuickOpsMapForMonth(db, getCurrentMonthKey());
+
   return {
-    employee: toViewModel(db, user, emp),
+    employee: toViewModel(db, user, emp, opsMap),
     history,
     reportingLines: lines,
     directReportsCount,
@@ -354,8 +506,8 @@ export function getEmployeeDetailForUser(
 }
 
 export interface UpsertEmployeeInput {
-  employeeCode: string;
-  bibNumber?: string | null;
+  employeeCode?: string;
+  cdCode?: string | null;
   fullName: string;
   hireDate: string;
   teamId: string | null;
@@ -384,18 +536,30 @@ export function createEmployeeForUser(
   user: SessionUser,
   input: UpsertEmployeeInput
 ): EmployeeViewModel {
-  if (!hasPermission(user, "employees:write") || user.primaryRole === "caddy_supervisor") {
+  if (!canCreateEmployee(user)) {
     throw new Error("Bạn không có quyền tạo mới hồ sơ nhân sự.");
   }
   const db = loadDb();
-  const code = input.employeeCode.trim().toUpperCase();
-  const bib = input.bibNumber?.trim() || null;
+  const normCd = normalizeCdCode(input.cdCode);
+  const rawEmpCode = input.employeeCode?.trim().toUpperCase();
+  const code =
+    rawEmpCode ||
+    (normCd ? `CD${normCd}` : `NV${Date.now().toString().slice(-5)}`);
 
   if (db.employees.some((e) => e.employeeCode.toUpperCase() === code)) {
     throw new Error(`Mã nhân viên ${code} đã tồn tại trong hệ thống.`);
   }
-  if (bib && db.employees.some((e) => e.bibNumber === bib)) {
-    throw new Error(`Số áo #${bib} đã được gán cho nhân viên khác.`);
+  // Chỉ kiểm tra trùng Mã số CD trong nhóm CHƯA nghỉ việc để hỗ trợ tái sử dụng mã số an toàn
+  if (
+    normCd &&
+    input.employmentStatus !== "resigned" &&
+    db.employees.some(
+      (e) => e.employmentStatus !== "resigned" && e.cdCode === normCd
+    )
+  ) {
+    throw new Error(
+      `Mã số CD ${normCd} đang được gán cho một CD khác còn làm việc.`
+    );
   }
 
   const now = new Date().toISOString();
@@ -406,7 +570,7 @@ export function createEmployeeForUser(
     id: newId,
     userId: null,
     employeeCode: code,
-    bibNumber: bib,
+    cdCode: normCd,
     fullName: input.fullName.trim(),
     fullNameNormalized: normalizeVietnamese(input.fullName),
     avatarUrl: null,
@@ -425,7 +589,7 @@ export function createEmployeeForUser(
     certificatesSummary: [],
     publicSkillRating: null,
     publicSkillStars: null,
-    isPublicListed: input.isPublicListed ?? Boolean(bib),
+    isPublicListed: input.isPublicListed ?? false,
     createdAt: now,
     updatedAt: now,
   };
@@ -447,7 +611,6 @@ export function createEmployeeForUser(
     updatedAt: now,
   });
 
-  // Auto-link reporting_lines to Tổ trưởng of selected team
   if (emp.teamId) {
     const team = db.teams.find((t) => t.id === emp.teamId);
     if (team?.leadEmployeeId && team.leadEmployeeId !== emp.id) {
@@ -468,10 +631,11 @@ export function createEmployeeForUser(
     employeeId: emp.id,
     eventType: "hire",
     eventDate: emp.hireDate,
-    title: "Tạo mới hồ sơ nhân sự",
-    description: `Tiếp nhận ${emp.fullName} (${emp.employeeCode}) — ${emp.contractType === "full_time" ? "Full-time" : "Part-time"}`,
+    title: "Tạo mới hồ sơ nhân sự CD",
+    description: `Tiếp nhận ${emp.cdCode ? `Mã số CD ${emp.cdCode} — ` : ""}${emp.fullName} (${emp.contractType === "full_time" ? "Full-time" : "Part-time"})`,
     oldValue: null,
     newValue: {
+      cdCode: emp.cdCode,
       teamId: emp.teamId,
       positionId: emp.positionId,
       caddieGrade: emp.caddieGrade,
@@ -490,8 +654,13 @@ export function createEmployeeForUser(
     entityType: "employee",
     entityId: emp.id,
     oldData: null,
-    newData: { employeeCode: emp.employeeCode, bibNumber: emp.bibNumber, fullName: emp.fullName, teamId: emp.teamId },
-    reason: "Tạo mới hồ sơ nhân sự",
+    newData: {
+      cdCode: emp.cdCode,
+      employeeCode: emp.employeeCode,
+      fullName: emp.fullName,
+      teamId: emp.teamId,
+    },
+    reason: "Tạo mới hồ sơ nhân sự CD",
   });
 
   return toViewModel(db, user, emp);
@@ -507,29 +676,44 @@ export function updateEmployeeForUser(
   const emp = db.employees.find((e) => e.id === employeeId);
   if (!emp) throw new Error("Không tìm thấy hồ sơ nhân viên.");
   if (!canEditEmployee(user, emp)) {
-    throw new Error("Bạn không có quyền chỉnh sửa hồ sơ này (hoặc vi phạm nguyên tắc không tự sửa hồ sơ bản thân).");
+    throw new Error(
+      "Bạn không có quyền chỉnh sửa hồ sơ này (hoặc vi phạm nguyên tắc không tự sửa hồ sơ bản thân)."
+    );
   }
 
-  const nextCode = input.employeeCode ? input.employeeCode.trim().toUpperCase() : emp.employeeCode;
-  const nextBib = input.bibNumber !== undefined ? input.bibNumber?.trim() || null : emp.bibNumber;
+  const nextCode = input.employeeCode
+    ? input.employeeCode.trim().toUpperCase()
+    : emp.employeeCode;
+  const nextCdCode =
+    input.cdCode !== undefined ? normalizeCdCode(input.cdCode) : emp.cdCode;
+  const nextStatus = input.employmentStatus ?? emp.employmentStatus;
 
   if (
     nextCode !== emp.employeeCode &&
-    db.employees.some((e) => e.id !== emp.id && e.employeeCode.toUpperCase() === nextCode)
+    db.employees.some(
+      (e) => e.id !== emp.id && e.employeeCode.toUpperCase() === nextCode
+    )
   ) {
     throw new Error(`Mã nhân viên ${nextCode} đã tồn tại.`);
   }
   if (
-    nextBib &&
-    nextBib !== emp.bibNumber &&
-    db.employees.some((e) => e.id !== emp.id && e.bibNumber === nextBib)
+    nextCdCode &&
+    nextStatus !== "resigned" &&
+    db.employees.some(
+      (e) =>
+        e.id !== emp.id &&
+        e.employmentStatus !== "resigned" &&
+        e.cdCode === nextCdCode
+    )
   ) {
-    throw new Error(`Số áo #${nextBib} đã thuộc về nhân viên khác.`);
+    throw new Error(
+      `Mã số CD ${nextCdCode} đang thuộc về một nhân viên khác còn làm việc.`
+    );
   }
 
   const beforeSnapshot = {
     employeeCode: emp.employeeCode,
-    bibNumber: emp.bibNumber,
+    cdCode: emp.cdCode,
     fullName: emp.fullName,
     teamId: emp.teamId,
     positionId: emp.positionId,
@@ -539,7 +723,7 @@ export function updateEmployeeForUser(
   };
 
   const now = new Date().toISOString();
-  const today = now.slice(0, 10);
+  const today = getTodayIsoLocal();
 
   const pushHistory = (
     eventType: HistoryEventType,
@@ -562,6 +746,15 @@ export function updateEmployeeForUser(
     });
   };
 
+  if (nextCdCode !== emp.cdCode) {
+    pushHistory(
+      "cd_code_change",
+      `Thay đổi Mã số CD: ${emp.cdCode ?? "Trống"} → ${nextCdCode ?? "Trống"}`,
+      { cdCode: emp.cdCode },
+      { cdCode: nextCdCode }
+    );
+  }
+
   if (input.teamId !== undefined && input.teamId !== emp.teamId) {
     const oldTeam = db.teams.find((t) => t.id === emp.teamId)?.name || "Chưa gán";
     const newTeam = db.teams.find((t) => t.id === input.teamId)?.name || "Chưa gán";
@@ -573,7 +766,6 @@ export function updateEmployeeForUser(
     );
     emp.teamId = input.teamId;
 
-    // Close old primary supervisor line & open new line (no overwrite!)
     db.reportingLines.forEach((rl) => {
       if (rl.employeeId === emp.id && rl.isPrimary && !rl.effectiveTo) {
         rl.effectiveTo = today;
@@ -608,7 +800,7 @@ export function updateEmployeeForUser(
   if (input.caddieGrade !== undefined && input.caddieGrade !== emp.caddieGrade) {
     pushHistory(
       "grade_change",
-      `Thay đổi hạng Caddie: ${emp.caddieGrade ?? "—"} → ${input.caddieGrade ?? "—"}`,
+      `Thay đổi hạng CD: ${emp.caddieGrade ?? "—"} → ${input.caddieGrade ?? "—"}`,
       { caddieGrade: emp.caddieGrade },
       { caddieGrade: input.caddieGrade }
     );
@@ -636,7 +828,7 @@ export function updateEmployeeForUser(
   }
 
   emp.employeeCode = nextCode;
-  emp.bibNumber = nextBib;
+  emp.cdCode = nextCdCode;
   if (input.fullName !== undefined) {
     emp.fullName = input.fullName.trim();
     emp.fullNameNormalized = normalizeVietnamese(emp.fullName);
@@ -648,7 +840,6 @@ export function updateEmployeeForUser(
   if (input.isPublicListed !== undefined) emp.isPublicListed = input.isPublicListed;
   emp.updatedAt = now;
 
-  // Update PII ONLY if caller has employee_pii:write
   if (input.privateDetails && canEditPii(user)) {
     let pii = db.privateDetails.find((p) => p.employeeId === emp.id);
     if (!pii) {
@@ -681,7 +872,7 @@ export function updateEmployeeForUser(
     oldData: beforeSnapshot,
     newData: {
       employeeCode: emp.employeeCode,
-      bibNumber: emp.bibNumber,
+      cdCode: emp.cdCode,
       fullName: emp.fullName,
       teamId: emp.teamId,
       positionId: emp.positionId,
@@ -735,11 +926,546 @@ export function addEmployeeHistoryEventForUser(
     entityType: "employee_history",
     entityId: event.id,
     oldData: null,
-    newData: { employeeId: emp.id, eventType: event.eventType, title: event.title },
+    newData: { employeeId: emp.id, cdCode: emp.cdCode, eventType: event.eventType, title: event.title },
     reason: payload.description || null,
   });
 
   return event;
+}
+
+// =============================================================================
+// Phase 2: Ghi nhận Phạt, Đánh dấu Xin nghỉ & Xin đổi ca + Thống kê Thời gian
+// =============================================================================
+function toPenaltyView(
+  db: SandboxDatabase,
+  user: SessionUser,
+  record: PenaltyRecord
+): PenaltyRecordView {
+  const emp = db.employees.find((e) => e.id === record.employeeId);
+  const team = emp?.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
+  return {
+    ...record,
+    employeeName: emp?.fullName ?? "Không xác định",
+    employeeCdCode: emp?.cdCode ?? record.cdCodeSnapshot,
+    teamCode: team?.code ?? null,
+    teamName: team?.name ?? null,
+    canVoid:
+      !record.isVoided &&
+      Boolean(emp && canVoidOpsRecord(user, record, emp)),
+  };
+}
+
+function toAttendanceMarkView(
+  db: SandboxDatabase,
+  user: SessionUser,
+  mark: AttendanceMark
+): AttendanceMarkView {
+  const emp = db.employees.find((e) => e.id === mark.employeeId);
+  const team = emp?.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
+  const partner = mark.swapPartnerEmployeeId
+    ? db.employees.find((e) => e.id === mark.swapPartnerEmployeeId)
+    : null;
+  return {
+    ...mark,
+    employeeName: emp?.fullName ?? "Không xác định",
+    employeeCdCode: emp?.cdCode ?? mark.cdCodeSnapshot,
+    teamCode: team?.code ?? null,
+    teamName: team?.name ?? null,
+    swapPartnerName: partner?.fullName ?? null,
+    swapPartnerCdCode: partner?.cdCode ?? mark.swapPartnerCdCodeSnapshot,
+    canVoid:
+      !mark.isVoided &&
+      Boolean(emp && canVoidOpsRecord(user, mark, emp)),
+  };
+}
+
+export function recordPenaltyForUser(
+  user: SessionUser,
+  input: {
+    employeeId: string;
+    incidentDate: string;
+    violationContent: string;
+    penaltyDays: number;
+    notes?: string | null;
+  }
+): PenaltyRecordView {
+  const db = loadDb();
+  const emp = db.employees.find((e) => e.id === input.employeeId);
+  if (!emp) throw new Error("Không tìm thấy hồ sơ CD.");
+  if (!canWriteOpsForEmployee(user, emp)) {
+    throw new Error(
+      "Bạn không có quyền ghi nhận phạt cho CD này (chỉ Tổ trưởng đúng tổ, Caddie Assistant, CD Master hoặc GOM)."
+    );
+  }
+  const content = input.violationContent.trim();
+  if (content.length < 3) {
+    throw new Error("Nội dung lỗi tối thiểu 3 ký tự.");
+  }
+  if (Number.isNaN(input.penaltyDays) || input.penaltyDays < 0 || input.penaltyDays > 365) {
+    throw new Error("Số ngày bị phạt không hợp lệ (từ 0 đến 365 ngày).");
+  }
+
+  const now = new Date().toISOString();
+  const record: PenaltyRecord = {
+    id: crypto.randomUUID(),
+    employeeId: emp.id,
+    cdCodeSnapshot: emp.cdCode,
+    incidentDate: input.incidentDate,
+    violationContent: content,
+    penaltyDays: Math.round(input.penaltyDays * 10) / 10,
+    notes: input.notes?.trim() || null,
+    recordedBy: user.id,
+    recordedByName: user.fullName,
+    recordedByRole: user.primaryRole,
+    isVoided: false,
+    voidReason: null,
+    voidedBy: null,
+    voidedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.penaltyRecords.unshift(record);
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action: "RECORD_PENALTY",
+    entityType: "penalty_record",
+    entityId: record.id,
+    oldData: null,
+    newData: {
+      employeeId: emp.id,
+      cdCode: emp.cdCode,
+      employeeName: emp.fullName,
+      incidentDate: record.incidentDate,
+      violationContent: record.violationContent,
+      penaltyDays: record.penaltyDays,
+    },
+    reason: `Ghi nhận phạt CD ${emp.cdCode ?? emp.employeeCode} (${record.penaltyDays} ngày): ${record.violationContent}`,
+  });
+
+  return toPenaltyView(db, user, record);
+}
+
+export function recordAttendanceMarkForUser(
+  user: SessionUser,
+  input: {
+    employeeId: string;
+    markType: AttendanceMarkType;
+    markDate: string;
+    swapPartnerEmployeeId?: string | null;
+    note?: string | null;
+  }
+): AttendanceMarkView {
+  const db = loadDb();
+  const emp = db.employees.find((e) => e.id === input.employeeId);
+  if (!emp) throw new Error("Không tìm thấy hồ sơ CD.");
+  if (!canWriteOpsForEmployee(user, emp)) {
+    throw new Error(
+      "Bạn không có quyền đánh dấu xin nghỉ / đổi ca cho CD này."
+    );
+  }
+
+  let partnerEmp: Employee | null = null;
+  if (input.markType === "shift_swap" && input.swapPartnerEmployeeId) {
+    if (input.swapPartnerEmployeeId === emp.id) {
+      throw new Error("CD đổi ca cùng không được trùng với chính CD xin đổi ca.");
+    }
+    partnerEmp =
+      db.employees.find((e) => e.id === input.swapPartnerEmployeeId) ?? null;
+    if (!partnerEmp) {
+      throw new Error("Không tìm thấy CD đổi ca cùng.");
+    }
+  }
+
+  const now = new Date().toISOString();
+  const mark: AttendanceMark = {
+    id: crypto.randomUUID(),
+    employeeId: emp.id,
+    cdCodeSnapshot: emp.cdCode,
+    markType: input.markType,
+    markDate: input.markDate,
+    swapPartnerEmployeeId:
+      input.markType === "shift_swap" ? partnerEmp?.id ?? null : null,
+    swapPartnerCdCodeSnapshot:
+      input.markType === "shift_swap" ? partnerEmp?.cdCode ?? null : null,
+    note: input.note?.trim() || null,
+    recordedBy: user.id,
+    recordedByName: user.fullName,
+    recordedByRole: user.primaryRole,
+    isVoided: false,
+    voidReason: null,
+    voidedBy: null,
+    voidedAt: null,
+    createdAt: now,
+  };
+
+  db.attendanceMarks.unshift(mark);
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action: input.markType === "leave" ? "MARK_LEAVE" : "MARK_SHIFT_SWAP",
+    entityType: "attendance_mark",
+    entityId: mark.id,
+    oldData: null,
+    newData: {
+      employeeId: emp.id,
+      cdCode: emp.cdCode,
+      employeeName: emp.fullName,
+      markType: mark.markType,
+      markDate: mark.markDate,
+      swapPartnerCdCode: partnerEmp?.cdCode ?? null,
+      note: mark.note,
+    },
+    reason:
+      input.markType === "leave"
+        ? `Đánh dấu xin nghỉ CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`
+        : `Đánh dấu xin đổi ca CD ${emp.cdCode ?? emp.employeeCode}${partnerEmp?.cdCode ? ` ↔ CD ${partnerEmp.cdCode}` : ""} ngày ${mark.markDate}`,
+  });
+
+  return toAttendanceMarkView(db, user, mark);
+}
+
+export function voidOpsRecordForUser(
+  user: SessionUser,
+  input: {
+    kind: "penalty" | "attendance";
+    recordId: string;
+    reason: string;
+  }
+): void {
+  const reason = input.reason.trim();
+  if (reason.length < 3) {
+    throw new Error("Vui lòng nhập lý do hủy bản ghi (tối thiểu 3 ký tự).");
+  }
+
+  const db = loadDb();
+  const now = new Date().toISOString();
+
+  if (input.kind === "penalty") {
+    const rec = db.penaltyRecords.find((p) => p.id === input.recordId);
+    if (!rec) throw new Error("Không tìm thấy bản ghi phạt.");
+    if (rec.isVoided) throw new Error("Bản ghi này đã được hủy trước đó.");
+    const emp = db.employees.find((e) => e.id === rec.employeeId);
+    if (!emp || !canVoidOpsRecord(user, rec, emp)) {
+      throw new Error("Bạn không có quyền hủy bản ghi phạt này.");
+    }
+    rec.isVoided = true;
+    rec.voidReason = reason;
+    rec.voidedBy = user.id;
+    rec.voidedAt = now;
+    rec.updatedAt = now;
+    saveDb(db);
+
+    appendAuditLog({
+      actor: user,
+      action: "VOID_PENALTY",
+      entityType: "penalty_record",
+      entityId: rec.id,
+      oldData: {
+        cdCode: rec.cdCodeSnapshot,
+        incidentDate: rec.incidentDate,
+        penaltyDays: rec.penaltyDays,
+        violationContent: rec.violationContent,
+      },
+      newData: { isVoided: true, voidReason: reason },
+      reason,
+    });
+    return;
+  }
+
+  const mark = db.attendanceMarks.find((m) => m.id === input.recordId);
+  if (!mark) throw new Error("Không tìm thấy bản ghi đánh dấu.");
+  if (mark.isVoided) throw new Error("Bản ghi này đã được hủy trước đó.");
+  const emp = db.employees.find((e) => e.id === mark.employeeId);
+  if (!emp || !canVoidOpsRecord(user, mark, emp)) {
+    throw new Error("Bạn không có quyền hủy đánh dấu này.");
+  }
+  mark.isVoided = true;
+  mark.voidReason = reason;
+  mark.voidedBy = user.id;
+  mark.voidedAt = now;
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action: "VOID_ATTENDANCE_MARK",
+    entityType: "attendance_mark",
+    entityId: mark.id,
+    oldData: {
+      cdCode: mark.cdCodeSnapshot,
+      markType: mark.markType,
+      markDate: mark.markDate,
+    },
+    newData: { isVoided: true, voidReason: reason },
+    reason,
+  });
+}
+
+function getLastNMonthsEndingAt(endMonthKey: string, count: number): string[] {
+  const match = endMonthKey.match(/^(\d{4})-(\d{2})$/);
+  const baseYear = match ? Number(match[1]) : new Date().getFullYear();
+  const baseMonth = match ? Number(match[2]) : new Date().getMonth() + 1;
+  const result: string[] = [];
+  for (let offset = count - 1; offset >= 0; offset--) {
+    const d = new Date(baseYear, baseMonth - 1 - offset, 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    result.push(`${y}-${m}`);
+  }
+  return result;
+}
+
+export interface OpsStatsFilterParams {
+  month?: string; // YYYY-MM
+  fromDate?: string; // YYYY-MM-DD
+  toDate?: string; // YYYY-MM-DD
+  teamId?: string;
+  employeeId?: string;
+  search?: string;
+  includeVoided?: boolean;
+}
+
+export function getOpsStatisticsForUser(
+  user: SessionUser,
+  filters: OpsStatsFilterParams = {}
+): OpsStatisticsResult {
+  const db = loadDb();
+  const thresholds: OpsAlertThresholds =
+    db.alertThresholds || DEFAULT_ALERT_THRESHOLDS;
+
+  let fromDate: string;
+  let toDate: string;
+
+  if (filters.fromDate && filters.toDate) {
+    fromDate = filters.fromDate <= filters.toDate ? filters.fromDate : filters.toDate;
+    toDate = filters.fromDate <= filters.toDate ? filters.toDate : filters.fromDate;
+  } else {
+    const range = getMonthDateRange(filters.month || getCurrentMonthKey());
+    fromDate = range.fromDate;
+    toDate = range.toDate;
+  }
+
+  // Tính hệ số số tháng để cảnh báo ngưỡng mềm vẫn hợp lý khi xem quý / năm
+  const startMs = new Date(`${fromDate}T00:00:00Z`).getTime();
+  const endMs = new Date(`${toDate}T00:00:00Z`).getTime();
+  const daysSpan = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+  const monthsScale = daysSpan <= 35 ? 1 : Math.max(1, Math.round(daysSpan / 30));
+
+  const rawSearch = filters.search?.trim() || "";
+  const q = rawSearch ? normalizeVietnamese(rawSearch) : "";
+  const qNormCd = rawSearch ? normalizeCdCode(rawSearch) : null;
+
+  const visibleCaddies = db.employees
+    .filter((emp) => canReadOpsForEmployee(user, emp))
+    .filter((emp) => {
+      if (filters.employeeId) return emp.id === filters.employeeId;
+      if (!emp.cdCode) return false;
+      if (filters.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
+        return false;
+      }
+      if (q) {
+        const hay = `${emp.cdCode || ""} ${emp.employeeCode} ${emp.fullNameNormalized}`.toLowerCase();
+        const cdMatch = qNormCd && emp.cdCode === qNormCd;
+        if (!cdMatch && !hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode));
+
+  const visibleIds = new Set(visibleCaddies.map((e) => e.id));
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+
+  const summaryMap = new Map<string, OpsCaddieSummary>();
+  for (const emp of visibleCaddies) {
+    const team = emp.teamId ? teamMap.get(emp.teamId) : null;
+    summaryMap.set(emp.id, {
+      employeeId: emp.id,
+      cdCode: emp.cdCode,
+      employeeCode: emp.employeeCode,
+      fullName: emp.fullName,
+      teamId: emp.teamId,
+      teamCode: team?.code ?? null,
+      teamName: team?.name ?? null,
+      caddieGrade: emp.caddieGrade,
+      employmentStatus: emp.employmentStatus,
+      penaltyCount: 0,
+      totalPenaltyDays: 0,
+      leaveCount: 0,
+      shiftSwapCount: 0,
+      swapSupportCount: 0,
+      alerts: [],
+      hasAlert: false,
+    });
+  }
+
+  const penaltiesInRange: PenaltyRecordView[] = [];
+  for (const p of db.penaltyRecords) {
+    if (!visibleIds.has(p.employeeId)) continue;
+    if (p.incidentDate < fromDate || p.incidentDate > toDate) continue;
+    if (!filters.includeVoided && p.isVoided) continue;
+
+    penaltiesInRange.push(toPenaltyView(db, user, p));
+
+    if (!p.isVoided) {
+      const s = summaryMap.get(p.employeeId);
+      if (s) {
+        s.penaltyCount += 1;
+        s.totalPenaltyDays = Number((s.totalPenaltyDays + p.penaltyDays).toFixed(1));
+      }
+    }
+  }
+  penaltiesInRange.sort(
+    (a, b) =>
+      b.incidentDate.localeCompare(a.incidentDate) ||
+      b.createdAt.localeCompare(a.createdAt)
+  );
+
+  const marksInRange: AttendanceMarkView[] = [];
+  for (const m of db.attendanceMarks) {
+    const primaryVisible = visibleIds.has(m.employeeId);
+    const partnerVisible = Boolean(
+      m.swapPartnerEmployeeId && visibleIds.has(m.swapPartnerEmployeeId)
+    );
+    if (!primaryVisible && !partnerVisible) continue;
+    if (m.markDate < fromDate || m.markDate > toDate) continue;
+    if (!filters.includeVoided && m.isVoided) continue;
+
+    if (primaryVisible || (filters.employeeId && partnerVisible)) {
+      marksInRange.push(toAttendanceMarkView(db, user, m));
+    }
+
+    if (!m.isVoided) {
+      if (primaryVisible) {
+        const s = summaryMap.get(m.employeeId);
+        if (s) {
+          if (m.markType === "leave") s.leaveCount += 1;
+          else s.shiftSwapCount += 1;
+        }
+      }
+      if (m.markType === "shift_swap" && partnerVisible && m.swapPartnerEmployeeId) {
+        const partnerSum = summaryMap.get(m.swapPartnerEmployeeId);
+        if (partnerSum) {
+          partnerSum.swapSupportCount += 1;
+        }
+      }
+    }
+  }
+  marksInRange.sort(
+    (a, b) =>
+      b.markDate.localeCompare(a.markDate) || b.createdAt.localeCompare(a.createdAt)
+  );
+
+  // Soft Alert evaluation
+  const byCaddie = Array.from(summaryMap.values()).map((s) => {
+    const alerts: string[] = [];
+    if (s.penaltyCount >= thresholds.penaltyCountPerMonth * monthsScale) {
+      alerts.push(`Phạt ${s.penaltyCount} lần`);
+    }
+    if (s.totalPenaltyDays >= thresholds.penaltyDaysPerMonth * monthsScale) {
+      alerts.push(`Phạt ${s.totalPenaltyDays} ngày`);
+    }
+    if (s.leaveCount >= thresholds.leaveCountPerMonth * monthsScale) {
+      alerts.push(`Nghỉ ${s.leaveCount} lần`);
+    }
+    if (s.shiftSwapCount >= thresholds.shiftSwapCountPerMonth * monthsScale) {
+      alerts.push(`Đổi ca ${s.shiftSwapCount} lần`);
+    }
+    return {
+      ...s,
+      alerts,
+      hasAlert: alerts.length > 0,
+    };
+  });
+
+  // Team Breakdown (Tổ 1–4)
+  const squadTeams = db.teams.filter((t) => t.teamType === "caddie_squad");
+  const byTeam: OpsTeamBreakdown[] = squadTeams
+    .map((team) => {
+      const members = byCaddie.filter((c) => c.teamId === team.id);
+      return {
+        teamId: team.id,
+        teamCode: team.code,
+        teamName: team.name,
+        caddieCount: members.length,
+        penaltyCount: members.reduce((a, c) => a + c.penaltyCount, 0),
+        totalPenaltyDays: Number(
+          members.reduce((a, c) => a + c.totalPenaltyDays, 0).toFixed(1)
+        ),
+        leaveCount: members.reduce((a, c) => a + c.leaveCount, 0),
+        shiftSwapCount: members.reduce((a, c) => a + c.shiftSwapCount, 0),
+        swapSupportCount: members.reduce((a, c) => a + c.swapSupportCount, 0),
+        alertCaddieCount: members.filter((c) => c.hasAlert).length,
+      };
+    })
+    .filter((t) => t.caddieCount > 0);
+
+  // 6-Month Trend ending at toDate's month (for visible caddies)
+  const trendMonths = getLastNMonthsEndingAt(toDate.slice(0, 7), 6);
+  const monthlyTrend: OpsMonthlyTrendPoint[] = trendMonths.map((mk) => {
+    const r = getMonthDateRange(mk);
+    let penaltyCount = 0;
+    let totalPenaltyDays = 0;
+    let leaveCount = 0;
+    let shiftSwapCount = 0;
+
+    for (const p of db.penaltyRecords) {
+      if (p.isVoided || !visibleIds.has(p.employeeId)) continue;
+      if (p.incidentDate >= r.fromDate && p.incidentDate <= r.toDate) {
+        penaltyCount += 1;
+        totalPenaltyDays += p.penaltyDays;
+      }
+    }
+    for (const m of db.attendanceMarks) {
+      if (m.isVoided || !visibleIds.has(m.employeeId)) continue;
+      if (m.markDate >= r.fromDate && m.markDate <= r.toDate) {
+        if (m.markType === "leave") leaveCount += 1;
+        else shiftSwapCount += 1;
+      }
+    }
+
+    return {
+      month: mk,
+      label: formatMonthLabelVi(mk).replace("Tháng ", "T"),
+      penaltyCount,
+      totalPenaltyDays: Number(totalPenaltyDays.toFixed(1)),
+      leaveCount,
+      shiftSwapCount,
+    };
+  });
+
+  const totals = {
+    caddiesInScope: byCaddie.length,
+    caddiesWithActivity: byCaddie.filter(
+      (c) =>
+        c.penaltyCount > 0 ||
+        c.leaveCount > 0 ||
+        c.shiftSwapCount > 0 ||
+        c.swapSupportCount > 0
+    ).length,
+    caddiesWithAlert: byCaddie.filter((c) => c.hasAlert).length,
+    penaltyCount: byCaddie.reduce((a, c) => a + c.penaltyCount, 0),
+    totalPenaltyDays: Number(
+      byCaddie.reduce((a, c) => a + c.totalPenaltyDays, 0).toFixed(1)
+    ),
+    leaveCount: byCaddie.reduce((a, c) => a + c.leaveCount, 0),
+    shiftSwapCount: byCaddie.reduce((a, c) => a + c.shiftSwapCount, 0),
+    swapSupportCount: byCaddie.reduce((a, c) => a + c.swapSupportCount, 0),
+  };
+
+  return {
+    fromDate,
+    toDate,
+    thresholds,
+    totals,
+    byCaddie,
+    byTeam,
+    monthlyTrend,
+    penalties: penaltiesInRange,
+    attendanceMarks: marksInRange,
+  };
 }
 
 // =============================================================================
@@ -748,7 +1474,7 @@ export function addEmployeeHistoryEventForUser(
 export interface ValidatedExcelEmployeeRow {
   rowNumber: number;
   employeeCode: string;
-  bibNumber: string | null;
+  cdCode: string | null;
   fullName: string;
   hireDate: string;
   teamId: string | null;
@@ -779,17 +1505,23 @@ export function bulkImportEmployeesForUser(
 
   for (const row of rows) {
     const existing = db.employees.find(
-      (e) => e.employeeCode.toUpperCase() === row.employeeCode.toUpperCase()
+      (e) =>
+        e.employeeCode.toUpperCase() === row.employeeCode.toUpperCase() ||
+        (row.cdCode &&
+          e.employmentStatus !== "resigned" &&
+          e.cdCode === row.cdCode)
     );
     if (existing) {
       if (mode === "insert_only") {
-        throw new Error(`Dòng ${row.rowNumber}: Mã nhân viên ${row.employeeCode} đã tồn tại.`);
+        throw new Error(
+          `Dòng ${row.rowNumber}: Mã số CD ${row.cdCode ?? row.employeeCode} đã tồn tại.`
+        );
       }
       updateEmployeeForUser(
         user,
         existing.id,
         {
-          bibNumber: row.bibNumber,
+          cdCode: row.cdCode,
           fullName: row.fullName,
           hireDate: row.hireDate,
           teamId: row.teamId,
@@ -812,7 +1544,7 @@ export function bulkImportEmployeesForUser(
     } else {
       createEmployeeForUser(user, {
         employeeCode: row.employeeCode,
-        bibNumber: row.bibNumber,
+        cdCode: row.cdCode,
         fullName: row.fullName,
         hireDate: row.hireDate,
         teamId: row.teamId,
@@ -840,7 +1572,7 @@ export function bulkImportEmployeesForUser(
     entityId: "bulk",
     oldData: null,
     newData: { mode, inserted, updated, totalRows: rows.length },
-    reason: `Import Excel danh sách nhân sự (${inserted} thêm mới, ${updated} cập nhật)`,
+    reason: `Import Excel danh sách CD (${inserted} thêm mới, ${updated} cập nhật)`,
   });
 
   return { inserted, updated };
@@ -849,7 +1581,9 @@ export function bulkImportEmployeesForUser(
 // =============================================================================
 // User & Role Management + Audit Logs
 // =============================================================================
-export function listUsersForAdmin(user: SessionUser): Omit<UserAccount, "passwordPlainDemo">[] {
+export function listUsersForAdmin(
+  user: SessionUser
+): Omit<UserAccount, "passwordPlainDemo">[] {
   if (!hasPermission(user, "users:manage") && !hasPermission(user, "audit_logs:read")) {
     throw new Error("FORBIDDEN");
   }
@@ -935,11 +1669,26 @@ export function listAuditLogsForUser(
 
 export function getAdminDashboardStats(user: SessionUser) {
   const employees = listEmployeesForUser(user, { onlyCaddies: false });
-  const caddies = employees.filter((e) => Boolean(e.bibNumber));
+  const caddies = employees.filter((e) => Boolean(e.cdCode));
   const activeCaddies = caddies.filter((e) => e.employmentStatus === "active").length;
   const probationCaddies = caddies.filter((e) => e.employmentStatus === "probation").length;
   const fullTime = caddies.filter((e) => e.contractType === "full_time").length;
   const partTime = caddies.filter((e) => e.contractType === "part_time").length;
+
+  const currentMonth = getCurrentMonthKey();
+  const today = getTodayIsoLocal();
+  const opsStats = getOpsStatisticsForUser(user, { month: currentMonth });
+  const opsTeamMap = new Map(opsStats.byTeam.map((t) => [t.teamCode, t]));
+
+  const todayPenalties = opsStats.penalties.filter(
+    (p) => !p.isVoided && p.incidentDate === today
+  ).length;
+  const todayLeaves = opsStats.attendanceMarks.filter(
+    (m) => !m.isVoided && m.markType === "leave" && m.markDate === today
+  ).length;
+  const todaySwaps = opsStats.attendanceMarks.filter(
+    (m) => !m.isVoided && m.markType === "shift_swap" && m.markDate === today
+  ).length;
 
   const byTeam = ["T1", "T2", "T3", "T4"].map((code) => {
     const members = caddies.filter((c) => c.teamCode === code);
@@ -953,6 +1702,7 @@ export function getAdminDashboardStats(user: SessionUser) {
             ).toFixed(2)
           )
         : null;
+    const opsTeam = opsTeamMap.get(code);
     return {
       code,
       name: `Tổ ${code.slice(1)}`,
@@ -963,6 +1713,10 @@ export function getAdminDashboardStats(user: SessionUser) {
       fullTime: members.filter((m) => m.contractType === "full_time").length,
       partTime: members.filter((m) => m.contractType === "part_time").length,
       avgScore,
+      penaltyCount: opsTeam?.penaltyCount ?? 0,
+      totalPenaltyDays: opsTeam?.totalPenaltyDays ?? 0,
+      leaveCount: opsTeam?.leaveCount ?? 0,
+      shiftSwapCount: opsTeam?.shiftSwapCount ?? 0,
     };
   });
 
@@ -970,6 +1724,16 @@ export function getAdminDashboardStats(user: SessionUser) {
     grade: g,
     count: caddies.filter((c) => c.caddieGrade === g).length,
   }));
+
+  const topAlertCaddies = opsStats.byCaddie
+    .filter((c) => c.hasAlert)
+    .sort(
+      (a, b) =>
+        b.totalPenaltyDays - a.totalPenaltyDays ||
+        b.penaltyCount - a.penaltyCount ||
+        b.leaveCount + b.shiftSwapCount - (a.leaveCount + a.shiftSwapCount)
+    )
+    .slice(0, 6);
 
   const db = loadDb();
   return {
@@ -981,6 +1745,15 @@ export function getAdminDashboardStats(user: SessionUser) {
     partTime,
     byTeam,
     byGrade,
+    opsCurrentMonth: {
+      monthKey: currentMonth,
+      monthLabel: formatMonthLabelVi(currentMonth),
+      ...opsStats.totals,
+      todayPenalties,
+      todayLeaves,
+      todaySwaps,
+    },
+    topAlertCaddies,
     recentAuditCount: hasPermission(user, "audit_logs:read") ? db.auditLogs.length : null,
   };
 }

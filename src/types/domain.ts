@@ -1,10 +1,10 @@
 export type RoleCode =
-  | "system_admin"
-  | "caddy_manager"
+  | "gom"
+  | "caddy_master"
   | "caddy_supervisor"
-  | "caddy_trainer"
   | "caddy_assistant"
-  | "hr"
+  | "caddy_trainer"
+  | "system_admin"
   | "caddy_employee";
 
 export type PermissionCode =
@@ -16,7 +16,9 @@ export type PermissionCode =
   | "employee_pii:write"
   | "employee_history:read"
   | "employee_history:write"
-  | "qr:verify"
+  | "ops_records:read"
+  | "ops_records:write"
+  | "ops_records:void"
   | "assessment_total_score:read"
   | "talent_9box:read"
   | "users:manage"
@@ -32,16 +34,18 @@ export type TeamType =
   | "trainer_squad"
   | "assistant_squad"
   | "management";
-export type CareerTrack = "specialist" | "training" | "management";
+export type CareerTrack = "specialist" | "training" | "management" | "executive";
 
 export type RelationshipType =
   | "direct_supervisor"
   | "assigned_trainer"
   | "caddie_master"
+  | "gom"
   | "team_coordinator";
 
 export type HistoryEventType =
   | "hire"
+  | "cd_code_change"
   | "position_change"
   | "grade_change"
   | "team_change"
@@ -82,6 +86,8 @@ export interface Position {
   track: CareerTrack;
   levelOrder: number;
   isKeySuccessionRole: boolean;
+  /** Trần Career Path & Cán bộ nguồn chỉ đến Caddie Master (GOM = false) */
+  isInCareerPath: boolean;
   description?: string;
 }
 
@@ -89,7 +95,8 @@ export interface Employee {
   id: string;
   userId: string | null;
   employeeCode: string;
-  bibNumber: string | null;
+  /** Mã số CD chuẩn hóa: 1 số thêm 0 (03), 2 số (78), 3 số (212). Tách biệt UUID để tái sử dụng an toàn. */
+  cdCode: string | null;
   fullName: string;
   fullNameNormalized: string;
   avatarUrl: string | null;
@@ -106,7 +113,7 @@ export interface Employee {
   certificatesSummary: string[];
   /** Official approved EDP total score (1.00 - 5.00), subject to [Q8] RBAC */
   publicSkillRating: number | null;
-  /** Public 1.0 - 5.0 stars synced from approved EDP cycle; null = chưa có kỳ đánh giá */
+  /** Public 1.0 - 5.0 stars synced from approved EDP cycle (Phase 7) */
   publicSkillStars: number | null;
   isPublicListed: boolean;
   createdAt: string;
@@ -176,7 +183,7 @@ export interface UserAccount {
   isActive: boolean;
   lastLoginAt: string | null;
   createdAt: string;
-  /** Demo sandbox password hash (never exposed to client) */
+  /** Demo sandbox password (never exposed to client) */
   passwordPlainDemo?: string;
 }
 
@@ -191,6 +198,146 @@ export interface SessionUser {
   mode: "supabase" | "sandbox";
 }
 
+// =============================================================================
+// Phase 2: Phạt (Vi phạm theo số ngày), Đánh dấu Xin nghỉ & Xin đổi ca
+// =============================================================================
+export type AttendanceMarkType = "leave" | "shift_swap";
+
+export interface PenaltyRecord {
+  id: string;
+  employeeId: string;
+  cdCodeSnapshot: string | null;
+  incidentDate: string; // YYYY-MM-DD (Ngày mắc lỗi)
+  violationContent: string; // Nội dung lỗi
+  penaltyDays: number; // Số ngày bị phạt (VD: 0.5, 1, 2, 3, 5; 0 nếu nhắc nhở)
+  notes: string | null;
+  recordedBy: string | null;
+  recordedByName: string;
+  recordedByRole: RoleCode | "system";
+  isVoided: boolean;
+  voidReason: string | null;
+  voidedBy: string | null;
+  voidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AttendanceMark {
+  id: string;
+  employeeId: string;
+  cdCodeSnapshot: string | null;
+  markType: AttendanceMarkType; // "leave" (Xin nghỉ) | "shift_swap" (Xin đổi ca)
+  markDate: string; // YYYY-MM-DD
+  /** Tùy chọn khi shift_swap: CD đổi cùng (thống kê riêng là "Hỗ trợ đổi ca") */
+  swapPartnerEmployeeId: string | null;
+  swapPartnerCdCodeSnapshot: string | null;
+  note: string | null;
+  recordedBy: string | null;
+  recordedByName: string;
+  recordedByRole: RoleCode | "system";
+  isVoided: boolean;
+  voidReason: string | null;
+  voidedBy: string | null;
+  voidedAt: string | null;
+  createdAt: string;
+}
+
+export interface PenaltyRecordView extends PenaltyRecord {
+  employeeName: string;
+  employeeCdCode: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  canVoid: boolean;
+}
+
+export interface AttendanceMarkView extends AttendanceMark {
+  employeeName: string;
+  employeeCdCode: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  swapPartnerName: string | null;
+  swapPartnerCdCode: string | null;
+  canVoid: boolean;
+}
+
+export interface OpsAlertThresholds {
+  penaltyCountPerMonth: number;
+  penaltyDaysPerMonth: number;
+  leaveCountPerMonth: number;
+  shiftSwapCountPerMonth: number;
+}
+
+export interface OpsCaddieSummary {
+  employeeId: string;
+  cdCode: string | null;
+  employeeCode: string;
+  fullName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  caddieGrade: CaddieGrade | null;
+  employmentStatus: EmploymentStatus;
+  penaltyCount: number;
+  totalPenaltyDays: number;
+  leaveCount: number;
+  shiftSwapCount: number;
+  swapSupportCount: number;
+  alerts: string[];
+  hasAlert: boolean;
+}
+
+export interface OpsTeamBreakdown {
+  teamId: string;
+  teamCode: string;
+  teamName: string;
+  caddieCount: number;
+  penaltyCount: number;
+  totalPenaltyDays: number;
+  leaveCount: number;
+  shiftSwapCount: number;
+  swapSupportCount: number;
+  alertCaddieCount: number;
+}
+
+export interface OpsMonthlyTrendPoint {
+  month: string; // YYYY-MM
+  label: string; // T12/2026
+  penaltyCount: number;
+  totalPenaltyDays: number;
+  leaveCount: number;
+  shiftSwapCount: number;
+}
+
+export interface OpsStatisticsResult {
+  fromDate: string;
+  toDate: string;
+  thresholds: OpsAlertThresholds;
+  totals: {
+    caddiesInScope: number;
+    caddiesWithActivity: number;
+    caddiesWithAlert: number;
+    penaltyCount: number;
+    totalPenaltyDays: number;
+    leaveCount: number;
+    shiftSwapCount: number;
+    swapSupportCount: number;
+  };
+  byCaddie: OpsCaddieSummary[];
+  byTeam: OpsTeamBreakdown[];
+  monthlyTrend: OpsMonthlyTrendPoint[];
+  penalties: PenaltyRecordView[];
+  attendanceMarks: AttendanceMarkView[];
+}
+
+export interface EmployeeOpsQuickSnapshot {
+  penaltyCount: number;
+  totalPenaltyDays: number;
+  leaveCount: number;
+  shiftSwapCount: number;
+  swapSupportCount: number;
+  hasAlert: boolean;
+}
+
 export interface EmployeeViewModel extends Omit<Employee, "publicSkillRating"> {
   teamCode: string | null;
   teamName: string | null;
@@ -199,17 +346,20 @@ export interface EmployeeViewModel extends Omit<Employee, "publicSkillRating"> {
   directManagerId: string | null;
   directManagerName: string | null;
   experienceYears: number;
-  /** Visible ONLY to Caddie Master, Tổ trưởng (own team), and Self (published) per [Q8] */
+  /** Visible ONLY to GOM, Caddie Master, Tổ trưởng (own team), and Self (published) per [Q8] */
   edpTotalScore: number | null;
   canViewTotalScore: boolean;
   canViewPii: boolean;
   canEdit: boolean;
+  canRecordOps: boolean;
   privateDetails: Partial<EmployeePrivateDetails> | null;
+  /** Thống kê nhanh tháng hiện tại (Phạt / Nghỉ / Đổi ca) */
+  currentMonthOps?: EmployeeOpsQuickSnapshot;
 }
 
 export interface PublicCaddieCard {
   id: string;
-  bibNumber: string;
+  cdCode: string;
   fullName: string;
   fullNameNormalized: string;
   avatarUrl: string | null;

@@ -20,40 +20,48 @@ export default async function AdminAuditLogsPage({
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
             Kiểm toán &amp; Truy vết Bất biến
           </p>
-          <h1 className="text-2xl font-bold text-[#13221d] mt-0.5 flex items-center gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5 flex items-center gap-2">
             <ScrollText className="w-6 h-6 text-[#0f4c3a]" />
             Nhật ký Thao tác Hệ thống (Audit Log)
           </h1>
           <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-            Chỉ System Admin và Caddie Master được xem; bảng `audit_logs` được khóa append-only (cấm sửa/xóa ở tầng DB).
+            Chỉ <strong>GOM (Trần Thị Miên)</strong>,{" "}
+            <strong>Caddie Master (Nguyễn Hoài Nam)</strong> và{" "}
+            <strong>System Admin</strong> được xem; bảng `audit_logs` khóa append-only (cấm sửa/xóa).
           </p>
         </div>
 
         <span className="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-50 text-emerald-900 border border-emerald-200 px-3 py-1.5 rounded-full self-start sm:self-center">
           <ShieldCheck className="w-3.5 h-3.5" />
-          Append-only · {logs.length} bản ghi gần nhất
+          Append-only · {logs.length} bản ghi
         </span>
       </div>
 
       {/* Filter Form */}
-      <form className="bg-white rounded-2xl border border-[#e3e8e2] p-4 flex flex-wrap gap-3 text-xs">
+      <form className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5 sm:p-4 flex flex-col sm:flex-row flex-wrap gap-2.5 text-xs">
         <input
           name="q"
           defaultValue={params.q || ""}
-          placeholder="Tìm theo email người thao tác, hành động, lý do..."
-          className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-[#d6ddd5]"
+          placeholder="Tìm theo email người thao tác, hành động, Mã số CD, lý do..."
+          className="flex-1 min-w-[200px] px-3 py-2.5 sm:py-2 rounded-xl border border-[#d6ddd5]"
         />
         <select
           name="action"
           defaultValue={params.action || "all"}
-          className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white"
+          className="px-3 py-2.5 sm:py-2 rounded-xl border border-[#d6ddd5] bg-white"
         >
           <option value="all">Tất cả hành động</option>
+          <option value="RECORD_PENALTY">RECORD_PENALTY (Ghi phạt)</option>
+          <option value="MARK_LEAVE">MARK_LEAVE (Đánh dấu nghỉ)</option>
+          <option value="MARK_SHIFT_SWAP">MARK_SHIFT_SWAP (Đánh dấu đổi ca)</option>
+          <option value="VOID_PENALTY">VOID_PENALTY (Hủy phạt nhầm)</option>
+          <option value="VOID_ATTENDANCE_MARK">VOID_ATTENDANCE_MARK (Hủy đánh dấu nhầm)</option>
+          <option value="EXPORT_EXCEL_OPS">EXPORT_EXCEL_OPS (Xuất Excel Phạt/Nghỉ)</option>
           <option value="LOGIN">LOGIN</option>
           <option value="CREATE_EMPLOYEE">CREATE_EMPLOYEE</option>
           <option value="UPDATE_EMPLOYEE">UPDATE_EMPLOYEE</option>
@@ -64,14 +72,39 @@ export default async function AdminAuditLogsPage({
         </select>
         <button
           type="submit"
-          className="px-4 py-2 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer"
+          className="px-4 py-2.5 sm:py-2 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer"
         >
           Lọc nhật ký
         </button>
       </form>
 
-      {/* Logs Table */}
-      <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
+      {/* Mobile Cards */}
+      <div className="md:hidden space-y-2.5">
+        {logs.map((log) => (
+          <div
+            key={log.id}
+            className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5 text-xs space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#0f4c3a]/10 text-[#0f4c3a]">
+                {log.action}
+              </span>
+              <span className="font-mono text-[10px] text-[#54665f]">
+                {formatDateTimeVi(log.createdAt)}
+              </span>
+            </div>
+            {log.reason && (
+              <p className="font-semibold text-[#13221d]">{log.reason}</p>
+            )}
+            <p className="text-[11px] text-[#54665f]">
+              {log.actorEmailSnapshot} ({log.actorRoleSnapshot})
+            </p>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="bg-[#f7f8f5] border-b border-[#e3e8e2] text-[#54665f]">

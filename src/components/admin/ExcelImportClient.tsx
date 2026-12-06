@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   Upload,
 } from "lucide-react";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import type { ExcelImportPreview } from "@/lib/excel/employees-excel";
 
 export function ExcelImportClient() {
@@ -67,14 +68,14 @@ export function ExcelImportClient() {
   return (
     <div className="space-y-5">
       {/* Step 1: Download Template & Upload */}
-      <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm space-y-5">
+      <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6 shadow-sm space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#eef1ed]">
           <div>
             <h2 className="text-base font-bold text-[#13221d]">
-              Bước 1: Tải file Excel mẫu chuẩn (Tổ 1–4 · Full-time/Part-time · Hạng A/B/C)
+              Bước 1: Tải file Excel mẫu chuẩn (Mã số CD đứng đầu: 03, 78, 212)
             </h2>
             <p className="text-xs text-[#54665f] mt-0.5">
-              File mẫu có sẵn tiêu đề chuẩn tiếng Việt, 3 dòng minh họa và trang Hướng dẫn nhập liệu.
+              Cột đầu tiên là Mã số CD (tự thêm 0 trước 1 chữ số), hỗ trợ Tổ 1–4, Full-time/Part-time, Hạng A/B/C.
             </p>
           </div>
           <a
@@ -89,15 +90,15 @@ export function ExcelImportClient() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#13221d] mb-2">
-              Bước 2: Chọn file danh sách nhân sự để kiểm tra trùng mã
+              Bước 2: Chọn file danh sách CD để kiểm tra trùng Mã số CD
             </label>
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#cdd6cc] hover:border-[#0f4c3a] rounded-2xl p-6 cursor-pointer bg-[#f7f8f5]/70 transition">
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#cdd6cc] hover:border-[#0f4c3a] rounded-2xl p-6 cursor-pointer bg-[#f7f8f5]/70 transition text-center">
               <FileSpreadsheet className="w-8 h-8 text-[#0f4c3a] mb-2" />
               <span className="text-sm font-semibold text-[#13221d]">
                 {file ? file.name : "Bấm chọn file .xlsx hoặc .csv"}
               </span>
               <span className="text-xs text-[#54665f] mt-0.5">
-                Hệ thống kiểm tra tự động trùng Mã NV, trùng Số áo, Tổ 1–4, Hạng A/B/C &amp; ngày vào làm
+                Tự chuẩn hóa Mã số CD (3 → 03, 78 → 78, 212 → 212) và kiểm tra trùng mã đang hoạt động
               </span>
               <input
                 type="file"
@@ -115,7 +116,7 @@ export function ExcelImportClient() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="radio"
@@ -134,7 +135,7 @@ export function ExcelImportClient() {
                   onChange={() => setMode("upsert")}
                   className="accent-[#0f4c3a]"
                 />
-                <span>Thêm mới &amp; Cập nhật theo Mã NV</span>
+                <span>Thêm mới &amp; Cập nhật theo Mã số CD</span>
               </label>
             </div>
 
@@ -186,7 +187,7 @@ export function ExcelImportClient() {
             href="/admin/employees"
             className="font-semibold text-[#0f4c3a] underline"
           >
-            Xem danh sách hồ sơ →
+            Xem danh bạ CD →
           </Link>
         </div>
       )}
@@ -194,7 +195,7 @@ export function ExcelImportClient() {
       {/* Preview Table */}
       {preview && (
         <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-[#eef1ed] flex flex-wrap items-center justify-between gap-3">
+          <div className="px-5 sm:px-6 py-4 border-b border-[#eef1ed] flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-[#13221d]">
               Kết quả kiểm tra từng dòng ({preview.totalRows} dòng)
             </h3>
@@ -216,9 +217,9 @@ export function ExcelImportClient() {
               <thead className="bg-[#f7f8f5] border-b border-[#e3e8e2] sticky top-0">
                 <tr>
                   <th className="px-4 py-2.5">Dòng</th>
-                  <th className="px-4 py-2.5">Mã NV</th>
-                  <th className="px-4 py-2.5">Số áo</th>
+                  <th className="px-4 py-2.5">Mã số CD</th>
                   <th className="px-4 py-2.5">Họ và tên</th>
+                  <th className="px-4 py-2.5">Mã NV</th>
                   <th className="px-4 py-2.5">Trạng thái</th>
                   <th className="px-4 py-2.5">Chi tiết kiểm tra</th>
                 </tr>
@@ -227,13 +228,17 @@ export function ExcelImportClient() {
                 {preview.rows.map((r) => (
                   <tr key={r.rowNumber}>
                     <td className="px-4 py-2.5 font-mono">#{r.rowNumber}</td>
-                    <td className="px-4 py-2.5 font-mono font-semibold">
+                    <td className="px-4 py-2.5">
+                      <CdCodeBadge
+                        code={r.cdCode}
+                        fallbackLabel="—"
+                        size="sm"
+                      />
+                    </td>
+                    <td className="px-4 py-2.5 font-semibold">{r.fullName}</td>
+                    <td className="px-4 py-2.5 font-mono text-[#54665f]">
                       {r.employeeCode}
                     </td>
-                    <td className="px-4 py-2.5 font-mono">
-                      {r.bibNumber ? `#${r.bibNumber}` : "—"}
-                    </td>
-                    <td className="px-4 py-2.5 font-medium">{r.fullName}</td>
                     <td className="px-4 py-2.5">
                       {r.status === "valid_insert" && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">

@@ -8,14 +8,19 @@ import {
 
 const UpdateEmployeeSchema = z.object({
   employeeCode: z.string().min(2).max(32).optional(),
-  bibNumber: z.string().max(16).nullable().optional(),
+  cdCode: z.string().max(16).nullable().optional(),
   fullName: z.string().min(2).max(150).optional(),
-  hireDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  hireDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
   teamId: z.string().nullable().optional(),
   positionId: z.string().optional(),
   contractType: z.enum(["full_time", "part_time"]).optional(),
   caddieGrade: z.enum(["A", "B", "C"]).nullable().optional(),
-  employmentStatus: z.enum(["active", "probation", "on_leave", "resigned"]).optional(),
+  employmentStatus: z
+    .enum(["active", "probation", "on_leave", "resigned"])
+    .optional(),
   educationLevel: z.string().nullable().optional(),
   languages: z
     .array(z.object({ code: z.string(), label: z.string(), level: z.string() }))
@@ -71,7 +76,10 @@ export async function PATCH(
     const parsed = UpdateEmployeeSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Dữ liệu cập nhật không hợp lệ" },
+        {
+          error:
+            parsed.error.issues[0]?.message || "Dữ liệu cập nhật không hợp lệ",
+        },
         { status: 400 }
       );
     }

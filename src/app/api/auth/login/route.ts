@@ -13,7 +13,9 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const LoginSchema = z.object({
-  email: z.string().email("Email không hợp lệ"),
+  // Hỗ trợ đăng nhập bằng Mã số CD (VD: 01, 03, 78, 212) hoặc Email
+  identifier: z.string().min(1, "Vui lòng nhập Mã số CD hoặc Email").optional(),
+  email: z.string().optional(),
   password: z.string().min(1, "Vui lòng nhập mật khẩu"),
 });
 
@@ -23,35 +25,52 @@ export async function POST(request: Request) {
     const parsed = LoginSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Dữ liệu đăng nhập không hợp lệ" },
+        {
+          error:
+            parsed.error.issues[0]?.message || "Dữ liệu đăng nhập không hợp lệ",
+        },
         { status: 400 }
       );
     }
 
-    const { email, password } = parsed.data;
+    const identifier = (parsed.data.identifier || parsed.data.email || "").trim();
+    const { password } = parsed.data;
+
+    if (!identifier) {
+      return NextResponse.json(
+        { error: "Vui lòng nhập Mã số CD hoặc Email tài khoản." },
+        { status: 400 }
+      );
+    }
 
     if (isSupabaseConfigured()) {
       const supabase = await createSupabaseServerClient();
       if (!supabase) {
-        return NextResponse.json({ error: "Lỗi cấu hình Supabase" }, { status: 500 });
+        return NextResponse.json(
+          { error: "Lỗi cấu hình Supabase" },
+          { status: 500 }
+        );
       }
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: identifier,
         password,
       });
       if (error || !data.user) {
         return NextResponse.json(
-          { error: "Email hoặc mật khẩu không chính xác." },
+          { error: "Thông tin đăng nhập hoặc mật khẩu không chính xác." },
           { status: 401 }
         );
       }
       return NextResponse.json({ ok: true, redirectTo: "/admin" });
     }
 
-    const account = authenticateSandboxUser(email, password);
+    const account = authenticateSandboxUser(identifier, password);
     if (!account) {
       return NextResponse.json(
-        { error: "Email hoặc mật khẩu không đúng (Mật khẩu mẫu Sandbox: Demo@123)." },
+        {
+          error:
+            "Mã số CD / Email hoặc mật khẩu không đúng (Mật khẩu mẫu Sandbox: Demo@123).",
+        },
         { status: 401 }
       );
     }

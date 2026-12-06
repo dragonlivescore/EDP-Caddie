@@ -1,7 +1,12 @@
 import Link from "next/link";
 import {
+  AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
+  CalendarClock,
+  CalendarOff,
   FileSpreadsheet,
+  Gavel,
   Lock,
   ScrollText,
   ShieldCheck,
@@ -14,6 +19,8 @@ import {
   hasPermission,
   ROLE_META,
 } from "@/lib/rbac/permissions";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { formatPenaltyDays } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -30,9 +37,10 @@ export default async function AdminDashboardPage({
     session,
     "assessment_total_score:read"
   );
+  const canWriteOps = hasPermission(session, "ops_records:write");
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto space-y-5 sm:space-y-6">
       {params.denied && (
         <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
           <Lock className="w-4 h-4 shrink-0" />
@@ -41,31 +49,38 @@ export default async function AdminDashboardPage({
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-            Cổng Quản trị EDP · Phase 1
+            Quản trị Nội bộ · Phase 1 &amp; 2
           </p>
-          <h1 className="text-2xl font-bold text-[#13221d] mt-0.5">
-            Tổng quan Đội ngũ Caddie
+          <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
+            Tổng quan Đội ngũ CD
           </h1>
-          <p className="text-sm text-[#54665f] mt-1">
-            Phạm vi hiển thị theo vai trò <strong>{roleMeta.label}</strong>: {roleMeta.scopeNote}
+          <p className="text-xs sm:text-sm text-[#54665f] mt-1">
+            Xin chào <strong>{session.fullName.split("(")[0].trim()}</strong> ({roleMeta.shortLabel}) · {stats.opsCurrentMonth.monthLabel}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2">
+          <Link
+            href="/admin/ops"
+            className="inline-flex items-center justify-center gap-1.5 text-xs font-bold bg-[#0f4c3a] text-[#f6e2b3] px-3.5 py-2.5 rounded-xl hover:bg-[#145a44] transition"
+          >
+            <CalendarClock className="w-4 h-4" />
+            {canWriteOps ? "Đánh dấu Phạt/Nghỉ" : "Thống kê Phạt/Nghỉ"}
+          </Link>
           <Link
             href="/admin/employees"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#0f4c3a] text-white px-4 py-2.5 rounded-xl hover:bg-[#145a44] transition"
+            className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold bg-white border border-[#d6ddd5] text-[#13221d] px-3.5 py-2.5 rounded-xl hover:bg-stone-50 transition"
           >
-            <Users className="w-4 h-4" />
-            Danh sách Hồ sơ
+            <Users className="w-4 h-4 text-[#0f4c3a]" />
+            Danh bạ CD
           </Link>
           {hasPermission(session, "employees:import_export") && (
             <Link
               href="/admin/employees/import"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white border border-[#d6ddd5] text-[#13221d] px-4 py-2.5 rounded-xl hover:bg-stone-50 transition"
+              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold bg-white border border-[#d6ddd5] text-[#13221d] px-3.5 py-2.5 rounded-xl hover:bg-stone-50 transition"
             >
               <FileSpreadsheet className="w-4 h-4 text-[#0f4c3a]" />
               Import Excel
@@ -74,21 +89,144 @@ export default async function AdminDashboardPage({
         </div>
       </div>
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 shadow-sm">
-          <p className="text-xs text-[#54665f]">Caddie trong phạm vi</p>
-          <p className="text-3xl font-bold font-mono text-[#0f4c3a] mt-1">
+      {/* Phase 2 Highlight: Current Month Ops KPIs */}
+      <div className="bg-gradient-to-br from-[#092c22] to-[#0f4c3a] text-white rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#e7cf96]">
+              Theo dõi Phạt · Xin nghỉ · Xin đổi ca — {stats.opsCurrentMonth.monthLabel}
+            </p>
+            <p className="text-xs text-emerald-100/80 mt-0.5">
+              Hôm nay: <strong>{stats.opsCurrentMonth.todayPenalties}</strong> phạt ·{" "}
+              <strong>{stats.opsCurrentMonth.todayLeaves}</strong> xin nghỉ ·{" "}
+              <strong>{stats.opsCurrentMonth.todaySwaps}</strong> xin đổi ca
+            </p>
+          </div>
+          <Link
+            href="/admin/ops"
+            className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-xl bg-[#e7cf96] text-[#092c22] hover:bg-[#f1dca9]"
+          >
+            Xem chi tiết &amp; lọc ngày
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-xs text-emerald-100/80">
+              <span>Phạt trong tháng</span>
+              <Gavel className="w-3.5 h-3.5 text-[#e7cf96]" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-white mt-1">
+              {stats.opsCurrentMonth.penaltyCount}
+              <span className="text-xs font-sans font-normal text-emerald-100/75 ml-1">lần</span>
+            </p>
+            <p className="text-[11px] font-mono text-[#e7cf96] mt-0.5">
+              Tổng {formatPenaltyDays(stats.opsCurrentMonth.totalPenaltyDays)} phạt
+            </p>
+          </div>
+
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-xs text-emerald-100/80">
+              <span>Xin nghỉ</span>
+              <CalendarOff className="w-3.5 h-3.5 text-[#e7cf96]" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-white mt-1">
+              {stats.opsCurrentMonth.leaveCount}
+              <span className="text-xs font-sans font-normal text-emerald-100/75 ml-1">lần</span>
+            </p>
+            <p className="text-[11px] text-emerald-100/75 mt-0.5">
+              Đánh dấu trực tiếp
+            </p>
+          </div>
+
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-xs text-emerald-100/80">
+              <span>Xin đổi ca</span>
+              <ArrowLeftRight className="w-3.5 h-3.5 text-[#e7cf96]" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-white mt-1">
+              {stats.opsCurrentMonth.shiftSwapCount}
+              <span className="text-xs font-sans font-normal text-emerald-100/75 ml-1">lần</span>
+            </p>
+            <p className="text-[11px] text-emerald-100/75 mt-0.5">
+              Hỗ trợ đổi ca: {stats.opsCurrentMonth.swapSupportCount}
+            </p>
+          </div>
+
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-xs text-emerald-100/80">
+              <span>CD cần lưu ý</span>
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+            </div>
+            <p className="text-2xl font-bold font-mono text-amber-300 mt-1">
+              {stats.opsCurrentMonth.caddiesWithAlert}
+              <span className="text-xs font-sans font-normal text-emerald-100/75 ml-1">CD</span>
+            </p>
+            <p className="text-[11px] text-emerald-100/75 mt-0.5">
+              Vượt ngưỡng cảnh báo tháng
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Top Alert Caddies Strip (Hiển thị nổi bật Mã số CD trước Họ tên) */}
+      {stats.topAlertCaddies.length > 0 && (
+        <div className="bg-white rounded-2xl border border-amber-200 p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-amber-950 flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              CD vượt ngưỡng lưu ý ({stats.opsCurrentMonth.monthLabel})
+            </h2>
+            <Link
+              href="/admin/ops"
+              className="text-xs font-semibold text-[#0f4c3a] hover:underline"
+            >
+              Xem tất cả →
+            </Link>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {stats.topAlertCaddies.map((c) => (
+              <Link
+                key={c.employeeId}
+                href={`/admin/employees/${c.employeeId}`}
+                className="flex items-center justify-between gap-2 p-3 rounded-xl border border-amber-200/80 bg-amber-50/40 hover:bg-amber-50 transition"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CdCodeBadge code={c.cdCode} size="sm" />
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs sm:text-sm text-[#13221d] truncate">
+                      {c.fullName}
+                    </p>
+                    <p className="text-[11px] text-amber-900 font-medium truncate">
+                      {c.alerts.join(" · ")}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-mono text-[#54665f] shrink-0">
+                  {c.teamName}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* HR KPI Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-2xs">
+          <p className="text-xs text-[#54665f]">CD trong phạm vi</p>
+          <p className="text-2xl sm:text-3xl font-bold font-mono text-[#0f4c3a] mt-1">
             {stats.totalVisibleCaddies}
           </p>
           <p className="text-[11px] text-[#54665f] mt-1">
-            Tổng hồ sơ hiển thị: {stats.totalVisibleEmployees} (gồm quản lý/đội)
+            Tổng hồ sơ: {stats.totalVisibleEmployees} (gồm Ban QL/Đội)
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 shadow-sm">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-2xs">
           <p className="text-xs text-[#54665f]">Full-time / Part-time</p>
-          <p className="text-3xl font-bold font-mono text-[#13221d] mt-1">
+          <p className="text-2xl sm:text-3xl font-bold font-mono text-[#13221d] mt-1">
             {stats.fullTime}
             <span className="text-base font-normal text-[#54665f]"> / {stats.partTime}</span>
           </p>
@@ -97,110 +235,154 @@ export default async function AdminDashboardPage({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 shadow-sm">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-2xs">
           <p className="text-xs text-[#54665f]">Phân bổ Hạng A / B / C</p>
           <div className="flex items-baseline gap-2.5 mt-1.5 font-mono">
             {stats.byGrade.map((g) => (
               <span key={g.grade} className="text-sm">
-                <strong className="text-[#0f4c3a] text-xl">{g.count}</strong>
+                <strong className="text-[#0f4c3a] text-lg sm:text-xl">{g.count}</strong>
                 <span className="text-xs text-[#54665f] ml-0.5">({g.grade})</span>
               </span>
             ))}
           </div>
           <p className="text-[11px] text-[#54665f] mt-1">
-            Lộ trình: C → B → A → Assistant → Trainer → Tổ trưởng → Master
+            Lộ trình trần: <strong>Caddie Master</strong>
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 shadow-sm">
-          <p className="text-xs text-[#54665f]">Quyền Điểm tổng &amp; 9-Box [Q8]</p>
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-2xs">
+          <p className="text-xs text-[#54665f]">Phân quyền Điểm tổng &amp; 9-Box</p>
           <div className="mt-1.5 space-y-1">
             <span
-              className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${
+              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                 canSeeAnyTotalScore
                   ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                   : "bg-stone-100 text-stone-700 border border-stone-200"
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              {canSeeAnyTotalScore ? "Được xem điểm tổng (theo phạm vi)" : "Ẩn điểm tổng theo [Q8]"}
+              {canSeeAnyTotalScore ? "Xem điểm theo phạm vi" : "Ẩn điểm tổng"}
             </span>
             <p className="text-[11px] text-[#54665f]">
-              9-Box / Talent Pool: {canViewTalent9Box(session) ? "Toàn quyền (Caddie Master)" : "Không có quyền truy cập"}
+              9-Box (đến CD Master):{" "}
+              {canViewTalent9Box(session) ? "Toàn quyền (GOM / CD Master)" : "Không cấp quyền"}
             </p>
           </div>
         </div>
       </div>
 
-      {/* 4 Squads Breakdown (Tổ 1 - Tổ 4) */}
+      {/* 4 Squads Breakdown: Mobile Cards + Desktop Table */}
       <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#eef1ed] flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#eef1ed] flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-[#13221d]">
-              Cơ cấu 4 Tổ Caddie (Tổ 1 – Tổ 4)
+            <h2 className="text-sm sm:text-base font-bold text-[#13221d]">
+              Cơ cấu 4 Tổ CD &amp; Tình hình Tháng hiện tại
             </h2>
             <p className="text-xs text-[#54665f]">
               {session.primaryRole === "caddy_supervisor"
-                ? "Tổ trưởng chỉ thấy dữ liệu của riêng Tổ mình phụ trách — 3 tổ còn lại bị cô lập hoàn toàn bởi RBAC/RLS."
-                : "Phân bổ quân số, hình thức làm việc và hạng A/B/C theo từng tổ."}
+                ? "Tổ trưởng chỉ quản lý & xem số liệu của riêng Tổ mình phụ trách."
+                : "Ban điều hành: GOM Trần Thị Miên · Caddie Master Nguyễn Hoài Nam."}
             </p>
           </div>
           <Link
             href="/admin/employees"
-            className="text-xs font-semibold text-[#0f4c3a] inline-flex items-center gap-1 hover:underline"
+            className="text-xs font-semibold text-[#0f4c3a] inline-flex items-center gap-1 hover:underline shrink-0"
           >
-            Xem danh sách chi tiết
+            Danh bạ
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Cards */}
+        <div className="md:hidden divide-y divide-[#eef1ed]">
+          {stats.byTeam
+            .filter((t) => t.total > 0)
+            .map((t) => (
+              <div key={t.code} className="p-4 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <p className="font-bold text-sm text-[#13221d]">
+                    {t.name}{" "}
+                    <span className="font-mono text-xs text-[#54665f]">
+                      ({t.total} CD)
+                    </span>
+                  </p>
+                  {canSeeAnyTotalScore && t.avgScore !== null && (
+                    <span className="font-mono font-bold text-[#0f4c3a]">
+                      TB {t.avgScore.toFixed(2)}/5
+                    </span>
+                  )}
+                </div>
+                <p className="text-[#54665f]">
+                  Hạng A: <strong>{t.gradeA}</strong> · B: <strong>{t.gradeB}</strong> · C:{" "}
+                  <strong>{t.gradeC}</strong> · FT {t.fullTime} / PT {t.partTime}
+                </p>
+                <div className="flex flex-wrap gap-2 font-mono text-[11px]">
+                  <span className="px-2 py-0.5 rounded bg-red-50 text-red-700 font-semibold">
+                    Phạt: {t.penaltyCount} ({t.totalPenaltyDays}ng)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-semibold">
+                    Nghỉ: {t.leaveCount}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-semibold">
+                    Đổi ca: {t.shiftSwapCount}
+                  </span>
+                </div>
+              </div>
+            ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-[#f7f8f5] text-left text-xs font-semibold text-[#54665f] border-b border-[#e3e8e2]">
-                <th className="px-6 py-3">Tổ</th>
-                <th className="px-4 py-3 text-right">Tổng Caddie</th>
-                <th className="px-4 py-3 text-right">Full-time</th>
-                <th className="px-4 py-3 text-right">Part-time</th>
-                <th className="px-4 py-3 text-right">Hạng A</th>
-                <th className="px-4 py-3 text-right">Hạng B</th>
-                <th className="px-4 py-3 text-right">Hạng C</th>
-                <th className="px-6 py-3 text-right">Điểm tổng TB [Q8]</th>
+                <th className="px-5 py-3">Tổ</th>
+                <th className="px-3 py-3 text-right">Tổng CD</th>
+                <th className="px-3 py-3 text-right">Hạng A/B/C</th>
+                <th className="px-3 py-3 text-right">Phạt (lần/ngày)</th>
+                <th className="px-3 py-3 text-right">Xin nghỉ</th>
+                <th className="px-3 py-3 text-right">Đổi ca</th>
+                <th className="px-5 py-3 text-right">Điểm tổng TB [Q8]</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#eef1ed]">
+            <tbody className="divide-y divide-[#eef1ed] text-xs">
               {stats.byTeam.map((t) => (
                 <tr key={t.code} className="hover:bg-[#f3f9f6]/40">
-                  <td className="px-6 py-3.5 font-semibold text-[#13221d]">
+                  <td className="px-5 py-3.5 font-semibold text-sm text-[#13221d]">
                     {t.name}{" "}
                     <span className="font-mono text-xs text-[#54665f]">({t.code})</span>
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono font-semibold">
+                  <td className="px-3 py-3.5 text-right font-mono font-bold text-sm">
                     {t.total}
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-[#54665f]">
-                    {t.fullTime}
+                  <td className="px-3 py-3.5 text-right font-mono text-[#54665f]">
+                    <span className="text-[#a87e29] font-semibold">{t.gradeA}</span> /{" "}
+                    <span className="text-[#0f4c3a] font-semibold">{t.gradeB}</span> /{" "}
+                    <span>{t.gradeC}</span>
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-[#54665f]">
-                    {t.partTime}
+                  <td className="px-3 py-3.5 text-right font-mono">
+                    <span className={t.penaltyCount > 0 ? "text-red-700 font-bold" : "text-stone-400"}>
+                      {t.penaltyCount} ({t.totalPenaltyDays}ng)
+                    </span>
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-[#a87e29] font-semibold">
-                    {t.gradeA}
+                  <td className="px-3 py-3.5 text-right font-mono">
+                    <span className={t.leaveCount > 0 ? "text-amber-800 font-bold" : "text-stone-400"}>
+                      {t.leaveCount}
+                    </span>
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-[#0f4c3a]">
-                    {t.gradeB}
+                  <td className="px-3 py-3.5 text-right font-mono">
+                    <span className={t.shiftSwapCount > 0 ? "text-sky-800 font-bold" : "text-stone-400"}>
+                      {t.shiftSwapCount}
+                    </span>
                   </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-[#54665f]">
-                    {t.gradeC}
-                  </td>
-                  <td className="px-6 py-3.5 text-right font-mono">
+                  <td className="px-5 py-3.5 text-right font-mono">
                     {canSeeAnyTotalScore ? (
                       t.avgScore !== null ? (
                         <span className="font-semibold text-[#0f4c3a]">
                           {t.avgScore.toFixed(2)} / 5
                         </span>
                       ) : (
-                        <span className="text-xs text-[#54665f]">Ngoài phạm vi</span>
+                        <span className="text-[#54665f]">Ngoài phạm vi</span>
                       )
                     ) : (
                       <span className="inline-flex items-center gap-1 text-[11px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-full">
@@ -217,7 +399,7 @@ export default async function AdminDashboardPage({
 
       {/* Audit & Governance shortcut */}
       {stats.recentAuditCount !== null && (
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#f3f9f6] text-[#0f4c3a] flex items-center justify-center shrink-0">
               <ScrollText className="w-5 h-5" />
@@ -227,7 +409,7 @@ export default async function AdminDashboardPage({
                 Nhật ký Kiểm toán Bất biến (Audit Log)
               </h3>
               <p className="text-xs text-[#54665f] mt-0.5">
-                Đang lưu <strong className="font-mono text-[#13221d]">{stats.recentAuditCount}</strong> bản ghi thao tác (đăng nhập, sửa hồ sơ, Import/Export Excel, thay đổi phân quyền).
+                Đang lưu <strong className="font-mono text-[#13221d]">{stats.recentAuditCount}</strong> bản ghi thao tác (hồ sơ CD, ghi nhận Phạt/Nghỉ/Đổi ca, hủy nhầm, Excel, phân quyền).
               </p>
             </div>
           </div>

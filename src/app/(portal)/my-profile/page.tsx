@@ -3,20 +3,27 @@ import {
   Award,
   Briefcase,
   Calendar,
+  CalendarClock,
   Clock,
   ShieldCheck,
   Star,
   UserCheck,
 } from "lucide-react";
 import { requireSession } from "@/lib/auth/session";
-import { getEmployeeDetailForUser } from "@/lib/data/repository";
+import {
+  getEmployeeDetailForUser,
+  getOpsStatisticsForUser,
+} from "@/lib/data/repository";
 import { canAccessAdminPortal, ROLE_META } from "@/lib/rbac/permissions";
 import {
   formatDateVi,
   formatExperienceLabel,
+  getCurrentMonthKey,
   getInitials,
 } from "@/lib/utils";
 import { LogoutButton } from "@/components/layout/LogoutButton";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -30,59 +37,60 @@ export default async function MyProfilePage({
   const detail = session.employeeId
     ? getEmployeeDetailForUser(session, session.employeeId)
     : null;
+  const currentMonth = getCurrentMonthKey();
+  const personalOpsStats = detail
+    ? getOpsStatisticsForUser(session, {
+        month: currentMonth,
+        employeeId: detail.employee.id,
+      })
+    : null;
 
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
       <header className="bg-white border-b border-[#e3e8e2] sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
               href="/"
-              className="w-9 h-9 rounded-lg bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-xs"
+              className="w-9 h-9 rounded-xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-xs shrink-0"
             >
               EDP
             </Link>
-            <div>
-              <p className="text-sm font-bold text-[#13221d]">
-                Cổng Cá nhân (`/my-profile`)
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#13221d] truncate">
+                Hồ sơ Cá nhân CD
               </p>
-              <p className="text-[11px] text-[#54665f]">
-                Hồ sơ Phát triển Cá nhân — Phạm vi riêng tư (Self-only)
+              <p className="text-[11px] text-[#54665f] truncate">
+                Phạm vi riêng tư (Self-only)
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {canAccessAdminPortal(session) && (
               <Link
                 href="/admin"
                 className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#0f4c3a] text-white hover:bg-[#145a44]"
               >
-                Vào Cổng Quản trị
+                Cổng Quản trị
               </Link>
             )}
-            <Link
-              href="/caddies"
-              className="hidden sm:inline-flex text-xs font-medium px-3 py-1.5 rounded-lg border border-[#e3e8e2] text-[#13221d] hover:bg-stone-50"
-            >
-              Trang Công khai
-            </Link>
             <LogoutButton />
           </div>
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="max-w-5xl mx-auto px-3.5 sm:px-6 py-5 sm:py-6 space-y-5">
         {params.denied && (
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-            Tài khoản của bạn không có quyền truy cập vào khu vực Quản trị (`/admin`). Hệ thống chỉ cho phép xem hồ sơ cá nhân của chính mình.
+            Tài khoản của bạn không có quyền truy cập vào khu vực Quản trị (`/admin`). Hệ thống chỉ cho phép xem hồ sơ và thống kê của chính mình.
           </div>
         )}
 
         {!detail ? (
           <div className="bg-white rounded-2xl border border-[#e3e8e2] p-8 text-center">
             <p className="font-semibold text-[#13221d]">
-              Tài khoản {session.email} ({ROLE_META[session.primaryRole].label}) chưa liên kết với một hồ sơ nhân viên Caddy cụ thể.
+              Tài khoản {session.email} ({ROLE_META[session.primaryRole].label}) chưa liên kết với một hồ sơ nhân viên CD cụ thể.
             </p>
             {canAccessAdminPortal(session) && (
               <Link
@@ -95,43 +103,46 @@ export default async function MyProfilePage({
           </div>
         ) : (
           <>
-            {/* Profile Hero Card */}
-            <div className="bg-gradient-to-r from-[#0f4c3a] to-[#145a44] text-white rounded-2xl p-6 shadow-sm">
+            {/* Profile Hero Card — Mã số CD nổi bật ĐẦU TIÊN trước Họ tên */}
+            <div className="bg-gradient-to-r from-[#092c22] via-[#0f4c3a] to-[#145a44] text-white rounded-2xl p-5 sm:p-6 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-white/15 border border-white/25 text-[#e7cf96] flex items-center justify-center font-bold text-xl">
+                <div className="flex items-start sm:items-center gap-3.5 sm:gap-4">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/15 border border-white/25 text-[#e7cf96] flex items-center justify-center font-bold text-lg sm:text-xl shrink-0">
                     {getInitials(detail.employee.fullName)}
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs bg-white/15 px-2 py-0.5 rounded">
-                        {detail.employee.employeeCode}
-                      </span>
-                      {detail.employee.bibNumber && (
-                        <span className="font-mono text-xs bg-[#c59b43]/30 text-[#f6e2b3] px-2 py-0.5 rounded">
-                          Số áo #{detail.employee.bibNumber}
-                        </span>
-                      )}
+                      <CdCodeBadge
+                        code={detail.employee.cdCode}
+                        fallbackLabel={detail.employee.employeeCode}
+                        size="lg"
+                        variant="gold"
+                      />
                       {detail.employee.caddieGrade && (
-                        <span className="text-xs font-semibold bg-[#e7cf96] text-[#092c22] px-2 py-0.5 rounded">
+                        <span className="text-xs font-bold bg-white/15 text-[#f6e2b3] border border-white/20 px-2.5 py-1 rounded-lg">
                           Hạng {detail.employee.caddieGrade}
                         </span>
                       )}
+                      <span className="text-xs bg-white/10 text-emerald-100 px-2 py-1 rounded-lg">
+                        {detail.employee.contractType === "full_time"
+                          ? "Full-time"
+                          : "Part-time"}
+                      </span>
                     </div>
-                    <h1 className="text-2xl font-bold mt-1.5">
+                    <h1 className="text-xl sm:text-2xl font-bold mt-2">
                       {detail.employee.fullName}
                     </h1>
                     <p className="text-xs sm:text-sm text-emerald-100/85 mt-0.5">
-                      {detail.employee.positionName} · {detail.employee.teamName || "Chưa gán tổ"} ·{" "}
-                      {detail.employee.contractType === "full_time" ? "Full-time" : "Part-time"} ·{" "}
+                      {detail.employee.positionName} ·{" "}
+                      {detail.employee.teamName || "Chưa gán tổ"} ·{" "}
                       {formatExperienceLabel(detail.employee.experienceYears)}
                     </p>
                   </div>
                 </div>
 
-                <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-left sm:text-right">
+                <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-left sm:text-right shrink-0">
                   <p className="text-[11px] uppercase tracking-wider text-emerald-100/80">
-                    Kết quả EDP công bố gần nhất
+                    Điểm EDP công bố gần nhất
                   </p>
                   <div className="flex items-center sm:justify-end gap-1.5 mt-1">
                     <Star className="w-5 h-5 fill-[#e7cf96] text-[#e7cf96]" />
@@ -146,8 +157,27 @@ export default async function MyProfilePage({
               </div>
             </div>
 
+            {/* Personal Phạt / Xin nghỉ / Xin đổi ca Section (Phase 2) */}
+            {personalOpsStats && (
+              <section className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#0f4c3a]" />
+                  <h2 className="text-base font-bold text-[#13221d]">
+                    Thống kê Phạt, Xin nghỉ &amp; Xin đổi ca của tôi
+                  </h2>
+                </div>
+                <EmployeeOpsPanel
+                  employeeId={detail.employee.id}
+                  cdCode={detail.employee.cdCode}
+                  initialStats={personalOpsStats}
+                  initialMonth={currentMonth}
+                  canRecord={false}
+                />
+              </section>
+            )}
+
             {/* Detail Grid */}
-            <div className="grid md:grid-cols-3 gap-5">
+            <div className="grid md:grid-cols-3 gap-4 sm:gap-5">
               <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 space-y-3">
                 <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-[#0f4c3a]" />
@@ -214,7 +244,7 @@ export default async function MyProfilePage({
                   </div>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#54665f] mb-1.5">Thẻ tính cách điều hành</p>
+                  <p className="text-[11px] text-[#54665f] mb-1.5">Thẻ tính cách</p>
                   <div className="flex flex-wrap gap-1.5">
                     {detail.employee.personalityTags.map((t) => (
                       <span
@@ -239,27 +269,32 @@ export default async function MyProfilePage({
               <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 space-y-3">
                 <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
-                  Lộ trình sắp mở (Phase 3–5)
+                  Lộ trình Phát triển (Trần đến CD Master)
                 </h2>
                 <div className="space-y-2 text-xs text-[#54665f]">
                   <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
-                    <p className="font-semibold text-[#13221d]">Tự đánh giá định kỳ 6 tháng</p>
-                    <p className="mt-0.5">Mở ở Phase 3 — Lưu nháp, nộp tự đánh giá &amp; gửi đề nghị xem xét lại.</p>
+                    <p className="font-semibold text-[#13221d]">
+                      Chuỗi thăng tiến chuẩn bộ phận CD
+                    </p>
+                    <p className="mt-0.5">
+                      Hạng C → Hạng B → Hạng A → Assistant → Trainer → Tổ trưởng →{" "}
+                      <strong>Caddie Master</strong>.
+                    </p>
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
-                    <p className="font-semibold text-[#13221d]">Kế hoạch Phát triển Cá nhân (IDP)</p>
-                    <p className="mt-0.5">Mở ở Phase 4 — Theo dõi mục tiêu, Mentor &amp; khóa đào tạo.</p>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
-                    <p className="font-semibold text-[#13221d]">Lộ trình thăng tiến chuẩn sân</p>
-                    <p className="mt-0.5">Hạng C → B → A → Assistant → Trainer → Tổ trưởng → Caddie Master.</p>
+                    <p className="font-semibold text-[#13221d]">
+                      Tự đánh giá &amp; IDP (Phase 3–4)
+                    </p>
+                    <p className="mt-0.5">
+                      Tự đánh giá định kỳ 6 tháng, đối chiếu chuyên cần &amp; kỷ luật và theo dõi kế hoạch phát triển cá nhân.
+                    </p>
                   </div>
                 </div>
               </div>
             </div>
 
             {/* Immutable Work History */}
-            <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6">
+            <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6">
               <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2 mb-4">
                 <Clock className="w-4 h-4 text-[#0f4c3a]" />
                 Quá trình công tác (Lịch sử bất biến — Không ghi đè)

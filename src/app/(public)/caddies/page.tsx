@@ -1,45 +1,45 @@
 import Link from "next/link";
-import { ArrowLeft, Lock } from "lucide-react";
-import { listPublicCaddies } from "@/lib/data/repository";
-import { PublicCaddiesPreview } from "@/components/public/PublicCaddiesPreview";
+import { ArrowLeft, Clock, Lock } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-export default function PublicCaddiesPage() {
-  const caddies = listPublicCaddies();
-
+export default function PublicCaddiesDeferredPage() {
   return (
-    <div className="min-h-screen bg-[#f7f8f5]">
-      <header className="bg-[#0f4c3a] text-white">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1 text-xs text-emerald-200 hover:text-white mb-2"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Trang chủ 3 Cổng
-            </Link>
-            <h1 className="text-2xl font-bold tracking-tight">
-              Danh sách Đội ngũ Caddie Công khai
-            </h1>
-            <p className="text-xs sm:text-sm text-emerald-100/85 mt-1">
-              Cổng Công khai (`/caddies`) — Tra cứu minh bạch, không cần đăng nhập, tách biệt tuyệt đối với dữ liệu nhân sự nhạy cảm.
-            </p>
-          </div>
+    <div className="min-h-screen bg-[#f7f8f5] flex items-center justify-center px-4 py-10">
+      <div className="max-w-md w-full bg-white rounded-2xl border border-[#e3e8e2] shadow-sm p-6 sm:p-8 text-center space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-[#fbf4e4] text-[#a87e29] flex items-center justify-center mx-auto">
+          <Clock className="w-7 h-7" />
+        </div>
+        <div>
+          <span className="text-[11px] font-mono font-bold uppercase px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+            Tạm hoãn sang Phase 7
+          </span>
+          <h1 className="text-xl font-bold text-[#13221d] mt-3">
+            Cổng Công khai CD chưa kích hoạt ở giai đoạn này
+          </h1>
+          <p className="text-xs sm:text-sm text-[#54665f] mt-2 leading-relaxed">
+            Theo lộ trình v3.0, hệ thống hiện tập trung vận hành{" "}
+            <strong>Quản lý Nhân sự Nội bộ</strong> (Hồ sơ theo Mã số CD, Phạt – Xin nghỉ – Xin đổi ca, Đánh giá &amp; Phát triển). Phần công khai cho khách hàng sẽ được mở ở <strong>Phase 7</strong>.
+          </p>
+        </div>
+
+        <div className="pt-2 flex flex-col gap-2">
           <Link
             href="/login"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/15 hover:bg-white/25 border border-white/20 px-3.5 py-2 rounded-xl self-start sm:self-center transition"
+            className="inline-flex items-center justify-center gap-1.5 w-full py-3 rounded-xl bg-[#0f4c3a] text-white font-semibold text-sm hover:bg-[#145a44] transition"
           >
-            <Lock className="w-3.5 h-3.5" />
-            Đăng nhập nội bộ
+            <Lock className="w-4 h-4" />
+            Đăng nhập Hệ thống Nội bộ
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#54665f] hover:text-[#0f4c3a] py-2"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Về Trang chủ
           </Link>
         </div>
-      </header>
-
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
-        <PublicCaddiesPreview caddies={caddies} />
-      </main>
+      </div>
     </div>
   );
 }

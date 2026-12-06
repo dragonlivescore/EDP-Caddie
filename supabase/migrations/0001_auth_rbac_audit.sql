@@ -1,6 +1,7 @@
 -- =============================================================================
--- Migration 0001: Auth, RBAC (7 vai trò chuẩn sân golf), Audit Log & Helper App
--- Hệ thống EDP Caddie — Phase 1
+-- Migration 0001: Auth, RBAC (7 vai trò v3.0: GOM, CD Master, Tổ trưởng,
+-- Assistant, Trainer, System Admin, CD — hợp nhất HR), Audit Log & Helper App
+-- Hệ thống EDP Caddie — v3.0
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -42,6 +43,32 @@ AS $$
       'Đ', 'd'
     )
   );
+$$;
+
+-- Chuẩn hóa Mã số CD: 1 chữ số thêm 0 (3 -> 03), 2 chữ số giữ nguyên (78), 3 chữ số giữ nguyên (212)
+CREATE OR REPLACE FUNCTION app.normalize_cd_code(input_code TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  v_clean TEXT;
+  v_num INT;
+BEGIN
+  IF input_code IS NULL OR btrim(input_code) = '' THEN
+    RETURN NULL;
+  END IF;
+  v_clean := regexp_replace(upper(btrim(input_code)), '^(CD|#|\s)+', '');
+  IF v_clean ~ '^[0-9]+$' THEN
+    v_num := v_clean::INT;
+    IF v_num < 10 THEN
+      RETURN lpad(v_num::TEXT, 2, '0');
+    ELSE
+      RETURN v_num::TEXT;
+    END IF;
+  END IF;
+  RETURN upper(btrim(input_code));
+END;
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -179,7 +206,7 @@ AS $$
 $$;
 
 -- -----------------------------------------------------------------------------
--- 4. Row Level Security (Phase 1 Core Auth & Audit)
+-- 4. Row Level Security (Core Auth & Audit)
 -- -----------------------------------------------------------------------------
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roles ENABLE ROW LEVEL SECURITY;
@@ -189,17 +216,15 @@ ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs FORCE ROW LEVEL SECURITY;
 
--- users
-CREATE POLICY users_select_self_or_admin ON public.users
+CREATE POLICY users_select_self_or_mgmt ON public.users
   FOR SELECT TO authenticated
-  USING (id = auth.uid() OR app.has_any_role(ARRAY['system_admin', 'caddy_manager', 'hr']));
+  USING (id = auth.uid() OR app.has_any_role(ARRAY['system_admin', 'gom', 'caddy_master']));
 
 CREATE POLICY users_manage_admin ON public.users
   FOR ALL TO authenticated
   USING (app.has_any_role(ARRAY['system_admin']))
   WITH CHECK (app.has_any_role(ARRAY['system_admin']));
 
--- roles / permissions (authenticated read-only metadata)
 CREATE POLICY roles_read_auth ON public.roles
   FOR SELECT TO authenticated USING (true);
 
@@ -214,117 +239,133 @@ CREATE POLICY role_permissions_write_admin ON public.role_permissions
   USING (app.has_any_role(ARRAY['system_admin']))
   WITH CHECK (app.has_any_role(ARRAY['system_admin']));
 
--- user_roles
-CREATE POLICY user_roles_select_own_or_admin ON public.user_roles
+CREATE POLICY user_roles_select_own_or_mgmt ON public.user_roles
   FOR SELECT TO authenticated
-  USING (user_id = auth.uid() OR app.has_any_role(ARRAY['system_admin', 'caddy_manager', 'hr']));
+  USING (user_id = auth.uid() OR app.has_any_role(ARRAY['system_admin', 'gom', 'caddy_master']));
 
 CREATE POLICY user_roles_manage_admin ON public.user_roles
   FOR ALL TO authenticated
   USING (app.has_any_role(ARRAY['system_admin']))
   WITH CHECK (app.has_any_role(ARRAY['system_admin']));
 
--- audit_logs: ONLY System Admin & Caddie Master can view; insert by authenticated server/triggers
+-- audit_logs: System Admin, GOM & Caddie Master được xem
 CREATE POLICY audit_logs_select_governance ON public.audit_logs
   FOR SELECT TO authenticated
-  USING (app.has_any_role(ARRAY['system_admin', 'caddy_manager']));
+  USING (app.has_any_role(ARRAY['system_admin', 'gom', 'caddy_master']));
 
 CREATE POLICY audit_logs_insert_auth ON public.audit_logs
   FOR INSERT TO authenticated
   WITH CHECK (actor_user_id = auth.uid() OR app.has_any_role(ARRAY['system_admin']));
 
 -- -----------------------------------------------------------------------------
--- 5. Seed 7 Official Roles & Confirmed Permission Matrix ([Q2], [Q8])
+-- 5. Seed 7 Official Roles (v3.0 — Hợp nhất HR, thêm GOM) & Permission Matrix
 -- -----------------------------------------------------------------------------
 INSERT INTO public.roles (code, name, description) VALUES
-  ('system_admin',     'System Admin',     'Quản trị tài khoản, phân quyền, cấu hình hệ thống, khung năng lực và Audit Log'),
-  ('caddy_manager',    'Caddie Master',    'Trưởng bộ phận (1 người): quản trị toàn bộ 200 Caddy, xem toàn bộ điểm tổng, phê duyệt, 9-Box & Talent Pool'),
-  ('caddy_supervisor', 'Tổ trưởng',        'Quản lý trực tiếp Tổ 1–4: đánh giá, xem điểm tổng tổ mình, duyệt QR & theo dõi IDP của tổ'),
-  ('caddy_trainer',    'Caddie Trainer',   'Đội đào tạo: đánh giá nghiệp vụ chuyên môn và quản lý khóa đào tạo (không xem điểm tổng hay 9-Box)'),
-  ('caddy_assistant',  'Caddie Assistant', 'Đội hỗ trợ vận hành: theo dõi hồ sơ cơ bản & hỗ trợ xác minh QR (không xem điểm tổng, PII hay 9-Box)'),
-  ('hr',               'HR / Nhân sự',     'Quản lý hồ sơ nhân sự, PII, Import/Export Excel, quá trình công tác và báo cáo HR'),
-  ('caddy_employee',   'Caddy Employee',   'Nhân viên Caddy (Hạng A/B/C, Full-time/Part-time): chỉ xem hồ sơ cá nhân tại /my-profile')
+  ('gom',              'Golf Operation Manager (GOM)', 'Trưởng bộ phận Điều hành Golf (Trần Thị Miên) — cấp cao nhất, toàn quyền giám sát, phê duyệt cuối & đánh giá Caddie Master'),
+  ('caddy_master',     'Caddie Master',                'Trưởng bộ phận Caddie (Nguyễn Hoài Nam) — kiêm HR toàn bộ phận 200 CD, quản trị đánh giá, phạt/nghỉ/đổi ca, 9-Box & Talent Pool'),
+  ('caddy_supervisor', 'Tổ trưởng',                    'Quản lý trực tiếp Tổ 1–4 (kiêm HR cấp tổ): quản lý hồ sơ tổ, đánh dấu nghỉ/đổi ca & ghi nhận phạt, đánh giá tổ mình'),
+  ('caddy_assistant',  'Caddie Assistant',             'Đội hỗ trợ vận hành: đánh dấu xin nghỉ, xin đổi ca & ghi nhận phạt toàn bộ phận (không xem điểm tổng, PII hay 9-Box)'),
+  ('caddy_trainer',    'Caddie Trainer',               'Đội đào tạo: đánh giá nghiệp vụ chuyên môn và quản lý khóa đào tạo (chỉ đọc thống kê, không xem điểm tổng hay 9-Box)'),
+  ('system_admin',     'System Admin',                 'Quản trị tài khoản, phân quyền, cấu hình hệ thống và Audit Log'),
+  ('caddy_employee',   'Caddie (CD)',                  'Nhân viên CD (Hạng A/B/C, Full-time/Part-time): xem hồ sơ cá nhân & lịch sử phạt/nghỉ/đổi ca của riêng mình tại /my-profile')
 ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description;
 
 INSERT INTO public.permissions (code, module, description) VALUES
   ('admin_portal:access',         'portal',      'Truy cập Cổng Quản trị /admin'),
-  ('employees:read',              'hr',          'Xem hồ sơ công việc cơ bản của nhân sự'),
-  ('employees:write',             'hr',          'Tạo và cập nhật hồ sơ công việc nhân sự'),
+  ('employees:read',              'hr',          'Xem hồ sơ công việc cơ bản của nhân sự CD'),
+  ('employees:write',             'hr',          'Tạo và cập nhật hồ sơ công việc nhân sự CD'),
   ('employees:import_export',     'hr',          'Import / Export Excel danh sách nhân sự'),
   ('employee_pii:read',           'hr',          'Xem thông tin PII nhạy cảm (ngày sinh, SĐT, CCCD, ghi chú hành chính)'),
   ('employee_pii:write',          'hr',          'Cập nhật thông tin PII và ghi chú hành chính'),
   ('employee_history:read',       'hr',          'Xem dòng thời gian quá trình công tác'),
   ('employee_history:write',      'hr',          'Ghi nhận sự kiện thành tích/công tác vào lịch sử'),
-  ('qr:verify',                   'qr',          'Duyệt phản hồi QR và xử lý cảnh báo sao thấp'),
-  ('assessment_total_score:read', 'assessment',  'Xem điểm tổng đánh giá năng lực ([Q8]: chỉ Caddie Master & Tổ trưởng theo tổ)'),
-  ('talent_9box:read',            'talent',      'Xem Potential, Ma trận 9-Box, Talent Pool và Kế hoạch kế nhiệm'),
-  ('users:manage',                'system',      'Quản lý tài khoản và phân quyền vai trò'),
+  ('ops_records:read',            'ops',         'Xem thống kê & nhật ký Phạt, Xin nghỉ, Xin đổi ca'),
+  ('ops_records:write',           'ops',         'Đánh dấu Xin nghỉ, Xin đổi ca & Ghi nhận Phạt cho CD'),
+  ('ops_records:void',            'ops',         'Hủy bản ghi Phạt/Nghỉ/Đổi ca nhập nhầm (xóa mềm kèm lý do)'),
+  ('assessment_total_score:read', 'assessment',  'Xem điểm tổng đánh giá năng lực (GOM, CD Master toàn BP; Tổ trưởng theo tổ)'),
+  ('talent_9box:read',            'talent',      'Xem Potential, Ma trận 9-Box, Talent Pool & Kế hoạch kế nhiệm (tối đa đến CD Master)'),
+  ('users:manage',                'system',      'Quản lý tài khoản và phân quyền 7 vai trò'),
   ('audit_logs:read',             'system',      'Xem Nhật ký kiểm toán hệ thống (Audit Log)')
-ON CONFLICT (code) DO NOTHING;
+ON CONFLICT (code) DO UPDATE SET description = EXCLUDED.description;
 
--- Assign permissions cleanly per confirmed [Q8] policy
 WITH matrix(role_code, perm_code, scope_type) AS (
   VALUES
-    -- system_admin
-    ('system_admin', 'admin_portal:access',         'all'),
-    ('system_admin', 'employees:read',              'all'),
-    ('system_admin', 'employees:write',             'all'),
-    ('system_admin', 'employees:import_export',     'all'),
-    ('system_admin', 'employee_pii:read',           'all'),
-    ('system_admin', 'employee_pii:write',          'all'),
-    ('system_admin', 'employee_history:read',       'all'),
-    ('system_admin', 'employee_history:write',      'all'),
-    ('system_admin', 'qr:verify',                   'all'),
-    ('system_admin', 'users:manage',                'all'),
-    ('system_admin', 'audit_logs:read',             'all'),
+    -- gom (Trưởng bộ phận Điều hành Golf — Trần Thị Miên)
+    ('gom', 'admin_portal:access',         'all'),
+    ('gom', 'employees:read',              'all'),
+    ('gom', 'employees:write',             'all'),
+    ('gom', 'employees:import_export',     'all'),
+    ('gom', 'employee_pii:read',           'all'),
+    ('gom', 'employee_pii:write',          'all'),
+    ('gom', 'employee_history:read',       'all'),
+    ('gom', 'employee_history:write',      'all'),
+    ('gom', 'ops_records:read',            'all'),
+    ('gom', 'ops_records:write',           'all'),
+    ('gom', 'ops_records:void',            'all'),
+    ('gom', 'assessment_total_score:read', 'all'),
+    ('gom', 'talent_9box:read',            'all'),
+    ('gom', 'audit_logs:read',             'all'),
 
-    -- caddy_manager (Caddie Master — toàn quyền nghiệp vụ + toàn bộ điểm tổng + 9-Box)
-    ('caddy_manager', 'admin_portal:access',         'all'),
-    ('caddy_manager', 'employees:read',              'all'),
-    ('caddy_manager', 'employees:write',             'all'),
-    ('caddy_manager', 'employees:import_export',     'all'),
-    ('caddy_manager', 'employee_pii:read',           'all'),
-    ('caddy_manager', 'employee_pii:write',          'all'),
-    ('caddy_manager', 'employee_history:read',       'all'),
-    ('caddy_manager', 'employee_history:write',      'all'),
-    ('caddy_manager', 'qr:verify',                   'all'),
-    ('caddy_manager', 'assessment_total_score:read', 'all'),
-    ('caddy_manager', 'talent_9box:read',            'all'),
-    ('caddy_manager', 'audit_logs:read',             'all'),
+    -- caddy_master (Caddie Master kiêm HR toàn bộ phận — Nguyễn Hoài Nam)
+    ('caddy_master', 'admin_portal:access',         'all'),
+    ('caddy_master', 'employees:read',              'all'),
+    ('caddy_master', 'employees:write',             'all'),
+    ('caddy_master', 'employees:import_export',     'all'),
+    ('caddy_master', 'employee_pii:read',           'all'),
+    ('caddy_master', 'employee_pii:write',          'all'),
+    ('caddy_master', 'employee_history:read',       'all'),
+    ('caddy_master', 'employee_history:write',      'all'),
+    ('caddy_master', 'ops_records:read',            'all'),
+    ('caddy_master', 'ops_records:write',           'all'),
+    ('caddy_master', 'ops_records:void',            'all'),
+    ('caddy_master', 'assessment_total_score:read', 'all'),
+    ('caddy_master', 'talent_9box:read',            'all'),
+    ('caddy_master', 'audit_logs:read',             'all'),
 
-    -- caddy_supervisor (4 Tổ trưởng — CHỈ phạm vi tổ mình, được xem điểm tổng của tổ mình)
+    -- caddy_supervisor (4 Tổ trưởng kiêm HR cấp tổ — phạm vi riêng tổ mình)
     ('caddy_supervisor', 'admin_portal:access',         'assigned_scope'),
     ('caddy_supervisor', 'employees:read',              'assigned_scope'),
     ('caddy_supervisor', 'employees:write',             'assigned_scope'),
     ('caddy_supervisor', 'employee_history:read',       'assigned_scope'),
     ('caddy_supervisor', 'employee_history:write',      'assigned_scope'),
-    ('caddy_supervisor', 'qr:verify',                   'assigned_scope'),
+    ('caddy_supervisor', 'ops_records:read',            'assigned_scope'),
+    ('caddy_supervisor', 'ops_records:write',           'assigned_scope'),
+    ('caddy_supervisor', 'ops_records:void',            'assigned_scope'),
     ('caddy_supervisor', 'assessment_total_score:read', 'assigned_scope'),
 
-    -- caddy_trainer (Đội Trainer — KHÔNG xem điểm tổng, KHÔNG xem PII, KHÔNG xem 9-Box)
-    ('caddy_trainer', 'admin_portal:access',   'all'),
-    ('caddy_trainer', 'employees:read',        'all'),
-    ('caddy_trainer', 'employee_history:read', 'all'),
-
-    -- caddy_assistant (Đội Assistant — KHÔNG xem điểm tổng, KHÔNG xem PII, KHÔNG xem 9-Box)
+    -- caddy_assistant (Người hỗ trợ — đánh dấu nghỉ/đổi ca/phạt toàn BP, ẩn điểm tổng & PII)
     ('caddy_assistant', 'admin_portal:access',   'all'),
     ('caddy_assistant', 'employees:read',        'all'),
     ('caddy_assistant', 'employee_history:read', 'all'),
-    ('caddy_assistant', 'qr:verify',             'all'),
+    ('caddy_assistant', 'ops_records:read',      'all'),
+    ('caddy_assistant', 'ops_records:write',     'all'),
+    ('caddy_assistant', 'ops_records:void',      'all'),
 
-    -- hr (Quản lý hồ sơ nhân sự, PII, Excel, lịch sử; điểm tổng tạm ẩn theo [Q8] cho đến khi mở)
-    ('hr', 'admin_portal:access',     'all'),
-    ('hr', 'employees:read',          'all'),
-    ('hr', 'employees:write',         'all'),
-    ('hr', 'employees:import_export', 'all'),
-    ('hr', 'employee_pii:read',       'all'),
-    ('hr', 'employee_pii:write',      'all'),
-    ('hr', 'employee_history:read',   'all'),
-    ('hr', 'employee_history:write',  'all'),
+    -- caddy_trainer (Đội Trainer — chỉ đọc danh bạ & thống kê, ẩn điểm tổng & PII)
+    ('caddy_trainer', 'admin_portal:access',   'all'),
+    ('caddy_trainer', 'employees:read',        'all'),
+    ('caddy_trainer', 'employee_history:read', 'all'),
+    ('caddy_trainer', 'ops_records:read',      'all'),
 
-    -- caddy_employee (CHỈ tự xem hồ sơ và kết quả công bố của chính mình)
+    -- system_admin
+    ('system_admin', 'admin_portal:access',     'all'),
+    ('system_admin', 'employees:read',          'all'),
+    ('system_admin', 'employees:write',         'all'),
+    ('system_admin', 'employees:import_export', 'all'),
+    ('system_admin', 'employee_pii:read',       'all'),
+    ('system_admin', 'employee_pii:write',      'all'),
+    ('system_admin', 'employee_history:read',   'all'),
+    ('system_admin', 'employee_history:write',  'all'),
+    ('system_admin', 'ops_records:read',        'all'),
+    ('system_admin', 'ops_records:write',       'all'),
+    ('system_admin', 'ops_records:void',        'all'),
+    ('system_admin', 'users:manage',            'all'),
+    ('system_admin', 'audit_logs:read',         'all'),
+
+    -- caddy_employee (CHỈ xem hồ sơ & lịch sử phạt/nghỉ/đổi ca của chính mình)
     ('caddy_employee', 'employees:read',              'self'),
     ('caddy_employee', 'employee_history:read',       'self'),
+    ('caddy_employee', 'ops_records:read',            'self'),
     ('caddy_employee', 'assessment_total_score:read', 'self')
 )
 INSERT INTO public.role_permissions (role_id, permission_id, scope_type)

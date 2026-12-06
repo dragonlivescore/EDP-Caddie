@@ -13,6 +13,8 @@ import {
   ShieldCheck,
   Star,
 } from "lucide-react";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
 import {
   formatDateVi,
   formatExperienceLabel,
@@ -25,6 +27,7 @@ import type {
   EmployeeViewModel,
   EmploymentStatus,
   HistoryEventType,
+  OpsStatisticsResult,
   Position,
   ReportingLine,
   Team,
@@ -39,24 +42,34 @@ export function EmployeeDetailClient({
   positions,
   canEditPii,
   canAddHistory,
+  initialOpsStats,
+  initialOpsMonth,
 }: {
   employee: EmployeeViewModel;
   history: EmployeeHistoryEvent[];
-  reportingLines: Array<ReportingLine & { managerName: string; managerCode: string }>;
+  reportingLines: Array<
+    ReportingLine & { managerName: string; managerCode: string }
+  >;
   directReportsCount: number;
   teams: Team[];
   positions: Position[];
   canEditPii: boolean;
   canAddHistory: boolean;
+  initialOpsStats: OpsStatisticsResult | null;
+  initialOpsMonth: string;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"work" | "pii" | "history" | "reporting">("work");
+  const [tab, setTab] = useState<"ops" | "work" | "pii" | "history" | "reporting">(
+    employee.cdCode ? "ops" : "work"
+  );
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
 
   const [form, setForm] = useState({
     fullName: employee.fullName,
-    bibNumber: employee.bibNumber ?? "",
+    cdCode: employee.cdCode ?? "",
     hireDate: employee.hireDate,
     teamId: employee.teamId ?? "",
     positionId: employee.positionId,
@@ -64,7 +77,6 @@ export function EmployeeDetailClient({
     caddieGrade: (employee.caddieGrade ?? "") as CaddieGrade | "",
     employmentStatus: employee.employmentStatus,
     personalityTags: employee.personalityTags.join(", "),
-    isPublicListed: employee.isPublicListed,
     changeReason: "",
     // PII
     dateOfBirth: employee.privateDetails?.dateOfBirth ?? "",
@@ -76,7 +88,6 @@ export function EmployeeDetailClient({
     adminNotes: employee.privateDetails?.adminNotes ?? "",
   });
 
-  // Add History Event
   const [histForm, setHistForm] = useState({
     eventType: "achievement" as HistoryEventType,
     eventDate: new Date().toISOString().slice(0, 10),
@@ -91,7 +102,7 @@ export function EmployeeDetailClient({
     try {
       const payload: Record<string, unknown> = {
         fullName: form.fullName,
-        bibNumber: form.bibNumber || null,
+        cdCode: form.cdCode || null,
         hireDate: form.hireDate,
         teamId: form.teamId || null,
         positionId: form.positionId,
@@ -102,7 +113,6 @@ export function EmployeeDetailClient({
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean),
-        isPublicListed: form.isPublicListed,
         changeReason: form.changeReason || undefined,
       };
       if (canEditPii) {
@@ -129,7 +139,7 @@ export function EmployeeDetailClient({
       }
       setMsg({
         type: "ok",
-        text: "Đã lưu thay đổi, tự động ghi Quá trình công tác (nếu đổi Tổ/Hạng/Vị trí/Trạng thái) và Audit Log.",
+        text: "Đã lưu thay đổi, tự động ghi Quá trình công tác (nếu đổi Mã số CD/Tổ/Hạng/Vị trí/Trạng thái) và Audit Log.",
       });
       setForm((prev) => ({ ...prev, changeReason: "" }));
       router.refresh();
@@ -159,7 +169,10 @@ export function EmployeeDetailClient({
         title: "",
         description: "",
       });
-      setMsg({ type: "ok", text: "Đã ghi nhận sự kiện bất biến vào Quá trình công tác." });
+      setMsg({
+        type: "ok",
+        text: "Đã ghi nhận sự kiện bất biến vào Quá trình công tác.",
+      });
       router.refresh();
     } finally {
       setSaving(false);
@@ -167,33 +180,32 @@ export function EmployeeDetailClient({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Header Banner */}
-      <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-xl shrink-0">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Header Banner — Mã số CD nổi bật ĐẦU TIÊN */}
+      <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5 sm:gap-4">
+          <div className="hidden sm:flex w-16 h-16 rounded-2xl bg-[#0f4c3a] text-[#e7cf96] items-center justify-center font-bold text-xl shrink-0">
             {getInitials(employee.fullName)}
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-stone-100 text-[#13221d]">
-                {employee.employeeCode}
-              </span>
-              {employee.bibNumber && (
-                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0f4c3a]/10 text-[#0f4c3a]">
-                  Số áo #{employee.bibNumber}
-                </span>
-              )}
+              <CdCodeBadge
+                code={employee.cdCode}
+                fallbackLabel={employee.employeeCode}
+                size="lg"
+              />
               {employee.caddieGrade && (
-                <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[#fbf4e4] text-[#a87e29] border border-[#ecd9ae]">
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[#fbf4e4] text-[#a87e29] border border-[#ecd9ae]">
                   Hạng {employee.caddieGrade}
                 </span>
               )}
-              <span className="text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
-                {employee.contractType === "full_time" ? "Full-time" : "Part-time"}
+              <span className="text-xs px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-medium">
+                {employee.contractType === "full_time"
+                  ? "Full-time"
+                  : "Part-time"}
               </span>
             </div>
-            <h1 className="text-2xl font-bold text-[#13221d] mt-1">
+            <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-1.5">
               {employee.fullName}
             </h1>
             <p className="text-xs sm:text-sm text-[#54665f]">
@@ -205,7 +217,7 @@ export function EmployeeDetailClient({
         </div>
 
         {/* Score Panel strictly obeying [Q8] */}
-        <div className="rounded-xl border border-[#e3e8e2] bg-[#f7f8f5] px-4 py-3 min-w-[210px]">
+        <div className="rounded-xl border border-[#e3e8e2] bg-[#f7f8f5] px-4 py-3 min-w-[200px] shrink-0">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#54665f]">
             Điểm tổng EDP [Q8]
           </p>
@@ -245,19 +257,25 @@ export function EmployeeDetailClient({
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[#e3e8e2] pb-2">
+      {/* Tabs (horizontal scrollable on mobile) */}
+      <div className="flex gap-2 overflow-x-auto pb-1 border-b border-[#e3e8e2]">
         {[
+          ...(initialOpsStats
+            ? [{ id: "ops", label: "Phạt · Nghỉ · Đổi ca" }]
+            : []),
           { id: "work", label: "Hồ sơ công việc" },
-          { id: "pii", label: employee.canViewPii ? "Thông tin riêng tư (PII)" : "Thông tin PII (Khóa)" },
+          {
+            id: "pii",
+            label: employee.canViewPii ? "Thông tin PII" : "PII (Khóa)",
+          },
           { id: "history", label: `Quá trình công tác (${history.length})` },
-          { id: "reporting", label: `Cơ cấu báo cáo (${reportingLines.length})` },
+          { id: "reporting", label: `Tuyến báo cáo (${reportingLines.length})` },
         ].map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id as typeof tab)}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               tab === t.id
                 ? "bg-[#0f4c3a] text-white"
                 : "bg-white border border-[#e3e8e2] text-[#54665f] hover:text-[#13221d]"
@@ -268,29 +286,43 @@ export function EmployeeDetailClient({
         ))}
       </div>
 
+      {/* Tab 0: Phạt / Xin nghỉ / Xin đổi ca */}
+      {tab === "ops" && initialOpsStats && (
+        <EmployeeOpsPanel
+          employeeId={employee.id}
+          cdCode={employee.cdCode}
+          initialStats={initialOpsStats}
+          initialMonth={initialOpsMonth}
+          canRecord={employee.canRecordOps}
+        />
+      )}
+
       {/* Tab 1: Work Info */}
       {tab === "work" && (
         <form
           onSubmit={handleSave}
-          className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm space-y-4 text-xs"
+          className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6 shadow-sm space-y-4 text-xs"
         >
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-bold text-[#0f4c3a] mb-1">
+                Mã số CD (VD: 03, 78, 212)
+              </label>
+              <input
+                disabled={!employee.canEdit}
+                value={form.cdCode}
+                onChange={(e) => setForm({ ...form, cdCode: e.target.value })}
+                placeholder="Trống nếu là quản lý"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#0f4c3a]/40 font-mono text-sm font-bold disabled:bg-stone-50"
+              />
+            </div>
             <div>
               <label className="block font-semibold mb-1">Họ và tên</label>
               <input
                 disabled={!employee.canEdit}
                 value={form.fullName}
                 onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Số áo (Bib)</label>
-              <input
-                disabled={!employee.canEdit}
-                value={form.bibNumber}
-                onChange={(e) => setForm({ ...form, bibNumber: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] font-mono disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] text-sm disabled:bg-stone-50"
               />
             </div>
             <div>
@@ -300,7 +332,7 @@ export function EmployeeDetailClient({
                 disabled={!employee.canEdit}
                 value={form.hireDate}
                 onChange={(e) => setForm({ ...form, hireDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
               />
             </div>
 
@@ -310,7 +342,7 @@ export function EmployeeDetailClient({
                 disabled={!employee.canEdit}
                 value={form.teamId}
                 onChange={(e) => setForm({ ...form, teamId: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
               >
                 {teams.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -325,8 +357,10 @@ export function EmployeeDetailClient({
               <select
                 disabled={!employee.canEdit}
                 value={form.positionId}
-                onChange={(e) => setForm({ ...form, positionId: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                onChange={(e) =>
+                  setForm({ ...form, positionId: e.target.value })
+                }
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
               >
                 {positions.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -337,14 +371,17 @@ export function EmployeeDetailClient({
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Hạng Caddie (A/B/C)</label>
+              <label className="block font-semibold mb-1">Hạng CD (A/B/C)</label>
               <select
                 disabled={!employee.canEdit}
                 value={form.caddieGrade}
                 onChange={(e) =>
-                  setForm({ ...form, caddieGrade: e.target.value as CaddieGrade | "" })
+                  setForm({
+                    ...form,
+                    caddieGrade: e.target.value as CaddieGrade | "",
+                  })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
               >
                 <option value="A">Hạng A</option>
                 <option value="B">Hạng B</option>
@@ -354,14 +391,19 @@ export function EmployeeDetailClient({
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Hình thức làm việc</label>
+              <label className="block font-semibold mb-1">
+                Hình thức làm việc
+              </label>
               <select
                 disabled={!employee.canEdit}
                 value={form.contractType}
                 onChange={(e) =>
-                  setForm({ ...form, contractType: e.target.value as ContractType })
+                  setForm({
+                    ...form,
+                    contractType: e.target.value as ContractType,
+                  })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
               >
                 <option value="full_time">Full-time</option>
                 <option value="part_time">Part-time</option>
@@ -369,7 +411,9 @@ export function EmployeeDetailClient({
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Trạng thái làm việc</label>
+              <label className="block font-semibold mb-1">
+                Trạng thái làm việc
+              </label>
               <select
                 disabled={!employee.canEdit}
                 value={form.employmentStatus}
@@ -379,7 +423,7 @@ export function EmployeeDetailClient({
                     employmentStatus: e.target.value as EmploymentStatus,
                   })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
               >
                 <option value="active">Đang làm việc</option>
                 <option value="probation">Thử việc</option>
@@ -389,30 +433,19 @@ export function EmployeeDetailClient({
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Thẻ tính cách điều hành</label>
+              <label className="block font-semibold mb-1">
+                Thẻ tính cách điều hành
+              </label>
               <input
                 disabled={!employee.canEdit}
                 value={form.personalityTags}
                 onChange={(e) =>
                   setForm({ ...form, personalityTags: e.target.value })
                 }
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
               />
             </div>
           </div>
-
-          <label className="inline-flex items-center gap-2 pt-1 cursor-pointer">
-            <input
-              type="checkbox"
-              disabled={!employee.canEdit}
-              checked={form.isPublicListed}
-              onChange={(e) =>
-                setForm({ ...form, isPublicListed: e.target.checked })
-              }
-              className="accent-[#0f4c3a]"
-            />
-            <span>Hiển thị trên Cổng Công khai `/caddies` cho Golfer tra cứu</span>
-          </label>
 
           {employee.canEdit ? (
             <div className="pt-3 border-t border-[#eef1ed] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -421,8 +454,8 @@ export function EmployeeDetailClient({
                 onChange={(e) =>
                   setForm({ ...form, changeReason: e.target.value })
                 }
-                placeholder="Lý do điều chỉnh (tự động ghi vào Quá trình công tác & Audit Log)..."
-                className="flex-1 px-3 py-2 rounded-lg border border-[#d6ddd5]"
+                placeholder="Lý do điều chỉnh (tự động ghi Quá trình công tác & Audit Log)..."
+                className="flex-1 px-3 py-2.5 rounded-lg border border-[#d6ddd5]"
               />
               <button
                 type="submit"
@@ -443,7 +476,7 @@ export function EmployeeDetailClient({
 
       {/* Tab 2: Private PII */}
       {tab === "pii" && (
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6 shadow-sm">
           {!employee.canViewPii ? (
             <div className="py-10 text-center space-y-2">
               <Lock className="w-8 h-8 text-stone-400 mx-auto" />
@@ -451,7 +484,8 @@ export function EmployeeDetailClient({
                 Thông tin PII nhạy cảm được bảo vệ bởi RBAC &amp; PostgreSQL RLS
               </p>
               <p className="text-xs text-[#54665f] max-w-md mx-auto">
-                Chỉ <strong>HR / Nhân sự</strong>, <strong>Caddie Master</strong> và{" "}
+                Chỉ <strong>GOM (Trần Thị Miên)</strong>,{" "}
+                <strong>Caddie Master (Nguyễn Hoài Nam)</strong> và{" "}
                 <strong>System Admin</strong> mới có quyền xem bảng `employee_private_details` (Ngày sinh, SĐT, CCCD, địa chỉ, ghi chú hành chính).
               </p>
             </div>
@@ -460,7 +494,7 @@ export function EmployeeDetailClient({
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>
-                  Dữ liệu tách biệt trong bảng `employee_private_details` — tuyệt đối không bao giờ xuất hiện trên `/caddies`.
+                  Dữ liệu PII tách biệt trong bảng `employee_private_details` (chức năng HR đã hợp nhất vào GOM &amp; Caddie Master).
                 </span>
               </div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -486,7 +520,9 @@ export function EmployeeDetailClient({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Số điện thoại</label>
+                  <label className="block font-semibold mb-1">
+                    Số điện thoại
+                  </label>
                   <input
                     disabled={!canEditPii}
                     value={form.phone}
@@ -495,7 +531,9 @@ export function EmployeeDetailClient({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Liên hệ khẩn cấp</label>
+                  <label className="block font-semibold mb-1">
+                    Liên hệ khẩn cấp
+                  </label>
                   <input
                     disabled={!canEditPii}
                     value={form.emergencyContactName}
@@ -506,12 +544,17 @@ export function EmployeeDetailClient({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">SĐT khẩn cấp</label>
+                  <label className="block font-semibold mb-1">
+                    SĐT khẩn cấp
+                  </label>
                   <input
                     disabled={!canEditPii}
                     value={form.emergencyContactPhone}
                     onChange={(e) =>
-                      setForm({ ...form, emergencyContactPhone: e.target.value })
+                      setForm({
+                        ...form,
+                        emergencyContactPhone: e.target.value,
+                      })
                     }
                     className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] font-mono disabled:bg-stone-50"
                   />
@@ -521,14 +564,16 @@ export function EmployeeDetailClient({
                   <input
                     disabled={!canEditPii}
                     value={form.address}
-                    onChange={(e) => setForm({ ...form, address: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, address: e.target.value })
+                    }
                     className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
                   />
                 </div>
               </div>
               <div>
                 <label className="block font-semibold mb-1">
-                  Ghi chú hành chính nội bộ (ẩn với chính Caddy)
+                  Ghi chú hành chính nội bộ (ẩn với chính CD)
                 </label>
                 <textarea
                   rows={3}
@@ -560,7 +605,7 @@ export function EmployeeDetailClient({
       {/* Tab 3: Immutable Work History */}
       {tab === "history" && (
         <div className="grid lg:grid-cols-3 gap-5">
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm">
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6 shadow-sm">
             <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2 mb-4">
               <Clock className="w-4 h-4 text-[#0f4c3a]" />
               Dòng thời gian Quá trình Công tác (Append-only — Không ghi đè)
@@ -587,7 +632,9 @@ export function EmployeeDetailClient({
                     {ev.title}
                   </p>
                   {ev.description && (
-                    <p className="text-xs text-[#54665f] mt-0.5">{ev.description}</p>
+                    <p className="text-xs text-[#54665f] mt-0.5">
+                      {ev.description}
+                    </p>
                   )}
                 </div>
               ))}
@@ -617,7 +664,9 @@ export function EmployeeDetailClient({
                 >
                   <option value="achievement">Thành tích nổi bật</option>
                   <option value="recognition">Khen thưởng / Ghi nhận</option>
-                  <option value="training_completed">Hoàn thành khóa đào tạo</option>
+                  <option value="training_completed">
+                    Hoàn thành khóa đào tạo
+                  </option>
                   <option value="manager_change">Thay đổi quản lý</option>
                 </select>
               </div>
@@ -641,7 +690,7 @@ export function EmployeeDetailClient({
                   onChange={(e) =>
                     setHistForm({ ...histForm, title: e.target.value })
                   }
-                  placeholder="VD: Caddie tiêu biểu tháng 11"
+                  placeholder="VD: CD tiêu biểu tháng 12"
                   className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5]"
                 />
               </div>
@@ -670,8 +719,8 @@ export function EmployeeDetailClient({
 
       {/* Tab 4: Reporting Lines */}
       {tab === "reporting" && (
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#13221d]">
               Tuyến báo cáo (`reporting_lines`)
             </h2>
@@ -697,13 +746,15 @@ export function EmployeeDetailClient({
                   <p className="text-[#54665f]">
                     Vai trò tuyến:{" "}
                     <strong>
-                      {rl.relationshipType === "direct_supervisor"
-                        ? "Tổ trưởng quản lý trực tiếp"
-                        : rl.relationshipType === "assigned_trainer"
-                          ? "Caddie Trainer đánh giá nghiệp vụ"
-                          : rl.relationshipType === "caddie_master"
-                            ? "Caddie Master"
-                            : rl.relationshipType}
+                      {rl.relationshipType === "gom"
+                        ? "Golf Operation Manager (GOM — Cấp cao nhất)"
+                        : rl.relationshipType === "direct_supervisor"
+                          ? "Tổ trưởng quản lý trực tiếp"
+                          : rl.relationshipType === "assigned_trainer"
+                            ? "Caddie Trainer đánh giá nghiệp vụ"
+                            : rl.relationshipType === "caddie_master"
+                              ? "Caddie Master"
+                              : rl.relationshipType}
                     </strong>
                     {rl.isPrimary ? " · Tuyến chính" : ""}
                   </p>
@@ -715,7 +766,7 @@ export function EmployeeDetailClient({
             ))}
             {reportingLines.length === 0 && (
               <p className="text-xs text-[#54665f] py-4">
-                Nhân sự cấp cao nhất (Caddie Master) hoặc chưa gán tuyến báo cáo.
+                Vai trò lãnh đạo cao nhất (GOM — Trần Thị Miên) hoặc chưa gán tuyến báo cáo.
               </p>
             )}
           </div>

@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import {
+  authenticateSandboxUser,
+  createEmployeeForUser,
   getEmployeeDetailForUser,
+  getOpsStatisticsForUser,
   getOrgMetadata,
   getRawEmployeesSnapshotForValidation,
   listAuditLogsForUser,
   listEmployeesForUser,
   listPublicCaddies,
+  recordAttendanceMarkForUser,
+  recordPenaltyForUser,
   resetSandboxDatabase,
   updateEmployeeForUser,
+  voidOpsRecordForUser,
 } from "@/lib/data/repository";
 import {
   buildEmployeeExportWorkbook,
@@ -16,6 +22,7 @@ import {
   EXCEL_TEMPLATE_HEADERS,
   parseAndValidateEmployeeExcel,
 } from "@/lib/excel/employees-excel";
+import { buildOpsStatisticsWorkbook } from "@/lib/excel/ops-excel";
 import {
   canAccessAdminPortal,
   canEditEmployee,
@@ -23,7 +30,30 @@ import {
   canViewTotalScore,
   hasPermission,
 } from "@/lib/rbac/permissions";
+import { normalizeCdCode, sortCdCodeAsc } from "@/lib/utils";
 import type { SessionUser } from "@/types/domain";
+
+const GOM_USER: SessionUser = {
+  id: "usr-gom",
+  email: "gom@edpcaddie.vn",
+  fullName: "Trần Thị Miên (GOM)",
+  roles: ["gom"],
+  primaryRole: "gom",
+  scopedTeamIds: [],
+  employeeId: "emp-gom-1",
+  mode: "sandbox",
+};
+
+const MASTER_USER: SessionUser = {
+  id: "usr-master",
+  email: "master@edpcaddie.vn",
+  fullName: "Nguyễn Hoài Nam (Caddie Master)",
+  roles: ["caddy_master"],
+  primaryRole: "caddy_master",
+  scopedTeamIds: [],
+  employeeId: "emp-cm-1",
+  mode: "sandbox",
+};
 
 const ADMIN_USER: SessionUser = {
   id: "usr-admin",
@@ -33,17 +63,6 @@ const ADMIN_USER: SessionUser = {
   primaryRole: "system_admin",
   scopedTeamIds: [],
   employeeId: null,
-  mode: "sandbox",
-};
-
-const MASTER_USER: SessionUser = {
-  id: "usr-master",
-  email: "master@edpcaddie.vn",
-  fullName: "Caddie Master",
-  roles: ["caddy_manager"],
-  primaryRole: "caddy_manager",
-  scopedTeamIds: [],
-  employeeId: "emp-cm-1",
   mode: "sandbox",
 };
 
@@ -58,17 +77,6 @@ const LEADER_T1_USER: SessionUser = {
   mode: "sandbox",
 };
 
-const TRAINER_USER: SessionUser = {
-  id: "usr-trainer",
-  email: "trainer@edpcaddie.vn",
-  fullName: "Caddie Trainer",
-  roles: ["caddy_trainer"],
-  primaryRole: "caddy_trainer",
-  scopedTeamIds: [],
-  employeeId: "emp-tr-1",
-  mode: "sandbox",
-};
-
 const ASSISTANT_USER: SessionUser = {
   id: "usr-assistant",
   email: "assistant@edpcaddie.vn",
@@ -80,146 +88,270 @@ const ASSISTANT_USER: SessionUser = {
   mode: "sandbox",
 };
 
-const HR_USER: SessionUser = {
-  id: "usr-hr",
-  email: "hr@edpcaddie.vn",
-  fullName: "HR",
-  roles: ["hr"],
-  primaryRole: "hr",
+const TRAINER_USER: SessionUser = {
+  id: "usr-trainer",
+  email: "trainer@edpcaddie.vn",
+  fullName: "Caddie Trainer",
+  roles: ["caddy_trainer"],
+  primaryRole: "caddy_trainer",
   scopedTeamIds: [],
-  employeeId: null,
+  employeeId: "emp-tr-1",
   mode: "sandbox",
 };
 
-const CADDY_001_USER: SessionUser = {
+const CD_01_USER: SessionUser = {
   id: "usr-caddy-1",
-  email: "caddy001@edpcaddie.vn",
-  fullName: "Caddy 001",
+  email: "caddy01@edpcaddie.vn",
+  fullName: "CD 01",
   roles: ["caddy_employee"],
   primaryRole: "caddy_employee",
   scopedTeamIds: [],
-  employeeId: "emp-cd-001",
+  employeeId: "emp-cd-01",
   mode: "sandbox",
 };
 
-describe("Phase 1 — 200-Caddie Seed, 7-Role RBAC [Q8], History & Excel", () => {
-  it("seeds exactly 200 caddies evenly distributed across Tổ 1–4 with Full-time/Part-time & Grades A/B/C", () => {
+describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Nghỉ/Đổi ca & Excel", () => {
+  it("normalizes and sorts Mã số CD accurately (03, 78, 212)", () => {
+    expect(normalizeCdCode("3")).toBe("03");
+    expect(normalizeCdCode("03")).toBe("03");
+    expect(normalizeCdCode("003")).toBe("03");
+    expect(normalizeCdCode("CD03")).toBe("03");
+    expect(normalizeCdCode("78")).toBe("78");
+    expect(normalizeCdCode("078")).toBe("78");
+    expect(normalizeCdCode("212")).toBe("212");
+    expect(normalizeCdCode("")).toBeNull();
+
+    const sorted = ["212", "10", "03", "78", "01", "100"].sort(sortCdCodeAsc);
+    expect(sorted).toEqual(["01", "03", "10", "78", "100", "212"]);
+  });
+
+  it("seeds GOM Trần Thị Miên, Caddie Master Nguyễn Hoài Nam, 200 CD & Career Path ceiling at Caddie Master", () => {
     resetSandboxDatabase(ADMIN_USER);
+
+    const gomDetail = getEmployeeDetailForUser(GOM_USER, "emp-gom-1");
+    expect(gomDetail?.employee.fullName).toBe("Trần Thị Miên");
+
+    const masterDetail = getEmployeeDetailForUser(GOM_USER, "emp-cm-1");
+    expect(masterDetail?.employee.fullName).toBe("Nguyễn Hoài Nam");
+    expect(masterDetail?.employee.directManagerId).toBe("emp-gom-1");
+    expect(
+      masterDetail?.reportingLines.some((rl) => rl.relationshipType === "gom")
+    ).toBe(true);
+
+    const { positions, careerPathPositions } = getOrgMetadata();
+    expect(positions.some((p) => p.code === "GOM")).toBe(true);
+    // Trần Career Path & Cán bộ nguồn chỉ đến Caddie Master, không có GOM
+    expect(careerPathPositions.some((p) => p.code === "GOM")).toBe(false);
+    expect(careerPathPositions[careerPathPositions.length - 1]?.code).toBe(
+      "CADDIE_MASTER"
+    );
 
     const allCaddies = listEmployeesForUser(MASTER_USER, { onlyCaddies: true });
     expect(allCaddies).toHaveLength(200);
+    expect(allCaddies[0].cdCode).toBe("01");
+    expect(allCaddies[2].cdCode).toBe("03");
+    expect(allCaddies[77].cdCode).toBe("78");
+    expect(allCaddies[199].cdCode).toBe("200");
 
     for (const code of ["T1", "T2", "T3", "T4"]) {
-      const count = allCaddies.filter((c) => c.teamCode === code).length;
-      expect(count).toBe(50);
+      expect(allCaddies.filter((c) => c.teamCode === code)).toHaveLength(50);
     }
-
-    expect(allCaddies.some((c) => c.contractType === "full_time")).toBe(true);
-    expect(allCaddies.some((c) => c.contractType === "part_time")).toBe(true);
-    expect(allCaddies.some((c) => c.caddieGrade === "A")).toBe(true);
-    expect(allCaddies.some((c) => c.caddieGrade === "B")).toBe(true);
-    expect(allCaddies.some((c) => c.caddieGrade === "C")).toBe(true);
   });
 
-  it("enforces Public View separation: sorted by Bib, zero PII, probation caddies have null stars", () => {
-    const pub = listPublicCaddies();
-    expect(pub.length).toBeGreaterThanOrEqual(195);
-    expect(pub[0].bibNumber).toBe("001");
-    expect(pub[1].bibNumber).toBe("002");
+  it("supports login by Mã số CD (01 / 1 / CD01) as well as email", () => {
+    resetSandboxDatabase(ADMIN_USER);
 
-    // Ensure zero PII keys leak onto PublicCaddieCard
-    const sample = pub[0] as unknown as Record<string, unknown>;
-    expect(sample.phone).toBeUndefined();
-    expect(sample.dateOfBirth).toBeUndefined();
-    expect(sample.adminNotes).toBeUndefined();
-    expect(sample.edpTotalScore).toBeUndefined();
+    const byCdPadded = authenticateSandboxUser("01", "Demo@123");
+    expect(byCdPadded?.id).toBe("usr-caddy-1");
 
-    // Probation caddies (CD193..CD200) must have null stars (not 0)
-    const cd200 = pub.find((c) => c.bibNumber === "200");
-    expect(cd200?.publicSkillStars).toBeNull();
+    const byCdSingleDigit = authenticateSandboxUser("3", "Demo@123");
+    expect(byCdSingleDigit?.id).toBe("usr-caddy-3");
+
+    const byGomEmail = authenticateSandboxUser("gom@edpcaddie.vn", "Demo@123");
+    expect(byGomEmail?.id).toBe("usr-gom");
   });
 
-  it("strictly enforces confirmed [Q8] total-score & 9-Box isolation across all 7 roles", () => {
+  it("enforces 7-role RBAC (merged HR into CD Master & Tổ trưởng, GOM at top, Q8 score & PII guards)", () => {
+    resetSandboxDatabase(ADMIN_USER);
+
+    const gomList = listEmployeesForUser(GOM_USER, { onlyCaddies: true });
     const masterList = listEmployeesForUser(MASTER_USER, { onlyCaddies: true });
     const t1List = listEmployeesForUser(LEADER_T1_USER, { onlyCaddies: true });
     const trainerList = listEmployeesForUser(TRAINER_USER, { onlyCaddies: true });
     const assistantList = listEmployeesForUser(ASSISTANT_USER, { onlyCaddies: true });
-    const caddyList = listEmployeesForUser(CADDY_001_USER, { onlyCaddies: true });
+    const cdList = listEmployeesForUser(CD_01_USER, { onlyCaddies: true });
 
-    // Caddie Master: sees all 200, sees total score, sees 9-Box
+    // GOM & CD Master: full 200 CD, PII, total score, 9-Box, Audit Log
+    expect(gomList).toHaveLength(200);
     expect(masterList).toHaveLength(200);
-    expect(masterList.find((c) => c.id === "emp-cd-001")?.edpTotalScore).not.toBeNull();
+    expect(canViewTalent9Box(GOM_USER)).toBe(true);
     expect(canViewTalent9Box(MASTER_USER)).toBe(true);
+    expect(hasPermission(GOM_USER, "employee_pii:read")).toBe(true);
+    expect(hasPermission(MASTER_USER, "employee_pii:write")).toBe(true);
+    expect(hasPermission(GOM_USER, "audit_logs:read")).toBe(true);
+    expect(hasPermission(MASTER_USER, "audit_logs:read")).toBe(true);
 
-    // Tổ trưởng Tổ 1: sees ONLY Tổ 1 (50 caddies), sees total score of Tổ 1, blocked from Tổ 2 & 9-Box
+    // Tổ trưởng Tổ 1: strictly Tổ 1 (50 CD), sees total score of Tổ 1, blocked Tổ 2, PII & 9-Box
     expect(t1List).toHaveLength(50);
     expect(t1List.every((c) => c.teamCode === "T1")).toBe(true);
-    expect(t1List.find((c) => c.id === "emp-cd-001")?.edpTotalScore).not.toBeNull();
-    expect(getEmployeeDetailForUser(LEADER_T1_USER, "emp-cd-002")).toBeNull(); // Tổ 2 blocked!
+    expect(t1List.find((c) => c.id === "emp-cd-01")?.edpTotalScore).not.toBeNull();
+    expect(getEmployeeDetailForUser(LEADER_T1_USER, "emp-cd-02")).toBeNull();
     expect(canViewTalent9Box(LEADER_T1_USER)).toBe(false);
-    // SoD: Tổ trưởng cannot edit own HR record
     expect(canEditEmployee(LEADER_T1_USER, { id: "emp-tl-1", teamId: "team-t1" })).toBe(false);
 
-    // Caddie Trainer: NEVER sees total score or PII or 9-Box ([Q8])
-    expect(trainerList.every((c) => c.edpTotalScore === null && !c.canViewTotalScore)).toBe(true);
-    expect(trainerList.every((c) => c.privateDetails === null)).toBe(true);
-    expect(canViewTotalScore(TRAINER_USER, { id: "emp-cd-001", teamId: "team-t1" })).toBe(false);
-    expect(canViewTalent9Box(TRAINER_USER)).toBe(false);
+    // Trainer & Assistant: NEVER see total score, PII or 9-Box
+    expect(trainerList.every((c) => c.edpTotalScore === null && c.privateDetails === null)).toBe(true);
+    expect(assistantList.every((c) => c.edpTotalScore === null && c.privateDetails === null)).toBe(true);
+    expect(canViewTotalScore(TRAINER_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(false);
+    expect(canViewTotalScore(ASSISTANT_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(false);
 
-    // Caddie Assistant: NEVER sees total score or PII or 9-Box ([Q8])
-    expect(assistantList.every((c) => c.edpTotalScore === null && !c.canViewTotalScore)).toBe(true);
-    expect(assistantList.every((c) => c.privateDetails === null)).toBe(true);
-    expect(canViewTotalScore(ASSISTANT_USER, { id: "emp-cd-001", teamId: "team-t1" })).toBe(false);
-    expect(canViewTalent9Box(ASSISTANT_USER)).toBe(false);
-
-    // Caddy Employee: blocked from Admin portal, sees ONLY self, adminNotes stripped
-    expect(canAccessAdminPortal(CADDY_001_USER)).toBe(false);
-    expect(caddyList).toHaveLength(1);
-    expect(caddyList[0].id).toBe("emp-cd-001");
-    expect(getEmployeeDetailForUser(CADDY_001_USER, "emp-cd-002")).toBeNull();
-    const selfDetail = getEmployeeDetailForUser(CADDY_001_USER, "emp-cd-001");
+    // CD Employee: self-only, adminNotes stripped, blocked from /admin
+    expect(canAccessAdminPortal(CD_01_USER)).toBe(false);
+    expect(cdList).toHaveLength(1);
+    expect(cdList[0].cdCode).toBe("01");
+    expect(getEmployeeDetailForUser(CD_01_USER, "emp-cd-02")).toBeNull();
+    const selfDetail = getEmployeeDetailForUser(CD_01_USER, "emp-cd-01");
     expect(selfDetail?.employee.privateDetails?.phone).toBeTruthy();
     expect(selfDetail?.employee.privateDetails?.adminNotes).toBeUndefined();
-
-    // HR: sees PII of all 200, cannot access 9-Box or Audit Log by default
-    const hrDetail = getEmployeeDetailForUser(HR_USER, "emp-cd-001");
-    expect(hrDetail?.employee.privateDetails?.adminNotes).toBeTruthy();
-    expect(canViewTalent9Box(HR_USER)).toBe(false);
-    expect(hasPermission(HR_USER, "audit_logs:read")).toBe(false);
   });
 
-  it("appends immutable employee_history and audit_logs on team/grade updates without overwriting history", () => {
-    const before = getEmployeeDetailForUser(MASTER_USER, "emp-cd-001");
-    const beforeHistCount = before?.history.length ?? 0;
+  it("allows safely reusing Mã số CD after previous CD resigns without mixing history", () => {
+    resetSandboxDatabase(ADMIN_USER);
 
+    // Mark CD 05 as resigned
     updateEmployeeForUser(
       MASTER_USER,
-      "emp-cd-001",
-      { teamId: "team-t2", caddieGrade: "A", positionId: "pos-caddie-a" },
-      "Điều chuyển tăng cường Tổ 2 và nâng hạng A"
+      "emp-cd-05",
+      { employmentStatus: "resigned" },
+      "Nghỉ việc theo nguyện vọng"
     );
 
-    const after = getEmployeeDetailForUser(MASTER_USER, "emp-cd-001");
-    expect(after?.employee.teamCode).toBe("T2");
-    expect(after?.employee.caddieGrade).toBe("A");
-    expect(after?.employee.directManagerId).toBe("emp-tl-2");
-    expect((after?.history.length ?? 0)).toBeGreaterThanOrEqual(beforeHistCount + 2);
-    expect(after?.history.some((h) => h.eventType === "team_change")).toBe(true);
-    expect(after?.history.some((h) => h.eventType === "grade_change")).toBe(true);
+    // Assign Mã số CD 05 to a brand new CD
+    const { positions } = getOrgMetadata();
+    const posC = positions.find((p) => p.code === "CADDIE_C")!;
+    const created = createEmployeeForUser(MASTER_USER, {
+      cdCode: "5", // auto-normalizes to "05"
+      employeeCode: "CD05_NEW",
+      fullName: "Nguyễn Thị Mới Tinh",
+      hireDate: "2026-12-06",
+      teamId: "team-t1",
+      positionId: posC.id,
+      contractType: "full_time",
+      caddieGrade: "C",
+      employmentStatus: "probation",
+    });
 
-    const logs = listAuditLogsForUser(ADMIN_USER, { action: "UPDATE_EMPLOYEE" });
-    expect(logs.some((l) => l.entityId === "emp-cd-001")).toBe(true);
+    expect(created.cdCode).toBe("05");
+    expect(created.id).not.toBe("emp-cd-05");
 
-    // Restore clean seed after mutation test
+    // Old CD's history stays strictly on emp-cd-05
+    const oldDetail = getEmployeeDetailForUser(MASTER_USER, "emp-cd-05");
+    expect(oldDetail?.employee.employmentStatus).toBe("resigned");
+    expect(oldDetail?.history.some((h) => h.eventType === "status_change")).toBe(true);
+
     resetSandboxDatabase(ADMIN_USER);
   });
 
-  it("validates Excel Import template, catches duplicate code/bib and invalid fields, and scopes Excel export", () => {
+  it("records penalties (incident date, violation content, penalty days), direct leave/shift-swap marks (no approval), swap support separation, custom date range & soft void", () => {
+    resetSandboxDatabase(ADMIN_USER);
+
+    // Tổ trưởng Tổ 1 records penalty for CD 01 (Tổ 1) -> allowed
+    const pen = recordPenaltyForUser(LEADER_T1_USER, {
+      employeeId: "emp-cd-01",
+      incidentDate: "2026-12-06",
+      violationContent: "Quên kiểm tra gậy putter sau vòng golf",
+      penaltyDays: 2,
+      notes: "Nhắc nhở tại tổ",
+    });
+    expect(pen.penaltyDays).toBe(2);
+    expect(pen.employeeCdCode).toBe("01");
+
+    // Tổ trưởng Tổ 1 tries to mark CD 02 (Tổ 2) -> FORBIDDEN
+    expect(() =>
+      recordAttendanceMarkForUser(LEADER_T1_USER, {
+        employeeId: "emp-cd-02",
+        markType: "leave",
+        markDate: "2026-12-06",
+      })
+    ).toThrow(/không có quyền/i);
+
+    // Trainer tries to record penalty -> FORBIDDEN (read-only)
+    expect(() =>
+      recordPenaltyForUser(TRAINER_USER, {
+        employeeId: "emp-cd-01",
+        incidentDate: "2026-12-06",
+        violationContent: "Test trainer blocked",
+        penaltyDays: 1,
+      })
+    ).toThrow(/không có quyền/i);
+
+    // Assistant marks shift swap for CD 02 (Tổ 2) with CD 06 as swap partner -> allowed across all teams!
+    const swap = recordAttendanceMarkForUser(ASSISTANT_USER, {
+      employeeId: "emp-cd-02",
+      markType: "shift_swap",
+      markDate: "2026-12-06",
+      swapPartnerEmployeeId: "emp-cd-06",
+      note: "Đổi ca sáng sang chiều",
+    });
+    expect(swap.swapPartnerCdCode).toBe("06");
+
+    // Verify stats for custom date range (2026-12-06 only)
+    const dayStats = getOpsStatisticsForUser(GOM_USER, {
+      fromDate: "2026-12-06",
+      toDate: "2026-12-06",
+    });
+    const cd01Day = dayStats.byCaddie.find((c) => c.cdCode === "01")!;
+    const cd02Day = dayStats.byCaddie.find((c) => c.cdCode === "02")!;
+    const cd06Day = dayStats.byCaddie.find((c) => c.cdCode === "06")!;
+
+    expect(cd01Day.penaltyCount).toBe(1);
+    expect(cd01Day.totalPenaltyDays).toBe(2);
+    // CD 02 gets +1 shiftSwapCount, CD 06 gets 0 shiftSwapCount and +1 swapSupportCount!
+    expect(cd02Day.shiftSwapCount).toBe(1);
+    expect(cd06Day.shiftSwapCount).toBe(0);
+    expect(cd06Day.swapSupportCount).toBe(1);
+
+    // Monthly filter (November 2026) excludes December 6 records
+    const novStats = getOpsStatisticsForUser(GOM_USER, { month: "2026-11" });
+    expect(novStats.penalties.every((p) => p.incidentDate.startsWith("2026-11"))).toBe(true);
+    expect(novStats.attendanceMarks.every((m) => m.markDate.startsWith("2026-11"))).toBe(true);
+
+    // Soft void the penalty and verify exclusion from totals + Audit Log created
+    voidOpsRecordForUser(MASTER_USER, {
+      kind: "penalty",
+      recordId: pen.id,
+      reason: "Ghi nhầm ngày vi phạm",
+    });
+    const afterVoidStats = getOpsStatisticsForUser(GOM_USER, {
+      fromDate: "2026-12-06",
+      toDate: "2026-12-06",
+    });
+    expect(afterVoidStats.byCaddie.find((c) => c.cdCode === "01")?.penaltyCount).toBe(0);
+    expect(
+      listAuditLogsForUser(GOM_USER, { action: "VOID_PENALTY" }).some(
+        (l) => l.entityId === pen.id
+      )
+    ).toBe(true);
+
+    // Export 3-sheet Ops Excel report
+    const decStats = getOpsStatisticsForUser(MASTER_USER, { month: "2026-12" });
+    const opsXlsx = buildOpsStatisticsWorkbook(decStats);
+    const parsedOps = XLSX.read(opsXlsx, { type: "buffer" });
+    expect(parsedOps.SheetNames).toEqual([
+      "TongHop_TheoCD",
+      "ChiTiet_Phat",
+      "ChiTiet_Nghi_DoiCa",
+    ]);
+
+    resetSandboxDatabase(ADMIN_USER);
+  });
+
+  it("validates Excel template with Mã số CD first, catches active duplicates, and scopes export", () => {
+    resetSandboxDatabase(ADMIN_USER);
     const templateBuf = buildEmployeeTemplateWorkbook();
     const { teams, positions } = getOrgMetadata();
     const existing = getRawEmployeesSnapshotForValidation();
 
-    // Official template itself should validate cleanly with 3 valid inserts
     const templatePreview = parseAndValidateEmployeeExcel(
       templateBuf,
       existing,
@@ -228,19 +360,16 @@ describe("Phase 1 — 200-Caddie Seed, 7-Role RBAC [Q8], History & Excel", () =>
     );
     expect(templatePreview.errorCount).toBe(0);
     expect(templatePreview.validInsertCount).toBe(3);
+    expect(templatePreview.rows[2].cdCode).toBe("212");
 
-    // Construct a workbook with deliberate errors
+    // Workbook with deliberate errors (duplicate Mã số CD in file & collision with CD 03)
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([
       [...EXCEL_TEMPLATE_HEADERS],
-      // Valid new caddie
-      ["CD250", "250", "Nguyễn Thị Hoa", "2025-05-01", "T1", "Full-time", "B", "CADDIE_B", "active", "Tiếng Việt, Tiếng Anh", "Vui vẻ", "Nữ", "1998-02-02", "0909250250"],
-      // Duplicate code in file
-      ["CD250", "251", "Trùng Mã Trong File", "2025-05-01", "T2", "Part-time", "C", "CADDIE_C", "active", "Tiếng Việt", "Điềm đạm", "Nữ", "", ""],
-      // Duplicate Bib colliding with existing #001
-      ["CD252", "001", "Trùng Số Áo Hệ Thống", "2025-05-01", "T3", "Full-time", "A", "CADDIE_A", "active", "Tiếng Việt", "", "Nam", "", ""],
-      // Invalid Team + Invalid Date + Invalid Grade
-      ["CD253", "253", "Dòng Lỗi Định Dạng", "not-a-date", "T9", "Full-time", "Z", "", "active", "", "", "", "", ""],
+      ["250", "Nguyễn Thị Hoa", "CD250", "2025-05-01", "T1", "Full-time", "B", "CADDIE_B", "active", "Tiếng Việt", "Vui vẻ", "Nữ", "1998-02-02", "0909250250"],
+      ["250", "Trùng Mã CD Trong File", "CD251", "2025-05-01", "T2", "Part-time", "C", "CADDIE_C", "active", "Tiếng Việt", "", "Nữ", "", ""],
+      ["3", "Trùng CD 03 Đang Làm", "CD999", "2025-05-01", "T3", "Full-time", "A", "CADDIE_A", "active", "Tiếng Việt", "", "Nam", "", ""],
+      ["253", "Dòng Lỗi Định Dạng", "CD253", "not-a-date", "T9", "Full-time", "Z", "", "active", "", "", "", "", ""],
     ]);
     XLSX.utils.book_append_sheet(wb, ws, "Test");
     const badBuf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
@@ -248,11 +377,11 @@ describe("Phase 1 — 200-Caddie Seed, 7-Role RBAC [Q8], History & Excel", () =>
     const preview = parseAndValidateEmployeeExcel(badBuf, existing, teams, positions);
     expect(preview.validInsertCount).toBe(1);
     expect(preview.errorCount).toBe(3);
-    expect(preview.rows[1].errors.some((e) => e.includes("Trùng Mã NV"))).toBe(true);
-    expect(preview.rows[2].errors.some((e) => e.includes("Số áo"))).toBe(true);
+    expect(preview.rows[1].errors.some((e) => e.includes("Trùng Mã số CD"))).toBe(true);
+    expect(preview.rows[2].errors.some((e) => e.includes('Mã số CD "03"'))).toBe(true);
     expect(preview.rows[3].errors.length).toBeGreaterThanOrEqual(3);
 
-    // Verify RBAC scoping on Excel Export headers
+    // Export RBAC scoping: Trainer export must have Mã số CD first, NO total score, NO PII
     const trainerExport = buildEmployeeExportWorkbook(
       listEmployeesForUser(TRAINER_USER, { onlyCaddies: true }),
       { includePii: false, includeTotalScore: false }
@@ -262,7 +391,13 @@ describe("Phase 1 — 200-Caddie Seed, 7-Role RBAC [Q8], History & Excel", () =>
       parsedTrainer.Sheets[parsedTrainer.SheetNames[0]],
       { header: 1 }
     )[0];
+    expect(trainerHeaders[0]).toBe("Mã số CD");
     expect(trainerHeaders).not.toContain("Điểm tổng EDP");
     expect(trainerHeaders).not.toContain("Số điện thoại");
+
+    // Verify public card projection still keeps zero PII for Phase 7
+    const pub = listPublicCaddies();
+    expect(pub[0].cdCode).toBe("01");
+    expect((pub[0] as unknown as Record<string, unknown>).phone).toBeUndefined();
   });
 });

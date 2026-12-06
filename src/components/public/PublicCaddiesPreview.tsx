@@ -51,7 +51,7 @@ export function PublicCaddiesPreview({
     const q = normalizeVietnamese(search);
     return caddies.filter((c) => {
       if (q) {
-        const hay = `${c.bibNumber} ${c.fullNameNormalized}`.toLowerCase();
+        const hay = `${c.cdCode} ${c.fullNameNormalized}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (langFilter !== "all" && !c.languages.some((l) => l.code === langFilter)) {
@@ -87,7 +87,7 @@ export function PublicCaddiesPreview({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên Caddie (có hoặc không dấu) hoặc số áo..."
+              placeholder="Tìm tên CD (có hoặc không dấu) hoặc Mã số CD..."
               className="w-full pl-10 pr-3 py-2 text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/20 focus:border-[#0f4c3a]"
             />
           </div>
@@ -136,7 +136,7 @@ export function PublicCaddiesPreview({
             <Filter className="w-3.5 h-3.5" />
             <span>
               Hiển thị <strong className="text-[#13221d]">{filtered.length}</strong> /{" "}
-              {caddies.length} Caddie (mặc định sắp xếp theo Số áo tăng dần)
+              {caddies.length} CD (mặc định sắp xếp theo Mã số CD tăng dần)
             </span>
           </div>
           {hasFilters && (
@@ -174,8 +174,8 @@ export function PublicCaddiesPreview({
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0f4c3a]/10 text-[#0f4c3a]">
-                        #{c.bibNumber}
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0f4c3a] text-[#f6e2b3]">
+                        CD {c.cdCode}
                       </span>
                       <p className="font-semibold text-sm sm:text-base text-[#13221d] truncate">
                         {c.fullName}
@@ -274,11 +274,11 @@ export function PublicCaddiesPreview({
                     </div>
                     <div className="flex justify-end">
                       <Link
-                        href={`/rate/${c.bibNumber}`}
+                        href={`/rate/${c.cdCode}`}
                         className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#0f4c3a] text-white px-3 py-1.5 rounded-lg hover:bg-[#145a44]"
                       >
                         <QrCode className="w-3.5 h-3.5" />
-                        Đánh giá QR Caddie #{c.bibNumber}
+                        Đánh giá QR CD {c.cdCode}
                       </Link>
                     </div>
                   </div>

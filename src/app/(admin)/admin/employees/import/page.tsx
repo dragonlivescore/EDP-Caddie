@@ -15,18 +15,18 @@ export default async function AdminExcelImportPage() {
         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#54665f] hover:text-[#0f4c3a]"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
-        Quay lại Danh sách Hồ sơ Caddie
+        Quay lại Danh bạ CD
       </Link>
 
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-          Nhập liệu Hàng loạt · 200 Caddie
+          Nhập liệu Hàng loạt · ~200 CD
         </p>
-        <h1 className="text-2xl font-bold text-[#13221d] mt-0.5">
-          Import / Export Danh sách Nhân sự bằng Excel
+        <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
+          Import / Export Danh sách CD bằng Excel
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Kiểm tra trùng mã nhân viên, trùng số áo và tính hợp lệ của Tổ 1–4, Hạng A/B/C, Full-time/Part-time trước khi ghi vào hệ thống.
+          Chuẩn hóa tự động Mã số CD (03, 78, 212), kiểm tra trùng mã đang hoạt động và hợp lệ Tổ 1–4, Hạng A/B/C trước khi lưu.
         </p>
       </div>
 

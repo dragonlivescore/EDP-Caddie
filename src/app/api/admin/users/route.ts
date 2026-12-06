@@ -11,12 +11,12 @@ const UpdateUserSchema = z.object({
   roles: z
     .array(
       z.enum([
-        "system_admin",
-        "caddy_manager",
+        "gom",
+        "caddy_master",
         "caddy_supervisor",
-        "caddy_trainer",
         "caddy_assistant",
-        "hr",
+        "caddy_trainer",
+        "system_admin",
         "caddy_employee",
       ])
     )
@@ -36,7 +36,10 @@ export async function GET() {
     const users = listUsersForAdmin(session);
     return NextResponse.json({ data: users });
   } catch {
-    return NextResponse.json({ error: "Không có quyền truy cập" }, { status: 403 });
+    return NextResponse.json(
+      { error: "Không có quyền truy cập" },
+      { status: 403 }
+    );
   }
 }
 

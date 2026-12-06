@@ -1,0 +1,44 @@
+import { requirePermissionSession } from "@/lib/auth/session";
+import {
+  getOpsStatisticsForUser,
+  getOrgMetadata,
+  listEmployeesForUser,
+} from "@/lib/data/repository";
+import { hasPermission, ROLE_META } from "@/lib/rbac/permissions";
+import { getCurrentMonthKey } from "@/lib/utils";
+import { OpsTrackerClient } from "@/components/admin/OpsTrackerClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function AdminOpsPage() {
+  const session = await requirePermissionSession("ops_records:read");
+  const currentMonth = getCurrentMonthKey();
+  const initialStats = getOpsStatisticsForUser(session, { month: currentMonth });
+  const caddies = listEmployeesForUser(session, { onlyCaddies: true });
+  const { teams } = getOrgMetadata();
+  const canWrite = hasPermission(session, "ops_records:write");
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
+          Vận hành Nội bộ · Phase 2
+        </p>
+        <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
+          Thống kê Phạt, Xin nghỉ &amp; Xin đổi ca
+        </h1>
+        <p className="text-xs sm:text-sm text-[#54665f] mt-1">
+          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tổng hợp mặc định theo tháng và hỗ trợ tùy chọn khoảng thời gian để làm căn cứ đánh giá cuối tháng / cuối năm.
+        </p>
+      </div>
+
+      <OpsTrackerClient
+        initialStats={initialStats}
+        initialMonth={currentMonth}
+        caddies={caddies}
+        teams={teams}
+        canWrite={canWrite}
+      />
+    </div>
+  );
+}

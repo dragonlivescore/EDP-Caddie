@@ -3,9 +3,15 @@ import { ArrowLeft, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
 import {
   getEmployeeDetailForUser,
+  getOpsStatisticsForUser,
   getOrgMetadata,
 } from "@/lib/data/repository";
-import { canEditPii, hasPermission } from "@/lib/rbac/permissions";
+import {
+  canEditPii,
+  canReadOpsForEmployee,
+  hasPermission,
+} from "@/lib/rbac/permissions";
+import { getCurrentMonthKey } from "@/lib/utils";
 import { EmployeeDetailClient } from "@/components/admin/EmployeeDetailClient";
 
 export const dynamic = "force-dynamic";
@@ -35,11 +41,19 @@ export default async function AdminEmployeeDetailPage({
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0f4c3a] hover:underline"
         >
           <ArrowLeft className="w-4 h-4" />
-          Quay lại Danh sách Hồ sơ
+          Quay lại Danh bạ CD
         </Link>
       </div>
     );
   }
+
+  const currentMonth = getCurrentMonthKey();
+  const initialOpsStats = canReadOpsForEmployee(session, detail.employee)
+    ? getOpsStatisticsForUser(session, {
+        month: currentMonth,
+        employeeId: detail.employee.id,
+      })
+    : null;
 
   return (
     <div className="max-w-5xl mx-auto space-y-4">
@@ -48,7 +62,7 @@ export default async function AdminEmployeeDetailPage({
         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#54665f] hover:text-[#0f4c3a]"
       >
         <ArrowLeft className="w-3.5 h-3.5" />
-        Quay lại Danh sách Hồ sơ Caddie
+        Quay lại Danh bạ CD
       </Link>
 
       <EmployeeDetailClient
@@ -60,6 +74,8 @@ export default async function AdminEmployeeDetailPage({
         positions={positions}
         canEditPii={canEditPii(session)}
         canAddHistory={hasPermission(session, "employee_history:write")}
+        initialOpsStats={initialOpsStats}
+        initialOpsMonth={currentMonth}
       />
     </div>
   );

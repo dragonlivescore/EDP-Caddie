@@ -18,23 +18,27 @@ export interface RoleMetadata {
 }
 
 export const ROLE_META: Record<RoleCode, RoleMetadata> = {
-  system_admin: {
-    code: "system_admin",
-    label: "System Admin",
-    shortLabel: "Admin",
+  gom: {
+    code: "gom",
+    label: "Golf Operation Manager (GOM)",
+    shortLabel: "GOM",
     defaultPath: "/admin",
-    badgeColor: "bg-slate-900 text-white",
-    scopeNote: "Toàn bộ hệ thống, tài khoản, phân quyền & Audit Log",
-    canSeeTotalScoreNote: "Quản trị kỹ thuật (không mặc định xem điểm/9-Box nghiệp vụ)",
+    badgeColor: "bg-[#7c2d12] text-amber-100",
+    scopeNote:
+      "Trưởng bộ phận Điều hành Golf (Trần Thị Miên) — Cấp cao nhất, giám sát & phê duyệt toàn bộ phận",
+    canSeeTotalScoreNote:
+      "Xem toàn bộ 200 CD, PII, Phạt/Nghỉ/Đổi ca, điểm tổng & 9-Box (đến cấp CD Master)",
   },
-  caddy_manager: {
-    code: "caddy_manager",
+  caddy_master: {
+    code: "caddy_master",
     label: "Caddie Master",
-    shortLabel: "Caddie Master",
+    shortLabel: "CD Master",
     defaultPath: "/admin",
     badgeColor: "bg-emerald-900 text-amber-200",
-    scopeNote: "Trưởng bộ phận — Toàn quyền 200 Caddy, 4 Tổ, 9-Box & Talent Pool",
-    canSeeTotalScoreNote: "Được xem toàn bộ điểm tổng của 200 Caddy",
+    scopeNote:
+      "Trưởng bộ phận Caddie (Nguyễn Hoài Nam) — Kiêm HR toàn bộ phận ~200 CD, 4 Tổ, Phạt/Nghỉ/Đổi ca & 9-Box",
+    canSeeTotalScoreNote:
+      "Toàn quyền HR, Phạt/Nghỉ/Đổi ca, xem toàn bộ điểm tổng & 9-Box (trần lộ trình đến CD Master)",
   },
   caddy_supervisor: {
     code: "caddy_supervisor",
@@ -42,17 +46,10 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "Tổ trưởng",
     defaultPath: "/admin",
     badgeColor: "bg-emerald-700 text-white",
-    scopeNote: "Phạm vi riêng Tổ được phân công (Tổ 1 / 2 / 3 / 4)",
-    canSeeTotalScoreNote: "Chỉ được xem điểm tổng của Tổ mình phụ trách",
-  },
-  caddy_trainer: {
-    code: "caddy_trainer",
-    label: "Caddie Trainer",
-    shortLabel: "Trainer",
-    defaultPath: "/admin",
-    badgeColor: "bg-teal-700 text-white",
-    scopeNote: "Đội đào tạo — Nghiệp vụ chuyên môn & khóa đào tạo",
-    canSeeTotalScoreNote: "KHÔNG được xem điểm tổng hay Talent Pool ([Q8])",
+    scopeNote:
+      "Kiêm tác vụ HR cấp tổ — Phạm vi riêng Tổ phụ trách (Tổ 1 / 2 / 3 / 4) & đánh dấu Phạt/Nghỉ/Đổi ca tổ mình",
+    canSeeTotalScoreNote:
+      "Quản lý hồ sơ, đánh dấu Phạt/Nghỉ/Đổi ca & xem điểm tổng của riêng Tổ mình",
   },
   caddy_assistant: {
     code: "caddy_assistant",
@@ -60,48 +57,75 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "Assistant",
     defaultPath: "/admin",
     badgeColor: "bg-amber-700 text-white",
-    scopeNote: "Đội hỗ trợ vận hành — Hồ sơ cơ bản & hỗ trợ duyệt QR",
-    canSeeTotalScoreNote: "KHÔNG được xem điểm tổng, PII hay Talent Pool ([Q8])",
+    scopeNote:
+      "Đội hỗ trợ vận hành — Đánh dấu nhanh Xin nghỉ, Xin đổi ca & Ghi nhận Phạt cho toàn bộ CD",
+    canSeeTotalScoreNote:
+      "Đánh dấu & xem thống kê Phạt/Nghỉ/Đổi ca; KHÔNG xem điểm tổng, PII hay 9-Box",
   },
-  hr: {
-    code: "hr",
-    label: "HR / Nhân sự",
-    shortLabel: "HR",
+  caddy_trainer: {
+    code: "caddy_trainer",
+    label: "Caddie Trainer",
+    shortLabel: "Trainer",
     defaultPath: "/admin",
-    badgeColor: "bg-indigo-700 text-white",
-    scopeNote: "Quản lý hồ sơ 200 nhân sự, PII, Excel & Quá trình công tác",
-    canSeeTotalScoreNote: "Quản lý hồ sơ nhân sự (điểm tổng/9-Box giới hạn theo [Q8])",
+    badgeColor: "bg-teal-700 text-white",
+    scopeNote:
+      "Đội đào tạo — Nghiệp vụ chuyên môn, khóa đào tạo & xem tham khảo thống kê vận hành",
+    canSeeTotalScoreNote:
+      "Chỉ đọc danh bạ & thống kê; KHÔNG xem điểm tổng, PII hay 9-Box",
+  },
+  system_admin: {
+    code: "system_admin",
+    label: "System Admin",
+    shortLabel: "Admin",
+    defaultPath: "/admin",
+    badgeColor: "bg-slate-900 text-white",
+    scopeNote: "Quản trị tài khoản, phân quyền 7 vai trò, cấu hình hệ thống & Audit Log",
+    canSeeTotalScoreNote:
+      "Quản trị kỹ thuật & dữ liệu (không mặc định xem điểm/9-Box nghiệp vụ)",
   },
   caddy_employee: {
     code: "caddy_employee",
-    label: "Caddy Employee",
-    shortLabel: "Caddy",
+    label: "Caddie (CD)",
+    shortLabel: "CD",
     defaultPath: "/my-profile",
     badgeColor: "bg-stone-700 text-white",
-    scopeNote: "Chỉ xem hồ sơ EDP & kết quả công bố của chính mình",
-    canSeeTotalScoreNote: "Chỉ xem kết quả đã công bố của riêng mình tại /my-profile",
+    scopeNote:
+      "Hồ sơ cá nhân theo Mã số CD — Xem lịch sử công tác, thống kê Phạt/Nghỉ/Đổi ca & kết quả của chính mình",
+    canSeeTotalScoreNote:
+      "Chỉ xem dữ liệu & kết quả công bố của riêng mình tại /my-profile",
   },
 };
 
 export const ROLE_PRIORITY: RoleCode[] = [
+  "gom",
+  "caddy_master",
   "system_admin",
-  "caddy_manager",
-  "hr",
   "caddy_supervisor",
-  "caddy_trainer",
   "caddy_assistant",
+  "caddy_trainer",
+  "caddy_employee",
+];
+
+export const ALL_ROLE_CODES: RoleCode[] = [
+  "gom",
+  "caddy_master",
+  "caddy_supervisor",
+  "caddy_assistant",
+  "caddy_trainer",
+  "system_admin",
   "caddy_employee",
 ];
 
 type RolePermissionMap = Partial<Record<PermissionCode, ScopeType>>;
 
 /**
- * Mirrors supabase/migrations/0001_auth_rbac_audit.sql 1-to-1.
- * Enforces [Q8]: ONLY Caddie Master (all), Tổ trưởng (own team), and Self (published)
- * can view total assessment scores. Caddie Trainer & Caddie Assistant are explicitly blocked.
+ * Mirrors supabase/migrations/0001_auth_rbac_audit.sql & 0003_ops_penalties_attendance.sql 1-to-1.
+ * - Vai trò HR độc lập đã hợp nhất vào Caddie Master (toàn bộ phận) và Tổ trưởng (cấp tổ).
+ * - Bổ sung GOM (Trần Thị Miên) là vai trò cao nhất.
+ * - Tổ trưởng & Assistant (cùng CD Master, GOM, Admin) đánh dấu trực tiếp Phạt / Xin nghỉ / Xin đổi ca (không duyệt đơn).
  */
 export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
-  system_admin: {
+  gom: {
     "admin_portal:access": "all",
     "employees:read": "all",
     "employees:write": "all",
@@ -110,11 +134,14 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "employee_pii:write": "all",
     "employee_history:read": "all",
     "employee_history:write": "all",
-    "qr:verify": "all",
-    "users:manage": "all",
+    "ops_records:read": "all",
+    "ops_records:write": "all",
+    "ops_records:void": "all",
+    "assessment_total_score:read": "all",
+    "talent_9box:read": "all",
     "audit_logs:read": "all",
   },
-  caddy_manager: {
+  caddy_master: {
     "admin_portal:access": "all",
     "employees:read": "all",
     "employees:write": "all",
@@ -123,7 +150,9 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "employee_pii:write": "all",
     "employee_history:read": "all",
     "employee_history:write": "all",
-    "qr:verify": "all",
+    "ops_records:read": "all",
+    "ops_records:write": "all",
+    "ops_records:void": "all",
     "assessment_total_score:read": "all",
     "talent_9box:read": "all",
     "audit_logs:read": "all",
@@ -134,21 +163,26 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "employees:write": "assigned_scope",
     "employee_history:read": "assigned_scope",
     "employee_history:write": "assigned_scope",
-    "qr:verify": "assigned_scope",
+    "ops_records:read": "assigned_scope",
+    "ops_records:write": "assigned_scope",
+    "ops_records:void": "assigned_scope",
     "assessment_total_score:read": "assigned_scope",
-  },
-  caddy_trainer: {
-    "admin_portal:access": "all",
-    "employees:read": "all",
-    "employee_history:read": "all",
   },
   caddy_assistant: {
     "admin_portal:access": "all",
     "employees:read": "all",
     "employee_history:read": "all",
-    "qr:verify": "all",
+    "ops_records:read": "all",
+    "ops_records:write": "all",
+    "ops_records:void": "all",
   },
-  hr: {
+  caddy_trainer: {
+    "admin_portal:access": "all",
+    "employees:read": "all",
+    "employee_history:read": "all",
+    "ops_records:read": "all",
+  },
+  system_admin: {
     "admin_portal:access": "all",
     "employees:read": "all",
     "employees:write": "all",
@@ -157,10 +191,16 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "employee_pii:write": "all",
     "employee_history:read": "all",
     "employee_history:write": "all",
+    "ops_records:read": "all",
+    "ops_records:write": "all",
+    "ops_records:void": "all",
+    "users:manage": "all",
+    "audit_logs:read": "all",
   },
   caddy_employee: {
     "employees:read": "self",
     "employee_history:read": "self",
+    "ops_records:read": "self",
     "assessment_total_score:read": "self",
   },
 };
@@ -232,11 +272,15 @@ export function canEditEmployee(
   const scope = getPermissionScope(user, "employees:write");
   if (scope === "all") return true;
   if (scope === "assigned_scope") {
-    // Segregation of Duties (SoD): Tổ trưởng cannot edit their own HR record
+    // Segregation of Duties (SoD): Tổ trưởng không tự sửa hồ sơ chính mình
     if (user.employeeId && user.employeeId === employee.id) return false;
     return isInUserTeamScope(user, employee);
   }
   return false;
+}
+
+export function canCreateEmployee(user: SessionUser | null): boolean {
+  return getPermissionScope(user, "employees:write") === "all";
 }
 
 export function canViewPii(
@@ -246,7 +290,6 @@ export function canViewPii(
   if (!user) return false;
   const scope = getPermissionScope(user, "employee_pii:read");
   if (scope === "all") return true;
-  // Self can see own basic contact info (excluding adminNotes)
   return Boolean(user.employeeId && user.employeeId === employee.id);
 }
 
@@ -254,11 +297,61 @@ export function canEditPii(user: SessionUser | null): boolean {
   return getPermissionScope(user, "employee_pii:write") === "all";
 }
 
+export function canReadOpsForEmployee(
+  user: SessionUser | null,
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  if (user.employeeId && user.employeeId === employee.id) return true;
+  const scope = getPermissionScope(user, "ops_records:read");
+  if (scope === "all") return true;
+  if (scope === "assigned_scope") return isInUserTeamScope(user, employee);
+  return false;
+}
+
+export function canWriteOpsForEmployee(
+  user: SessionUser | null,
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  const scope = getPermissionScope(user, "ops_records:write");
+  if (!scope) return false;
+  if (scope === "all") return true;
+  if (scope === "assigned_scope") {
+    return isInUserTeamScope(user, employee);
+  }
+  return false;
+}
+
+export function canVoidOpsRecord(
+  user: SessionUser | null,
+  record: { employeeId: string; recordedBy: string | null },
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  if (
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("system_admin")
+  ) {
+    return true;
+  }
+  const scope = getPermissionScope(user, "ops_records:void");
+  if (!scope) return false;
+  if (user.roles.includes("caddy_supervisor")) {
+    return isInUserTeamScope(user, employee);
+  }
+  if (user.roles.includes("caddy_assistant")) {
+    return record.recordedBy === user.id;
+  }
+  return false;
+}
+
 /**
- * Strictly enforces confirmed [Q8]:
- * - Caddie Master (caddy_manager): ALL 200 Caddies
- * - Tổ trưởng (caddy_supervisor): ONLY Caddies in their assigned Tổ (T1–T4)
- * - Caddy Employee: ONLY own published score
+ * Strictly enforces [Q8]:
+ * - GOM & Caddie Master: ALL 200 CD
+ * - Tổ trưởng: ONLY CD in their assigned Tổ (T1–T4)
+ * - CD Employee: ONLY own published score
  * - Caddie Trainer & Caddie Assistant: NEVER
  */
 export function canViewTotalScore(
@@ -295,7 +388,6 @@ export function sanitizePrivateDetailsForUser(
     return details;
   }
   if (user.employeeId && user.employeeId === employee.id) {
-    // Self sees personal profile info EXCEPT internal adminNotes
     const { adminNotes: _hidden, ...selfSafe } = details;
     void _hidden;
     return selfSafe;

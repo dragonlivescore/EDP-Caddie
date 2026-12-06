@@ -1,0 +1,45 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getSessionUser } from "@/lib/auth/session";
+import { recordPenaltyForUser } from "@/lib/data/repository";
+
+const RecordPenaltySchema = z.object({
+  employeeId: z.string().min(1, "Vui lòng chọn CD"),
+  incidentDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày mắc lỗi không hợp lệ (YYYY-MM-DD)"),
+  violationContent: z
+    .string()
+    .min(3, "Vui lòng nhập nội dung lỗi (tối thiểu 3 ký tự)")
+    .max(500),
+  penaltyDays: z.coerce
+    .number()
+    .min(0, "Số ngày bị phạt không được âm")
+    .max(365, "Số ngày bị phạt tối đa 365 ngày"),
+  notes: z.string().max(400).nullable().optional(),
+});
+
+export async function POST(request: Request) {
+  const session = await getSessionUser();
+  if (!session) {
+    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  }
+
+  try {
+    const body = await request.json();
+    const parsed = RecordPenaltySchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Dữ liệu phạt không hợp lệ" },
+        { status: 400 }
+      );
+    }
+
+    const created = recordPenaltyForUser(session, parsed.data);
+    return NextResponse.json({ data: created }, { status: 201 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Không thể ghi nhận phạt";
+    const status = msg.includes("không có quyền") ? 403 : 400;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}
