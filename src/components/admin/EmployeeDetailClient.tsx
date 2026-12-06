@@ -1,0 +1,726 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Lock,
+  Plus,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Star,
+} from "lucide-react";
+import {
+  formatDateVi,
+  formatExperienceLabel,
+  getInitials,
+} from "@/lib/utils";
+import type {
+  CaddieGrade,
+  ContractType,
+  EmployeeHistoryEvent,
+  EmployeeViewModel,
+  EmploymentStatus,
+  HistoryEventType,
+  Position,
+  ReportingLine,
+  Team,
+} from "@/types/domain";
+
+export function EmployeeDetailClient({
+  employee,
+  history,
+  reportingLines,
+  directReportsCount,
+  teams,
+  positions,
+  canEditPii,
+  canAddHistory,
+}: {
+  employee: EmployeeViewModel;
+  history: EmployeeHistoryEvent[];
+  reportingLines: Array<ReportingLine & { managerName: string; managerCode: string }>;
+  directReportsCount: number;
+  teams: Team[];
+  positions: Position[];
+  canEditPii: boolean;
+  canAddHistory: boolean;
+}) {
+  const router = useRouter();
+  const [tab, setTab] = useState<"work" | "pii" | "history" | "reporting">("work");
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const [form, setForm] = useState({
+    fullName: employee.fullName,
+    bibNumber: employee.bibNumber ?? "",
+    hireDate: employee.hireDate,
+    teamId: employee.teamId ?? "",
+    positionId: employee.positionId,
+    contractType: employee.contractType,
+    caddieGrade: (employee.caddieGrade ?? "") as CaddieGrade | "",
+    employmentStatus: employee.employmentStatus,
+    personalityTags: employee.personalityTags.join(", "),
+    isPublicListed: employee.isPublicListed,
+    changeReason: "",
+    // PII
+    dateOfBirth: employee.privateDetails?.dateOfBirth ?? "",
+    gender: employee.privateDetails?.gender ?? "",
+    phone: employee.privateDetails?.phone ?? "",
+    address: employee.privateDetails?.address ?? "",
+    emergencyContactName: employee.privateDetails?.emergencyContactName ?? "",
+    emergencyContactPhone: employee.privateDetails?.emergencyContactPhone ?? "",
+    adminNotes: employee.privateDetails?.adminNotes ?? "",
+  });
+
+  // Add History Event
+  const [histForm, setHistForm] = useState({
+    eventType: "achievement" as HistoryEventType,
+    eventDate: new Date().toISOString().slice(0, 10),
+    title: "",
+    description: "",
+  });
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    setSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        fullName: form.fullName,
+        bibNumber: form.bibNumber || null,
+        hireDate: form.hireDate,
+        teamId: form.teamId || null,
+        positionId: form.positionId,
+        contractType: form.contractType,
+        caddieGrade: form.caddieGrade || null,
+        employmentStatus: form.employmentStatus,
+        personalityTags: form.personalityTags
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        isPublicListed: form.isPublicListed,
+        changeReason: form.changeReason || undefined,
+      };
+      if (canEditPii) {
+        payload.privateDetails = {
+          dateOfBirth: form.dateOfBirth || null,
+          gender: form.gender || null,
+          phone: form.phone || null,
+          address: form.address || null,
+          emergencyContactName: form.emergencyContactName || null,
+          emergencyContactPhone: form.emergencyContactPhone || null,
+          adminNotes: form.adminNotes || null,
+        };
+      }
+
+      const res = await fetch(`/api/employees/${employee.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Cập nhật thất bại" });
+        return;
+      }
+      setMsg({
+        type: "ok",
+        text: "Đã lưu thay đổi, tự động ghi Quá trình công tác (nếu đổi Tổ/Hạng/Vị trí/Trạng thái) và Audit Log.",
+      });
+      setForm((prev) => ({ ...prev, changeReason: "" }));
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddHistory(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/employees/${employee.id}/history`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(histForm),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Không thể ghi sự kiện" });
+        return;
+      }
+      setHistForm({
+        eventType: "achievement",
+        eventDate: new Date().toISOString().slice(0, 10),
+        title: "",
+        description: "",
+      });
+      setMsg({ type: "ok", text: "Đã ghi nhận sự kiện bất biến vào Quá trình công tác." });
+      router.refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Header Banner */}
+      <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="w-16 h-16 rounded-2xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-xl shrink-0">
+            {getInitials(employee.fullName)}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-stone-100 text-[#13221d]">
+                {employee.employeeCode}
+              </span>
+              {employee.bibNumber && (
+                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[#0f4c3a]/10 text-[#0f4c3a]">
+                  Số áo #{employee.bibNumber}
+                </span>
+              )}
+              {employee.caddieGrade && (
+                <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[#fbf4e4] text-[#a87e29] border border-[#ecd9ae]">
+                  Hạng {employee.caddieGrade}
+                </span>
+              )}
+              <span className="text-xs px-2 py-0.5 rounded bg-emerald-50 text-emerald-800">
+                {employee.contractType === "full_time" ? "Full-time" : "Part-time"}
+              </span>
+            </div>
+            <h1 className="text-2xl font-bold text-[#13221d] mt-1">
+              {employee.fullName}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#54665f]">
+              {employee.positionName} · {employee.teamName || "Chưa gán tổ"} ·{" "}
+              {formatExperienceLabel(employee.experienceYears)} (vào làm{" "}
+              {formatDateVi(employee.hireDate)})
+            </p>
+          </div>
+        </div>
+
+        {/* Score Panel strictly obeying [Q8] */}
+        <div className="rounded-xl border border-[#e3e8e2] bg-[#f7f8f5] px-4 py-3 min-w-[210px]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#54665f]">
+            Điểm tổng EDP [Q8]
+          </p>
+          {employee.canViewTotalScore ? (
+            <div className="flex items-center gap-1.5 mt-1">
+              <Star className="w-5 h-5 fill-[#c59b43] text-[#c59b43]" />
+              <span className="text-2xl font-bold font-mono text-[#0f4c3a]">
+                {employee.edpTotalScore !== null
+                  ? employee.edpTotalScore.toFixed(2)
+                  : "—"}
+              </span>
+              <span className="text-xs text-[#54665f]">/ 5.00</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 mt-1.5 text-xs text-stone-600">
+              <Lock className="w-4 h-4 text-stone-500" />
+              <span>Ẩn theo phân quyền [Q8]</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {msg && (
+        <div
+          className={`p-3.5 rounded-xl text-xs border flex items-center gap-2 ${
+            msg.type === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-red-50 border-red-200 text-red-800"
+          }`}
+        >
+          {msg.type === "ok" ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+          )}
+          <span>{msg.text}</span>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-[#e3e8e2] pb-2">
+        {[
+          { id: "work", label: "Hồ sơ công việc" },
+          { id: "pii", label: employee.canViewPii ? "Thông tin riêng tư (PII)" : "Thông tin PII (Khóa)" },
+          { id: "history", label: `Quá trình công tác (${history.length})` },
+          { id: "reporting", label: `Cơ cấu báo cáo (${reportingLines.length})` },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id as typeof tab)}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              tab === t.id
+                ? "bg-[#0f4c3a] text-white"
+                : "bg-white border border-[#e3e8e2] text-[#54665f] hover:text-[#13221d]"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab 1: Work Info */}
+      {tab === "work" && (
+        <form
+          onSubmit={handleSave}
+          className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm space-y-4 text-xs"
+        >
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-semibold mb-1">Họ và tên</label>
+              <input
+                disabled={!employee.canEdit}
+                value={form.fullName}
+                onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Số áo (Bib)</label>
+              <input
+                disabled={!employee.canEdit}
+                value={form.bibNumber}
+                onChange={(e) => setForm({ ...form, bibNumber: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] font-mono disabled:bg-stone-50"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Ngày vào làm</label>
+              <input
+                type="date"
+                disabled={!employee.canEdit}
+                value={form.hireDate}
+                onChange={(e) => setForm({ ...form, hireDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Tổ / Đội</label>
+              <select
+                disabled={!employee.canEdit}
+                value={form.teamId}
+                onChange={(e) => setForm({ ...form, teamId: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+              >
+                {teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Vị trí công tác</label>
+              <select
+                disabled={!employee.canEdit}
+                value={form.positionId}
+                onChange={(e) => setForm({ ...form, positionId: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+              >
+                {positions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Hạng Caddie (A/B/C)</label>
+              <select
+                disabled={!employee.canEdit}
+                value={form.caddieGrade}
+                onChange={(e) =>
+                  setForm({ ...form, caddieGrade: e.target.value as CaddieGrade | "" })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+              >
+                <option value="A">Hạng A</option>
+                <option value="B">Hạng B</option>
+                <option value="C">Hạng C</option>
+                <option value="">Không áp dụng</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Hình thức làm việc</label>
+              <select
+                disabled={!employee.canEdit}
+                value={form.contractType}
+                onChange={(e) =>
+                  setForm({ ...form, contractType: e.target.value as ContractType })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+              >
+                <option value="full_time">Full-time</option>
+                <option value="part_time">Part-time</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Trạng thái làm việc</label>
+              <select
+                disabled={!employee.canEdit}
+                value={form.employmentStatus}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    employmentStatus: e.target.value as EmploymentStatus,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+              >
+                <option value="active">Đang làm việc</option>
+                <option value="probation">Thử việc</option>
+                <option value="on_leave">Tạm nghỉ</option>
+                <option value="resigned">Nghỉ việc</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Thẻ tính cách điều hành</label>
+              <input
+                disabled={!employee.canEdit}
+                value={form.personalityTags}
+                onChange={(e) =>
+                  setForm({ ...form, personalityTags: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+              />
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 pt-1 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!employee.canEdit}
+              checked={form.isPublicListed}
+              onChange={(e) =>
+                setForm({ ...form, isPublicListed: e.target.checked })
+              }
+              className="accent-[#0f4c3a]"
+            />
+            <span>Hiển thị trên Cổng Công khai `/caddies` cho Golfer tra cứu</span>
+          </label>
+
+          {employee.canEdit ? (
+            <div className="pt-3 border-t border-[#eef1ed] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <input
+                value={form.changeReason}
+                onChange={(e) =>
+                  setForm({ ...form, changeReason: e.target.value })
+                }
+                placeholder="Lý do điều chỉnh (tự động ghi vào Quá trình công tác & Audit Log)..."
+                className="flex-1 px-3 py-2 rounded-lg border border-[#d6ddd5]"
+              />
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                {saving ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-[#54665f] pt-2 border-t border-[#eef1ed]">
+              Chế độ chỉ đọc theo phân quyền vai trò hiện tại.
+            </p>
+          )}
+        </form>
+      )}
+
+      {/* Tab 2: Private PII */}
+      {tab === "pii" && (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm">
+          {!employee.canViewPii ? (
+            <div className="py-10 text-center space-y-2">
+              <Lock className="w-8 h-8 text-stone-400 mx-auto" />
+              <p className="font-semibold text-sm text-[#13221d]">
+                Thông tin PII nhạy cảm được bảo vệ bởi RBAC &amp; PostgreSQL RLS
+              </p>
+              <p className="text-xs text-[#54665f] max-w-md mx-auto">
+                Chỉ <strong>HR / Nhân sự</strong>, <strong>Caddie Master</strong> và{" "}
+                <strong>System Admin</strong> mới có quyền xem bảng `employee_private_details` (Ngày sinh, SĐT, CCCD, địa chỉ, ghi chú hành chính).
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleSave} className="space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  Dữ liệu tách biệt trong bảng `employee_private_details` — tuyệt đối không bao giờ xuất hiện trên `/caddies`.
+                </span>
+              </div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-semibold mb-1">Ngày sinh</label>
+                  <input
+                    type="date"
+                    disabled={!canEditPii}
+                    value={form.dateOfBirth}
+                    onChange={(e) =>
+                      setForm({ ...form, dateOfBirth: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Giới tính</label>
+                  <input
+                    disabled={!canEditPii}
+                    value={form.gender}
+                    onChange={(e) => setForm({ ...form, gender: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Số điện thoại</label>
+                  <input
+                    disabled={!canEditPii}
+                    value={form.phone}
+                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] font-mono disabled:bg-stone-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Liên hệ khẩn cấp</label>
+                  <input
+                    disabled={!canEditPii}
+                    value={form.emergencyContactName}
+                    onChange={(e) =>
+                      setForm({ ...form, emergencyContactName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">SĐT khẩn cấp</label>
+                  <input
+                    disabled={!canEditPii}
+                    value={form.emergencyContactPhone}
+                    onChange={(e) =>
+                      setForm({ ...form, emergencyContactPhone: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] font-mono disabled:bg-stone-50"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Địa chỉ</label>
+                  <input
+                    disabled={!canEditPii}
+                    value={form.address}
+                    onChange={(e) => setForm({ ...form, address: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">
+                  Ghi chú hành chính nội bộ (ẩn với chính Caddy)
+                </label>
+                <textarea
+                  rows={3}
+                  disabled={!canEditPii}
+                  value={form.adminNotes}
+                  onChange={(e) =>
+                    setForm({ ...form, adminNotes: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+                />
+              </div>
+              {canEditPii && (
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    Lưu thông tin PII
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Immutable Work History */}
+      {tab === "history" && (
+        <div className="grid lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm">
+            <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2 mb-4">
+              <Clock className="w-4 h-4 text-[#0f4c3a]" />
+              Dòng thời gian Quá trình Công tác (Append-only — Không ghi đè)
+            </h2>
+            <div className="space-y-4 border-l-2 border-[#e3e8e2] pl-4 ml-2">
+              {history.map((ev) => (
+                <div key={ev.id} className="relative">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#0f4c3a] absolute -left-[21px] top-1.5 ring-4 ring-white" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#54665f]">
+                      <Calendar className="w-3 h-3" />
+                      {formatDateVi(ev.eventDate)}
+                    </span>
+                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-stone-100 text-stone-700">
+                      {ev.eventType}
+                    </span>
+                    {ev.recordedByName && (
+                      <span className="text-[11px] text-[#54665f]">
+                        · Ghi bởi {ev.recordedByName}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-semibold text-[#13221d] mt-0.5">
+                    {ev.title}
+                  </p>
+                  {ev.description && (
+                    <p className="text-xs text-[#54665f] mt-0.5">{ev.description}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {canAddHistory && (
+            <form
+              onSubmit={handleAddHistory}
+              className="bg-white rounded-2xl border border-[#e3e8e2] p-5 shadow-sm space-y-3 text-xs self-start"
+            >
+              <h3 className="text-sm font-bold text-[#13221d] flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-[#0f4c3a]" />
+                Ghi nhận sự kiện mới
+              </h3>
+              <div>
+                <label className="block font-semibold mb-1">Loại sự kiện</label>
+                <select
+                  value={histForm.eventType}
+                  onChange={(e) =>
+                    setHistForm({
+                      ...histForm,
+                      eventType: e.target.value as HistoryEventType,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                >
+                  <option value="achievement">Thành tích nổi bật</option>
+                  <option value="recognition">Khen thưởng / Ghi nhận</option>
+                  <option value="training_completed">Hoàn thành khóa đào tạo</option>
+                  <option value="manager_change">Thay đổi quản lý</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Ngày sự kiện</label>
+                <input
+                  type="date"
+                  required
+                  value={histForm.eventDate}
+                  onChange={(e) =>
+                    setHistForm({ ...histForm, eventDate: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Tiêu đề (*)</label>
+                <input
+                  required
+                  value={histForm.title}
+                  onChange={(e) =>
+                    setHistForm({ ...histForm, title: e.target.value })
+                  }
+                  placeholder="VD: Caddie tiêu biểu tháng 11"
+                  className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Mô tả chi tiết</label>
+                <textarea
+                  rows={3}
+                  value={histForm.description}
+                  onChange={(e) =>
+                    setHistForm({ ...histForm, description: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={saving}
+                className="w-full py-2.5 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer"
+              >
+                Thêm vào lịch sử
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Tab 4: Reporting Lines */}
+      {tab === "reporting" && (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#13221d]">
+              Tuyến báo cáo (`reporting_lines`)
+            </h2>
+            {directReportsCount > 0 && (
+              <span className="text-xs font-mono bg-[#f3f9f6] text-[#0f4c3a] px-2.5 py-1 rounded-full">
+                Đang quản lý / phụ trách: {directReportsCount} nhân sự
+              </span>
+            )}
+          </div>
+          <div className="divide-y divide-[#eef1ed]">
+            {reportingLines.map((rl) => (
+              <div
+                key={rl.id}
+                className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <p className="font-semibold text-[#13221d]">
+                    {rl.managerName}{" "}
+                    <span className="font-mono text-[#54665f]">
+                      ({rl.managerCode})
+                    </span>
+                  </p>
+                  <p className="text-[#54665f]">
+                    Vai trò tuyến:{" "}
+                    <strong>
+                      {rl.relationshipType === "direct_supervisor"
+                        ? "Tổ trưởng quản lý trực tiếp"
+                        : rl.relationshipType === "assigned_trainer"
+                          ? "Caddie Trainer đánh giá nghiệp vụ"
+                          : rl.relationshipType === "caddie_master"
+                            ? "Caddie Master"
+                            : rl.relationshipType}
+                    </strong>
+                    {rl.isPrimary ? " · Tuyến chính" : ""}
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] text-[#54665f]">
+                  Hiệu lực từ {formatDateVi(rl.effectiveFrom)}
+                </span>
+              </div>
+            ))}
+            {reportingLines.length === 0 && (
+              <p className="text-xs text-[#54665f] py-4">
+                Nhân sự cấp cao nhất (Caddie Master) hoặc chưa gán tuyến báo cáo.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

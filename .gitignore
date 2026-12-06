@@ -1,0 +1,21 @@
+# Dependencies
+/node_modules
+/node-v26.13.1-win-x64
+/.pnp
+.pnp.*
+
+# Next.js
+/.next/
+/out/
+/build
+
+# Environment & Local Sandbox DB
+.env*.local
+.edp-sandbox-data/
+
+# Debug & OS
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+next-env.d.ts

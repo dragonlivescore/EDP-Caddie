@@ -1,0 +1,56 @@
+import { NextResponse } from "next/server";
+import { getSessionUser } from "@/lib/auth/session";
+import { appendAuditLog, listEmployeesForUser } from "@/lib/data/repository";
+import { buildEmployeeExportWorkbook } from "@/lib/excel/employees-excel";
+import { hasPermission } from "@/lib/rbac/permissions";
+
+export async function GET(request: Request) {
+  const session = await getSessionUser();
+  if (!session) {
+    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  }
+  if (!hasPermission(session, "employees:read")) {
+    return NextResponse.json(
+      { error: "Bạn không có quyền xuất danh sách nhân sự." },
+      { status: 403 }
+    );
+  }
+
+  const { searchParams } = new URL(request.url);
+  const teamId = searchParams.get("teamId") || undefined;
+  const employees = listEmployeesForUser(session, { teamId });
+
+  const includePii = hasPermission(session, "employee_pii:read");
+  const includeTotalScore = hasPermission(
+    session,
+    "assessment_total_score:read"
+  );
+
+  const buffer = buildEmployeeExportWorkbook(employees, {
+    includePii,
+    includeTotalScore,
+  });
+
+  appendAuditLog({
+    actor: session,
+    action: "EXPORT_EXCEL_EMPLOYEES",
+    entityType: "employee",
+    entityId: "export",
+    newData: {
+      exportedCount: employees.length,
+      includePii,
+      includeTotalScore,
+      teamFilter: teamId ?? "all",
+    },
+    reason: "Xuất danh sách nhân sự ra file Excel (.xlsx)",
+  });
+
+  return new NextResponse(new Uint8Array(buffer), {
+    status: 200,
+    headers: {
+      "Content-Type":
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="EDP_Caddie_DanhSach_${new Date().toISOString().slice(0, 10)}.xlsx"`,
+    },
+  });
+}
