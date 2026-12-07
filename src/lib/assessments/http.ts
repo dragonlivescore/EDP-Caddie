@@ -11,7 +11,7 @@ export function handleAssessmentApiError(err: unknown) {
   const msg = err instanceof Error ? err.message : "Lỗi xử lý yêu cầu";
   if (msg === "FORBIDDEN_GOM_ONLY") {
     return NextResponse.json(
-      { error: "Chỉ Golf Operation Manager (GOM) mới có quyền thực hiện thao tác này." },
+      { error: "Chỉ Caddie Master hoặc GOM mới có quyền thực hiện thao tác này." },
       { status: 403 }
     );
   }

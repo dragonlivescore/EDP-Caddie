@@ -10,6 +10,7 @@ import {
 const CreateCycleSchema = z.object({
   code: z.string().min(3, "Vui lòng nhập mã kỳ đánh giá").max(40),
   name: z.string().min(5, "Vui lòng nhập tên kỳ đánh giá").max(200),
+  cycleType: z.enum(["periodic", "new_caddie_onboarding"]).optional(),
   periodType: z.enum(["quarterly", "semi_annual", "annual"]),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -24,8 +25,9 @@ const CreateCycleSchema = z.object({
     .nullable()
     .optional(),
   frameworkId: z.string().optional(),
-  initialStatus: z.enum(["draft", "open", "self_review"]).optional(),
+  initialStatus: z.enum(["draft", "open", "self_review", "manager_review"]).optional(),
   teamIds: z.array(z.string()).optional(),
+  employeeIds: z.array(z.string()).optional(),
 });
 
 export async function GET() {

@@ -1,11 +1,12 @@
 import Link from "next/link";
 import {
+  ArrowLeftRight,
   Award,
   Briefcase,
   Calendar,
-  CalendarClock,
   ClipboardCheck,
   Clock,
+  Gavel,
   ShieldCheck,
   Star,
   UserCheck,
@@ -234,24 +235,7 @@ export default async function MyProfilePage({
               </section>
             )}
 
-            {/* Personal Phạt / Xin nghỉ / Xin đổi ca Section (Phase 2) */}
-            {personalOpsStats && (
-              <section className="space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <CalendarClock className="w-4 h-4 text-[#0f4c3a]" />
-                  <h2 className="text-base font-bold text-[#13221d]">
-                    Thống kê Phạt, Xin nghỉ &amp; Xin đổi ca của tôi
-                  </h2>
-                </div>
-                <EmployeeOpsPanel
-                  employeeId={detail.employee.id}
-                  cdCode={detail.employee.cdCode}
-                  initialStats={personalOpsStats}
-                  initialMonth={currentMonth}
-                  canRecord={false}
-                />
-              </section>
-            )}
+            {/* Personal Phạt / Xin nghỉ / Xin đổi ca moved to bottom */}
 
             {/* Detail Grid */}
             <div className="grid md:grid-cols-3 gap-4 sm:gap-5">
@@ -401,6 +385,45 @@ export default async function MyProfilePage({
                 ))}
               </div>
             </div>
+
+            {/* Cuối hồ sơ: Tách riêng 2 mục Phạt / Vi phạm và Xin nghỉ & Đổi ca (Tiêu chí phụ) */}
+            {personalOpsStats && (
+              <div className="space-y-5 pt-2">
+                <section className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <Gavel className="w-4 h-4 text-red-700" />
+                    <h2 className="text-base font-bold text-[#13221d]">
+                      Lịch sử Phạt / Vi phạm của tôi
+                    </h2>
+                  </div>
+                  <EmployeeOpsPanel
+                    employeeId={detail.employee.id}
+                    cdCode={detail.employee.cdCode}
+                    initialStats={personalOpsStats}
+                    initialMonth={currentMonth}
+                    canRecord={false}
+                    section="penalties"
+                  />
+                </section>
+
+                <section className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <ArrowLeftRight className="w-4 h-4 text-[#0f4c3a]" />
+                    <h2 className="text-base font-bold text-[#13221d]">
+                      Xin nghỉ &amp; Xin đổi ca của tôi (Tiêu chí phụ)
+                    </h2>
+                  </div>
+                  <EmployeeOpsPanel
+                    employeeId={detail.employee.id}
+                    cdCode={detail.employee.cdCode}
+                    initialStats={personalOpsStats}
+                    initialMonth={currentMonth}
+                    canRecord={false}
+                    section="attendance"
+                  />
+                </section>
+              </div>
+            )}
           </>
         )}
       </main>

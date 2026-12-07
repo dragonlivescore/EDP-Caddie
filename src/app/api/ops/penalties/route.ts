@@ -12,10 +12,13 @@ const RecordPenaltySchema = z.object({
     .string()
     .min(3, "Vui lòng nhập nội dung lỗi (tối thiểu 3 ký tự)")
     .max(500),
+  penaltyMode: z.enum(["days", "custom"]).optional(),
   penaltyDays: z.coerce
     .number()
     .min(0, "Số ngày bị phạt không được âm")
-    .max(365, "Số ngày bị phạt tối đa 365 ngày"),
+    .max(365, "Số ngày bị phạt tối đa 365 ngày")
+    .optional(),
+  customHandling: z.string().max(400).nullable().optional(),
   notes: z.string().max(400).nullable().optional(),
 });
 

@@ -11,10 +11,11 @@ import {
   Save,
   ShieldAlert,
   ShieldCheck,
-  Star,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
+import { shouldDisplayCaddieStars } from "@/lib/rbac/permissions";
 import {
   formatDateVi,
   formatExperienceLabel,
@@ -59,9 +60,9 @@ export function EmployeeDetailClient({
   initialOpsMonth: string;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"ops" | "work" | "pii" | "history" | "reporting">(
-    employee.cdCode ? "ops" : "work"
-  );
+  const [tab, setTab] = useState<
+    "work" | "pii" | "history" | "reporting" | "penalties" | "attendance"
+  >("work");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -217,24 +218,22 @@ export function EmployeeDetailClient({
         </div>
 
         {/* Score Panel strictly obeying [Q8] */}
-        <div className="rounded-xl border border-[#e3e8e2] bg-[#f7f8f5] px-4 py-3 min-w-[200px] shrink-0">
+        <div className="rounded-xl border border-[#e3e8e2] bg-[#f7f8f5] px-4 py-3 min-w-[210px] shrink-0">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#54665f]">
-            Điểm tổng EDP [Q8]
+            Số sao &amp; Điểm tổng EDP
           </p>
-          {employee.canViewTotalScore ? (
-            <div className="flex items-center gap-1.5 mt-1">
-              <Star className="w-5 h-5 fill-[#c59b43] text-[#c59b43]" />
-              <span className="text-2xl font-bold font-mono text-[#0f4c3a]">
-                {employee.edpTotalScore !== null
-                  ? employee.edpTotalScore.toFixed(2)
-                  : "—"}
-              </span>
-              <span className="text-xs text-[#54665f]">/ 5.00</span>
-            </div>
-          ) : (
+          {!employee.canViewTotalScore ? (
             <div className="flex items-center gap-1.5 mt-1.5 text-xs text-stone-600">
               <Lock className="w-4 h-4 text-stone-500" />
-              <span>Ẩn theo phân quyền [Q8]</span>
+              <span>Ẩn ngoài tổ</span>
+            </div>
+          ) : !shouldDisplayCaddieStars(employee.positionCode) ? (
+            <p className="text-xs font-semibold text-[#54665f] mt-1.5">
+              Cấp quản lý (ngoài bảng sao CD)
+            </p>
+          ) : (
+            <div className="mt-1.5">
+              <StarRatingBadge score={employee.edpTotalScore} size="md" />
             </div>
           )}
         </div>
@@ -257,12 +256,9 @@ export function EmployeeDetailClient({
         </div>
       )}
 
-      {/* Tabs (horizontal scrollable on mobile) */}
+      {/* Tabs (horizontal scrollable on mobile) — Phạt & Nghỉ/Đổi ca tách riêng xuống cuối hồ sơ */}
       <div className="flex gap-2 overflow-x-auto pb-1 border-b border-[#e3e8e2]">
         {[
-          ...(initialOpsStats
-            ? [{ id: "ops", label: "Phạt · Nghỉ · Đổi ca" }]
-            : []),
           { id: "work", label: "Hồ sơ công việc" },
           {
             id: "pii",
@@ -270,6 +266,12 @@ export function EmployeeDetailClient({
           },
           { id: "history", label: `Quá trình công tác (${history.length})` },
           { id: "reporting", label: `Tuyến báo cáo (${reportingLines.length})` },
+          ...(initialOpsStats
+            ? [
+                { id: "penalties", label: "Phạt / Vi phạm" },
+                { id: "attendance", label: "Xin nghỉ & Đổi ca (Phụ)" },
+              ]
+            : []),
         ].map((t) => (
           <button
             key={t.id}
@@ -286,14 +288,27 @@ export function EmployeeDetailClient({
         ))}
       </div>
 
-      {/* Tab 0: Phạt / Xin nghỉ / Xin đổi ca */}
-      {tab === "ops" && initialOpsStats && (
+      {/* Tab cuối 1: Phạt / Vi phạm */}
+      {tab === "penalties" && initialOpsStats && (
         <EmployeeOpsPanel
           employeeId={employee.id}
           cdCode={employee.cdCode}
           initialStats={initialOpsStats}
           initialMonth={initialOpsMonth}
           canRecord={employee.canRecordOps}
+          section="penalties"
+        />
+      )}
+
+      {/* Tab cuối 2: Xin nghỉ & Đổi ca (Tiêu chí phụ) */}
+      {tab === "attendance" && initialOpsStats && (
+        <EmployeeOpsPanel
+          employeeId={employee.id}
+          cdCode={employee.cdCode}
+          initialStats={initialOpsStats}
+          initialMonth={initialOpsMonth}
+          canRecord={employee.canRecordOps}
+          section="attendance"
         />
       )}
 

@@ -210,6 +210,20 @@ export interface SessionUser {
 // Phase 2: Phạt (Vi phạm theo số ngày), Đánh dấu Xin nghỉ & Xin đổi ca
 // =============================================================================
 export type AttendanceMarkType = "leave" | "shift_swap";
+export type PenaltyMode = "days" | "custom";
+
+export interface PenaltySupplement {
+  id: string;
+  penaltyId: string;
+  supplementMode: PenaltyMode;
+  additionalPenaltyDays: number;
+  customHandling: string | null;
+  reason: string;
+  recordedBy: string | null;
+  recordedByName: string;
+  recordedByRole: RoleCode | "system";
+  createdAt: string;
+}
 
 export interface PenaltyRecord {
   id: string;
@@ -217,7 +231,10 @@ export interface PenaltyRecord {
   cdCodeSnapshot: string | null;
   incidentDate: string; // YYYY-MM-DD (Ngày mắc lỗi)
   violationContent: string; // Nội dung lỗi
-  penaltyDays: number; // Số ngày bị phạt (VD: 0.5, 1, 2, 3, 5; 0 nếu nhắc nhở)
+  penaltyMode: PenaltyMode;
+  penaltyDays: number; // Số ngày bị phạt (VD: 0.5, 1, 2, 3, 5; 0 nếu nhắc nhở hoặc xử lý Khác)
+  customHandling: string | null; // Hình thức xử lý thủ công khi chọn "Khác"
+  supplements: PenaltySupplement[]; // Bổ sung xử lý phạt (có lý do, không ghi đè)
   notes: string | null;
   recordedBy: string | null;
   recordedByName: string;
@@ -255,7 +272,9 @@ export interface PenaltyRecordView extends PenaltyRecord {
   employeeCdCode: string | null;
   teamCode: string | null;
   teamName: string | null;
+  effectivePenaltyDays: number;
   canVoid: boolean;
+  canSupplement: boolean;
 }
 
 export interface AttendanceMarkView extends AttendanceMark {
@@ -390,6 +409,22 @@ export interface BehaviorIndicator {
   behaviorDescription: string;
 }
 
+export type TrainingMilestoneCode =
+  | "M1_ORIENTATION"
+  | "M2_GOLF_BASICS"
+  | "M3_CART_SAFETY"
+  | "M4_FIELD_PRACTICE";
+
+export interface MilestoneUnlockEvent {
+  milestone: TrainingMilestoneCode;
+  unlockedAt: string;
+  unlockedBy: string | null;
+  unlockedByName: string;
+  note: string | null;
+}
+
+export type AssessmentCycleType = "periodic" | "new_caddie_onboarding";
+
 export interface CompetencyCriterion {
   id: string;
   groupId: string;
@@ -401,6 +436,7 @@ export interface CompetencyCriterion {
   isRequired: boolean;
   allowNa: boolean;
   evaluatedByTrainer: boolean;
+  trainingMilestone?: TrainingMilestoneCode | null;
   behaviorIndicators: BehaviorIndicator[];
 }
 
@@ -413,6 +449,8 @@ export interface CompetencyGroup {
   weightPercent: number;
   displayOrder: number;
   opsReferenceEnabled: boolean;
+  /** Nếu rỗng/null -> áp dụng cho tất cả; nếu có giá trị -> chỉ áp dụng cho teamType tương ứng (VD: assistant_squad, trainer_squad) */
+  applicableTeamTypes?: TeamType[] | null;
   criteria: CompetencyCriterion[];
 }
 
@@ -467,6 +505,7 @@ export interface AssessmentCycle {
   id: string;
   code: string;
   name: string;
+  cycleType: AssessmentCycleType;
   periodType: AssessmentPeriodType;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
@@ -528,7 +567,11 @@ export interface OpsReferenceSnapshot {
     id: string;
     incidentDate: string;
     violationContent: string;
+    penaltyMode: PenaltyMode;
     penaltyDays: number;
+    effectivePenaltyDays: number;
+    customHandling: string | null;
+    supplementsCount: number;
   }>;
 }
 
@@ -546,6 +589,8 @@ export interface AssessmentAssignment {
   finalTotalScore: number | null;
   groupScoresJson: GroupScoreBreakdown[];
   opsSnapshotJson: OpsReferenceSnapshot | null;
+  unlockedMilestones: TrainingMilestoneCode[];
+  milestoneHistory: MilestoneUnlockEvent[];
   revisionNote: string | null;
   selfSubmittedAt: string | null;
   managerSubmittedAt: string | null;
@@ -654,8 +699,12 @@ export interface AssessmentAssignmentListItem {
   teamId: string | null;
   teamCode: string | null;
   teamName: string | null;
+  teamType: TeamType | null;
+  positionCode: string;
   positionName: string;
   caddieGrade: CaddieGrade | null;
+  showStarBadge: boolean;
+  unlockedMilestones: TrainingMilestoneCode[];
   evaluatorEmployeeId: string | null;
   evaluatorName: string | null;
   evaluatorRoleType: "direct_supervisor" | "gom" | "caddie_master";
@@ -702,6 +751,7 @@ export interface AssessmentAssignmentDetail {
     canCalibrate: boolean;
     canAcknowledgeOrAppeal: boolean;
     canResolveAppeal: boolean;
+    canManageMilestones: boolean;
     canSeeManagerScores: boolean;
     canSeeTotalScore: boolean;
   };

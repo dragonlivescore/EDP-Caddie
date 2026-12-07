@@ -67,32 +67,48 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     "Tổ",
     "Ngày mắc lỗi",
     "Nội dung lỗi",
-    "Số ngày bị phạt",
+    "Số ngày bị phạt (Tổng)",
+    "Hình thức xử lý khác & Bổ sung",
     "Ghi chú",
     "Người ghi nhận",
   ];
   const penaltyRows = stats.penalties
     .filter((p) => !p.isVoided)
-    .map((p) => [
-      p.employeeCdCode ?? "",
-      p.employeeName,
-      p.teamName ?? "",
-      formatDateVi(p.incidentDate),
-      p.violationContent,
-      p.penaltyDays,
-      p.notes ?? "",
-      p.recordedByName,
-    ]);
+    .map((p) => {
+      const supplementTexts = (p.supplements || []).map((s) =>
+        s.supplementMode === "custom"
+          ? `[Bổ sung: ${s.customHandling || ""} | Lý do: ${s.reason}]`
+          : `[Bổ sung: +${s.additionalPenaltyDays} ngày | Lý do: ${s.reason}]`
+      );
+      const handlingSummary = [
+        p.customHandling ? `Xử lý khác: ${p.customHandling}` : "",
+        ...supplementTexts,
+      ]
+        .filter(Boolean)
+        .join("; ");
+      return [
+        p.employeeCdCode ?? "",
+        p.employeeName,
+        p.teamName ?? "",
+        formatDateVi(p.incidentDate),
+        p.violationContent,
+        p.effectivePenaltyDays,
+        handlingSummary,
+        p.notes ?? "",
+        p.recordedByName,
+      ];
+    });
   const sheetPenalty = XLSX.utils.aoa_to_sheet([penaltyHeader, ...penaltyRows]);
   sheetPenalty["!cols"] = [
     { wch: 12 },
     { wch: 24 },
     { wch: 10 },
     { wch: 14 },
-    { wch: 46 },
-    { wch: 16 },
+    { wch: 42 },
+    { wch: 20 },
+    { wch: 44 },
+    { wch: 24 },
     { wch: 26 },
-    { wch: 28 },
   ];
   XLSX.utils.book_append_sheet(wb, sheetPenalty, "ChiTiet_Phat");
 

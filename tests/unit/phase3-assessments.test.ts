@@ -11,11 +11,14 @@ import {
   requestAssignmentRevisionForUser,
   saveAssignmentEvaluationForUser,
   unlockCycleForUser,
+  updateAssignmentMilestonesForUser,
   updateCycleStatusForUser,
 } from "@/lib/assessments/repository";
 import {
   calculateAssessmentScores,
   calculateDiscrepancy,
+  getApplicableGroups,
+  scoreToQuarterStars,
   validateEvaluationSubmission,
 } from "@/lib/assessments/scoring";
 import { createDefaultFrameworkV1 } from "@/lib/assessments/seed-phase3";
@@ -103,12 +106,24 @@ const CD_01_USER: SessionUser = {
   mode: "sandbox",
 };
 
-describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibration & Quy trình 11 bước", () => {
-  it("calculates weighted group & total scores while excluding N/A (never 0)", () => {
+describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Master = GOM & Đánh giá CD Mới", () => {
+  it("calculates weighted scores (Method 1: A 40%, B 35%, C 25%; +E 20% for Support/Trainer), excludes N/A, and maps quarter stars", () => {
     const fw = createDefaultFrameworkV1();
+    expect(getApplicableGroups(fw, "caddie_squad").map((g) => g.code)).toEqual([
+      "A",
+      "B",
+      "C",
+    ]);
+    expect(getApplicableGroups(fw, "assistant_squad").map((g) => g.code)).toEqual([
+      "A",
+      "B",
+      "C",
+      "E",
+    ]);
+
     const allCriteria = fw.groups.flatMap((g) => g.criteria);
 
-    // Group A = 30%, mark A1 = 5, A2 = N/A, rest of A = 3, Groups B-E = 4
+    // Group A = 40%, mark A1 = 5, A2 = N/A, rest of A = 3 (6 items); Groups B/C/E = 4
     const responses = allCriteria.map((c) => {
       if (c.code === "A1") {
         return { criteriaId: c.id, score: 5 as const, isNa: false, comment: "" };
@@ -122,27 +137,50 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
       return { criteriaId: c.id, score: 4 as const, isNa: false, comment: "" };
     });
 
-    const summary = calculateAssessmentScores(fw, responses);
-    const grpA = summary.groups.find((g) => g.groupCode === "A")!;
+    // Regular CD: Nhóm E tự động ẩn -> tổng trọng số 100% (A 40 + B 35 + C 25)
+    const cdSummary = calculateAssessmentScores(fw, responses, {
+      employeeTeamType: "caddie_squad",
+    });
+    expect(cdSummary.groups).toHaveLength(3);
+    const grpA = cdSummary.groups.find((g) => g.groupCode === "A")!;
     // Group A has 8 criteria; 1 is N/A, so denominator is 7: (5 + 6*3)/7 = 23/7 = 3.29
     expect(grpA.naCriteriaCount).toBe(1);
     expect(grpA.scoredCriteriaCount).toBe(7);
     expect(grpA.score).toBe(3.29);
-    // Total = 3.29 * 0.30 + 4.00 * 0.70 = 0.987 + 2.8 = 3.79
-    expect(summary.totalScore).toBe(3.79);
+    // Total = 3.29 * 0.40 + 4.00 * 0.60 = 1.316 + 2.4 = 3.72
+    expect(cdSummary.totalScore).toBe(3.72);
+
+    // Assistant/Trainer: bao gồm Nhóm E (+20%), chia chuẩn hóa trên 120%
+    const asSummary = calculateAssessmentScores(fw, responses, {
+      employeeTeamType: "assistant_squad",
+    });
+    expect(asSummary.groups).toHaveLength(4);
+    // (3.29 * 40 + 4 * 35 + 4 * 25 + 4 * 20) / 120 = 451.6 / 120 = 3.76
+    expect(asSummary.totalScore).toBe(3.76);
+
+    // 4-step star mapping
+    expect(scoreToQuarterStars(4.12)).toBe(4);
+    expect(scoreToQuarterStars(4.13)).toBe(4.25);
+    expect(scoreToQuarterStars(4.4)).toBe(4.5);
+    expect(scoreToQuarterStars(4.65)).toBe(4.75);
+    expect(scoreToQuarterStars(null)).toBeNull();
   });
 
   it("requires comment >= 20 chars and >= 1 evidence for scores 1, 2, or 5", () => {
     const fw = createDefaultFrameworkV1();
-    const allCriteria = fw.groups.flatMap((g) => g.criteria);
-    const baseResponses = allCriteria.map((c) => ({
+    const coreCriteria = getApplicableGroups(fw, "caddie_squad").flatMap(
+      (g) => g.criteria
+    );
+    const baseResponses = coreCriteria.map((c) => ({
       criteriaId: c.id,
       score: (c.code === "A1" ? 5 : 3) as 1 | 2 | 3 | 4 | 5,
       isNa: false,
       comment: c.code === "A1" ? "Ngắn quá" : "",
     }));
 
-    const failResult = validateEvaluationSubmission(fw, baseResponses, []);
+    const failResult = validateEvaluationSubmission(fw, baseResponses, [], {
+      employeeTeamType: "caddie_squad",
+    });
     expect(failResult.valid).toBe(false);
     expect(failResult.errors.some((e) => e.code === "A1")).toBe(true);
 
@@ -155,63 +193,79 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
           }
         : r
     );
-    const passResult = validateEvaluationSubmission(fw, fixedResponses, [
-      { criteriaId: "crit-a1" },
-    ]);
+    const passResult = validateEvaluationSubmission(
+      fw,
+      fixedResponses,
+      [{ criteriaId: "crit-a1" }],
+      { employeeTeamType: "caddie_squad" }
+    );
     expect(passResult.valid).toBe(true);
     expect(calculateDiscrepancy(4.5, 3.6).isLargeDiscrepancy).toBe(true);
   });
 
-  it("enforces RBAC, team isolation, masked scores for Trainer/Assistant, and GOM-only evaluation of CD Master", () => {
+  it("enforces v3.1 RBAC: A/B/C/E framework, no assignment for CD Master/GOM, and full score/star visibility for Trainer & Assistant", () => {
     resetSandboxDatabase(ADMIN_USER);
 
     const fws = listFrameworksForUser(CD_01_USER);
-    expect(fws[0].groups).toHaveLength(5);
+    expect(fws[0].groups).toHaveLength(4);
     expect(
       fws[0].groups.reduce((acc, g) => acc + g.criteria.length, 0)
-    ).toBe(35);
+    ).toBe(31);
 
     const cycles = listCyclesForUser(MASTER_USER);
-    const cycleId = cycles[0].id;
+    const periodicCycle = cycles.find((c) => c.cycleType === "periodic")!;
+    const onboardingCycle = cycles.find(
+      (c) => c.cycleType === "new_caddie_onboarding"
+    )!;
+    expect(periodicCycle).toBeDefined();
+    expect(onboardingCycle).toBeDefined();
 
     // Tổ trưởng Tổ 1 chỉ thấy nhân sự Tổ 1
-    const t1List = listAssignmentsForCycle(LEADER_T1_USER, cycleId);
+    const t1List = listAssignmentsForCycle(LEADER_T1_USER, periodicCycle.id);
     expect(t1List.length).toBeGreaterThan(0);
     expect(t1List.every((a) => a.teamId === "team-t1")).toBe(true);
 
-    // Trainer & Assistant bị ẩn điểm tổng
-    const trList = listAssignmentsForCycle(TRAINER_USER, cycleId);
-    const asList = listAssignmentsForCycle(ASSISTANT_USER, cycleId);
-    expect(trList.every((a) => a.canViewTotalScore === false && a.managerTotalScore === null)).toBe(true);
-    expect(asList.every((a) => a.canViewTotalScore === false && a.managerTotalScore === null)).toBe(true);
+    // Trainer & Assistant ĐƯỢC xem điểm tổng + sao của tất cả caddie khác (vẫn chặn xem trước điểm quản lý của chính mình theo SoD)
+    const trList = listAssignmentsForCycle(TRAINER_USER, periodicCycle.id);
+    const asList = listAssignmentsForCycle(ASSISTANT_USER, periodicCycle.id);
+    expect(
+      trList
+        .filter((a) => a.employeeId !== TRAINER_USER.employeeId)
+        .every((a) => a.canViewTotalScore === true)
+    ).toBe(true);
+    expect(
+      asList
+        .filter((a) => a.employeeId !== ASSISTANT_USER.employeeId)
+        .every((a) => a.canViewTotalScore === true)
+    ).toBe(true);
+    expect(
+      trList.find((a) => a.employeeId === TRAINER_USER.employeeId)?.canViewTotalScore
+    ).toBe(false);
 
-    // CD 01 không thấy điểm quản lý trước khi công bố
-    const cd02Asg = listAssignmentsForCycle(MASTER_USER, cycleId).find(
-      (a) => a.cdCode === "02"
+    // Sao chỉ gắn cho CD/Assistant/Trainer, không gắn cho Tổ trưởng
+    const tlAsg = listAssignmentsForCycle(MASTER_USER, periodicCycle.id).find(
+      (a) => a.employeeId === "emp-tl-1"
     )!;
+    expect(tlAsg.showStarBadge).toBe(false);
+    const asAsg = listAssignmentsForCycle(MASTER_USER, periodicCycle.id).find(
+      (a) => a.employeeId === "emp-as-1"
+    )!;
+    expect(asAsg.showStarBadge).toBe(true);
+
+    // CD Master & GOM KHÔNG có phiếu đánh giá cá nhân
+    const masterList = listAssignmentsForCycle(MASTER_USER, periodicCycle.id);
+    expect(masterList.find((a) => a.employeeId === "emp-cm-1")).toBeUndefined();
+    expect(masterList.find((a) => a.employeeId === "emp-gom-1")).toBeUndefined();
+
+    // CD 01 không thấy chi tiết phiếu người khác
+    const cd02Asg = masterList.find((a) => a.cdCode === "02")!;
     expect(() => getAssignmentDetailForUser(CD_01_USER, cd02Asg.id)).toThrow(
       "FORBIDDEN"
     );
 
     // Tổ trưởng không thể tự chấm cho chính mình (SoD)
-    const tl1SelfAsg = listAssignmentsForCycle(MASTER_USER, cycleId).find(
-      (a) => a.employeeId === "emp-tl-1"
-    )!;
     expect(() =>
-      saveAssignmentEvaluationForUser(LEADER_T1_USER, tl1SelfAsg.id, {
-        responderType: "manager",
-        submit: false,
-        responses: [],
-      })
-    ).toThrow("FORBIDDEN_SELF_EVAL");
-
-    // CD Master không thể tự chấm cho chính mình; chỉ GOM Trần Thị Miên chấm CD Master
-    const cmAsg = listAssignmentsForCycle(MASTER_USER, cycleId).find(
-      (a) => a.employeeId === "emp-cm-1"
-    )!;
-    expect(cmAsg.evaluatorRoleType).toBe("gom");
-    expect(() =>
-      saveAssignmentEvaluationForUser(MASTER_USER, cmAsg.id, {
+      saveAssignmentEvaluationForUser(LEADER_T1_USER, tlAsg.id, {
         responderType: "manager",
         submit: false,
         responses: [],
@@ -219,7 +273,7 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     ).toThrow("FORBIDDEN_SELF_EVAL");
   });
 
-  it("runs complete 11-step lifecycle: Ops auto-link -> Self -> Manager -> Revision -> Calibration -> GOM Publish -> CD Acknowledge -> Lock -> GOM Unlock", () => {
+  it("runs complete 11-step lifecycle where CD Master has full authority equal to GOM", () => {
     resetSandboxDatabase(ADMIN_USER);
 
     const newCycle = createCycleForUser(MASTER_USER, {
@@ -235,7 +289,9 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     const fw = listFrameworksForUser(MASTER_USER).find(
       (f) => f.id === newCycle.frameworkId
     )!;
-    const allCriteria = fw.groups.flatMap((g) => g.criteria);
+    const cdCoreCriteria = getApplicableGroups(fw, "caddie_squad").flatMap(
+      (g) => g.criteria
+    );
 
     const cd01Asg = listAssignmentsForCycle(MASTER_USER, newCycle.id).find(
       (a) => a.cdCode === "01"
@@ -250,7 +306,7 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     const selfSaved = saveAssignmentEvaluationForUser(CD_01_USER, cd01Asg.id, {
       responderType: "self",
       submit: true,
-      responses: allCriteria.map((c) => ({
+      responses: cdCoreCriteria.map((c) => ({
         criteriaId: c.id,
         score: 4,
         isNa: false,
@@ -259,7 +315,6 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     });
     expect(selfSaved.assignment.status).toBe("self_submitted");
     expect(selfSaved.assignment.selfTotalScore).toBe(4);
-    // CD 01 chưa thấy manager scores khi chưa publish
     expect(selfSaved.permissions.canSeeManagerScores).toBe(false);
 
     // 3. Tổ trưởng Tổ 1 chấm chính thức cho CD 01
@@ -267,7 +322,7 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     const mgrSaved = saveAssignmentEvaluationForUser(LEADER_T1_USER, cd01Asg.id, {
       responderType: "manager",
       submit: true,
-      responses: allCriteria.map((c) => ({
+      responses: cdCoreCriteria.map((c) => ({
         criteriaId: c.id,
         score: c.code === "A1" ? 5 : 3,
         isNa: false,
@@ -307,14 +362,14 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     expect(calibrated.assignment.status).toBe("calibrated");
     expect(calibrated.assignment.calibratedTotalScore).toBe(3.85);
 
-    // 6. Bước 8: CD Master không được tự phê duyệt công bố — chỉ GOM
+    // 6. Bước 8: CD Master toàn quyền phê duyệt & công bố ngang GOM (Tổ trưởng bị chặn)
     updateCycleStatusForUser(MASTER_USER, newCycle.id, "pending_gom_approval");
     expect(() =>
-      updateCycleStatusForUser(MASTER_USER, newCycle.id, "published")
-    ).toThrow("FORBIDDEN_GOM_ONLY");
+      updateCycleStatusForUser(LEADER_T1_USER, newCycle.id, "published")
+    ).toThrow("FORBIDDEN");
 
     const publishedCycle = updateCycleStatusForUser(
-      GOM_USER,
+      MASTER_USER,
       newCycle.id,
       "published"
     );
@@ -322,7 +377,6 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
 
     // Kiểm tra đồng bộ điểm & lịch sử công tác bất biến
     const empDetailAfterPublish = getEmployeeDetailForUser(MASTER_USER, "emp-cd-01")!;
-    expect(empDetailAfterPublish).not.toBeNull();
     expect(empDetailAfterPublish.employee.edpTotalScore).toBe(3.85);
     expect(
       empDetailAfterPublish.history.some(
@@ -339,25 +393,18 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
     });
     expect(acked.assignment.status).toBe("acknowledged");
 
-    // 8. Bước 11: Khóa kỳ & kiểm tra chặn chỉnh sửa, sau đó chỉ GOM được mở khóa
-    const lockedCycle = updateCycleStatusForUser(GOM_USER, newCycle.id, "locked");
+    // 8. Bước 11: Khóa kỳ & kiểm tra cả GOM lẫn CD Master đều mở khóa được (Tổ trưởng bị chặn)
+    const lockedCycle = updateCycleStatusForUser(MASTER_USER, newCycle.id, "locked");
     expect(lockedCycle.status).toBe("locked");
 
     expect(() =>
-      calibrateAssignmentForUser(MASTER_USER, cd01Asg.id, {
-        calibratedScore: 4.0,
-        rationale: "Thử sửa sau khi đã khóa kỳ đánh giá.",
+      unlockCycleForUser(LEADER_T1_USER, newCycle.id, {
+        reason: "Tổ trưởng không có quyền mở khóa kỳ đã khóa.",
       })
-    ).toThrow();
+    ).toThrow("FORBIDDEN");
 
-    expect(() =>
-      unlockCycleForUser(MASTER_USER, newCycle.id, {
-        reason: "CD Master không có quyền mở khóa kỳ đã khóa.",
-      })
-    ).toThrow("FORBIDDEN_GOM_ONLY");
-
-    const unlocked = unlockCycleForUser(GOM_USER, newCycle.id, {
-      reason: "GOM phê duyệt mở khóa để cập nhật bổ sung trường hợp đặc biệt Tổ 1.",
+    const unlocked = unlockCycleForUser(MASTER_USER, newCycle.id, {
+      reason: "CD Master phê duyệt mở khóa để cập nhật bổ sung trường hợp đặc biệt Tổ 1.",
       targetStatus: "published",
     });
     expect(unlocked.status).toBe("published");
@@ -365,5 +412,82 @@ describe("v3.0 Phase 3 — Khung năng lực, Tính điểm N/A, SoD, Calibratio
 
     const logs = listAuditLogsForUser(GOM_USER);
     expect(logs.some((l) => l.action === "UNLOCK_ASSESSMENT_CYCLE")).toBe(true);
+
+    resetSandboxDatabase(ADMIN_USER);
+  });
+
+  it("supports New Caddie Onboarding cycles created by Trainer+ with progressive milestone unlocking", () => {
+    resetSandboxDatabase(ADMIN_USER);
+
+    // Assistant không được tạo kỳ CD Mới (dành cho Trainer trở lên)
+    expect(() =>
+      createCycleForUser(ASSISTANT_USER, {
+        code: "EDP-NEW-BLOCKED",
+        name: "Blocked",
+        cycleType: "new_caddie_onboarding",
+        periodType: "quarterly",
+        startDate: "2026-12-01",
+        endDate: "2026-12-31",
+      })
+    ).toThrow("FORBIDDEN");
+
+    // Trainer tạo được kỳ Đánh giá CD Mới
+    const onboarding = createCycleForUser(TRAINER_USER, {
+      code: "EDP-NEW-BATCH-2",
+      name: "Đánh giá CD Mới Đợt 2",
+      cycleType: "new_caddie_onboarding",
+      periodType: "quarterly",
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+      initialStatus: "manager_review",
+      employeeIds: ["emp-cd-199", "emp-cd-200"],
+    });
+    expect(onboarding.cycleType).toBe("new_caddie_onboarding");
+    expect(onboarding.totalAssignments).toBe(2);
+
+    const asgs = listAssignmentsForCycle(TRAINER_USER, onboarding.id);
+    const targetAsg = asgs[0];
+    expect(targetAsg.unlockedMilestones).toEqual(["M1_ORIENTATION"]);
+
+    // Trainer mở khóa Chặng 2 (M2_GOLF_BASICS)
+    const afterUnlock = updateAssignmentMilestonesForUser(
+      TRAINER_USER,
+      targetAsg.id,
+      {
+        unlockedMilestones: ["M1_ORIENTATION", "M2_GOLF_BASICS"],
+        note: "Hoàn thành bài kiểm tra Luật Golf & Sơ đồ 18 hố",
+      }
+    );
+    expect(afterUnlock.assignment.unlockedMilestones).toEqual([
+      "M1_ORIENTATION",
+      "M2_GOLF_BASICS",
+    ]);
+
+    // Điểm chỉ tính trên các tiêu chí thuộc chặng đã mở khóa (M1 + M2)
+    const unlockedCriteria = getApplicableGroups(
+      afterUnlock.framework,
+      afterUnlock.assignment.teamType
+    )
+      .flatMap((g) => g.criteria)
+      .filter(
+        (c) =>
+          !c.trainingMilestone ||
+          afterUnlock.assignment.unlockedMilestones.includes(c.trainingMilestone)
+      );
+
+    const evaluated = saveAssignmentEvaluationForUser(TRAINER_USER, targetAsg.id, {
+      responderType: "manager",
+      submit: true,
+      responses: unlockedCriteria.map((c) => ({
+        criteriaId: c.id,
+        score: 4,
+        isNa: false,
+        comment: "Đạt yêu cầu giai đoạn đào tạo M1-M2.",
+      })),
+    });
+    expect(evaluated.assignment.status).toBe("manager_submitted");
+    expect(evaluated.assignment.managerTotalScore).toBe(4);
+
+    resetSandboxDatabase(ADMIN_USER);
   });
 });

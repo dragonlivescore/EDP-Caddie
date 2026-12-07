@@ -11,6 +11,8 @@ import {
   ClipboardCheck,
   FilePlus2,
   Gavel,
+  Lock,
+  LockOpen,
   MessageSquareWarning,
   Save,
   Scale,
@@ -18,10 +20,14 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
 import {
   BEHAVIOR_LEVEL_META,
   calculateAssessmentScores,
+  getApplicableGroups,
+  isCriterionUnlocked,
   MANDATORY_COMMENT_MIN_LENGTH,
+  TRAINING_MILESTONES,
   type ResponseInputItem,
 } from "@/lib/assessments/scoring";
 import { cn, formatDateVi, formatPenaltyDays } from "@/lib/utils";
@@ -29,6 +35,7 @@ import type {
   AssessmentAssignmentDetail,
   AssessmentEvidenceType,
   AssessmentResponderType,
+  TrainingMilestoneCode,
 } from "@/types/domain";
 
 interface DraftEvidenceItem {
@@ -118,6 +125,7 @@ export function AssessmentEvaluateClient({
   const [appealReason, setAppealReason] = useState("");
   const [resolveNote, setResolveNote] = useState("");
   const [resolveScore, setResolveScore] = useState("");
+  const [milestoneNote, setMilestoneNote] = useState("");
 
   function switchResponderTab(tab: AssessmentResponderType) {
     setResponderTab(tab);
@@ -131,10 +139,26 @@ export function AssessmentEvaluateClient({
     (responderTab === "manager" && detail.permissions.canEditManager) ||
     (responderTab === "trainer" && detail.permissions.canEditTrainer);
 
+  const applicableGroups = useMemo(
+    () => getApplicableGroups(detail.framework, detail.assignment.teamType),
+    [detail.framework, detail.assignment.teamType]
+  );
+
   const draftArray = useMemo(() => Object.values(draftMap), [draftMap]);
   const liveScoring = useMemo(
-    () => calculateAssessmentScores(detail.framework, draftArray),
-    [detail.framework, draftArray]
+    () =>
+      calculateAssessmentScores(detail.framework, draftArray, {
+        employeeTeamType: detail.assignment.teamType,
+        cycleType: detail.cycle.cycleType,
+        unlockedMilestones: detail.assignment.unlockedMilestones,
+      }),
+    [
+      detail.framework,
+      draftArray,
+      detail.assignment.teamType,
+      detail.cycle.cycleType,
+      detail.assignment.unlockedMilestones,
+    ]
   );
 
   const existingEvidenceForTab = useMemo(
@@ -241,9 +265,56 @@ export function AssessmentEvaluateClient({
     }
   }
 
+  async function handleToggleMilestone(code: TrainingMilestoneCode) {
+    if (!detail.permissions.canManageMilestones || saving) return;
+    const current = detail.assignment.unlockedMilestones ?? [];
+    const exists = current.includes(code);
+    const next = exists
+      ? current.filter((m) => m !== code)
+      : [...current, code];
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/assessments/assignments/${detail.assignment.id}/milestones`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            unlockedMilestones: next,
+            note: milestoneNote.trim() || null,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        data?: AssessmentAssignmentDetail;
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        setFeedback({
+          type: "err",
+          text: json.error || "Không thể cập nhật tiến độ mở khóa đào tạo.",
+        });
+        return;
+      }
+      setDetail(json.data);
+      setMilestoneNote("");
+      router.refresh();
+      setFeedback({
+        type: "ok",
+        text: exists
+          ? `Đã khóa lại chặng đào tạo (${code}).`
+          : `Đã mở khóa tiêu chí thuộc chặng ${code}.`,
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const activeGroup =
-    detail.framework.groups.find((g) => g.code === activeGroupCode) ||
-    detail.framework.groups[0];
+    applicableGroups.find((g) => g.code === activeGroupCode) ||
+    applicableGroups[0];
 
   const ops = detail.opsSnapshot;
 
@@ -274,9 +345,16 @@ export function AssessmentEvaluateClient({
               variant="gold"
             />
             <div>
-              <h1 className="text-lg sm:text-xl font-bold">
-                {detail.assignment.employeeName}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-bold">
+                  {detail.assignment.employeeName}
+                </h1>
+                {detail.cycle.cycleType === "new_caddie_onboarding" && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#e7cf96] text-[#092c22]">
+                    CD Mới · Mở khóa theo đào tạo
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-emerald-100/85">
                 {detail.assignment.teamName || "Ban Quản lý"} ·{" "}
                 {detail.assignment.caddieGrade
@@ -289,7 +367,7 @@ export function AssessmentEvaluateClient({
           </div>
 
           {detail.permissions.canSeeTotalScore && (
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <div className="bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-center">
                 <p className="text-[10px] uppercase text-emerald-100/80">
                   Tự chấm
@@ -316,6 +394,23 @@ export function AssessmentEvaluateClient({
                       detail.assignment.calibratedTotalScore
                     )?.toFixed(2)}
                   </p>
+                </div>
+              )}
+              {detail.assignment.showStarBadge && (
+                <div className="bg-white rounded-xl px-3 py-2 flex flex-col items-center justify-center">
+                  <p className="text-[10px] font-bold uppercase text-[#54665f]">
+                    Xếp sao
+                  </p>
+                  <StarRatingBadge
+                    size="sm"
+                    showNumeric={false}
+                    score={
+                      detail.assignment.finalTotalScore ??
+                      detail.assignment.calibratedTotalScore ??
+                      detail.assignment.managerTotalScore ??
+                      liveScoring.totalScore
+                    }
+                  />
                 </div>
               )}
             </div>
@@ -355,13 +450,13 @@ export function AssessmentEvaluateClient({
         </div>
       )}
 
-      {/* Auto-Linked Phase 2 Ops Reference Card */}
+      {/* Auto-Linked Phase 2 Ops Reference Card (Split: Phạt chính vs Nghỉ & Đổi ca phụ) */}
       <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-bold text-[#13221d] flex items-center gap-1.5">
             <CalendarClock className="w-4 h-4 text-[#0f4c3a]" />
-            Dữ liệu Phạt · Xin nghỉ · Xin đổi ca trong kỳ ({formatDateVi(ops.fromDate)} →{" "}
-            {formatDateVi(ops.toDate)}) — Tự động liên kết Nhóm C
+            Dữ liệu tham chiếu Nhóm C trong kỳ ({formatDateVi(ops.fromDate)} →{" "}
+            {formatDateVi(ops.toDate)})
           </p>
           {ops.hasAlert && (
             <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
@@ -370,47 +465,75 @@ export function AssessmentEvaluateClient({
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-          <div className="rounded-xl bg-[#f7f8f5] border border-[#e3e8e2] p-2.5">
-            <p className="text-[11px] text-[#54665f]">Vi phạm / Phạt</p>
-            <p className="font-bold font-mono text-[#13221d] mt-0.5">
-              {ops.penaltyCount} lần · {formatPenaltyDays(ops.totalPenaltyDays)}
-            </p>
+        <div className="grid md:grid-cols-2 gap-3 text-xs">
+          {/* Primary: Penalties */}
+          <div className="rounded-xl bg-red-50/40 border border-red-200/80 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="font-bold text-red-900 flex items-center gap-1.5">
+                <Gavel className="w-3.5 h-3.5" /> Phạt / Vi phạm (Tiêu chí chính)
+              </p>
+              <span className="font-mono font-bold text-red-950">
+                {ops.penaltyCount} lần · {formatPenaltyDays(ops.totalPenaltyDays)}
+              </span>
+            </div>
+            {ops.recentPenalties.length > 0 ? (
+              <div className="space-y-1 text-[11px]">
+                {ops.recentPenalties.map((p) => (
+                  <p key={p.id} className="text-red-950 leading-relaxed">
+                    • <span className="font-mono">{formatDateVi(p.incidentDate)}</span>:{" "}
+                    {p.violationContent} —{" "}
+                    <strong>
+                      {p.penaltyMode === "custom" && p.customHandling
+                        ? `Khác: ${p.customHandling}`
+                        : formatPenaltyDays(p.effectivePenaltyDays)}
+                    </strong>
+                    {p.supplementsCount > 0 && (
+                      <span className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                        +{p.supplementsCount} bổ sung
+                      </span>
+                    )}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#54665f]">
+                Không ghi nhận phiếu phạt hiệu lực trong kỳ.
+              </p>
+            )}
           </div>
-          <div className="rounded-xl bg-[#f7f8f5] border border-[#e3e8e2] p-2.5">
-            <p className="text-[11px] text-[#54665f]">Xin nghỉ</p>
-            <p className="font-bold font-mono text-[#13221d] mt-0.5">
-              {ops.leaveCount} lần
-            </p>
-          </div>
-          <div className="rounded-xl bg-[#f7f8f5] border border-[#e3e8e2] p-2.5">
-            <p className="text-[11px] text-[#54665f]">Xin đổi ca</p>
-            <p className="font-bold font-mono text-[#13221d] mt-0.5">
-              {ops.shiftSwapCount} lần
-            </p>
-          </div>
-          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5">
-            <p className="text-[11px] text-emerald-900">Hỗ trợ đổi ca (tích cực)</p>
-            <p className="font-bold font-mono text-emerald-900 mt-0.5">
-              {ops.swapSupportCount} lần
-            </p>
+
+          {/* Secondary: Leave & Shift Swap */}
+          <div className="rounded-xl bg-[#f7f8f5] border border-[#e3e8e2] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="font-bold text-[#13221d]">
+                Xin nghỉ &amp; Đổi ca (Tiêu chí phụ)
+              </p>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-[#d6ddd5] text-[#54665f]">
+                Chỉ tham khảo phụ
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg bg-white border border-[#e3e8e2] p-2">
+                <p className="text-[10px] text-[#54665f]">Xin nghỉ</p>
+                <p className="font-bold font-mono text-[#13221d] mt-0.5">
+                  {ops.leaveCount} lần
+                </p>
+              </div>
+              <div className="rounded-lg bg-white border border-[#e3e8e2] p-2">
+                <p className="text-[10px] text-[#54665f]">Xin đổi ca</p>
+                <p className="font-bold font-mono text-[#13221d] mt-0.5">
+                  {ops.shiftSwapCount} lần
+                </p>
+              </div>
+              <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-2">
+                <p className="text-[10px] text-emerald-900">Hỗ trợ ca</p>
+                <p className="font-bold font-mono text-emerald-900 mt-0.5">
+                  {ops.swapSupportCount} lần
+                </p>
+              </div>
+            </div>
           </div>
         </div>
-
-        {ops.recentPenalties.length > 0 && (
-          <div className="text-[11px] bg-red-50/60 border border-red-200/70 rounded-xl p-2.5 space-y-1">
-            <p className="font-bold text-red-900 flex items-center gap-1">
-              <Gavel className="w-3.5 h-3.5" /> Chi tiết lỗi phạt trong kỳ (tham chiếu
-              chưa trừ điểm cứng):
-            </p>
-            {ops.recentPenalties.map((p) => (
-              <p key={p.id} className="text-red-950">
-                • <span className="font-mono">{formatDateVi(p.incidentDate)}</span>:{" "}
-                {p.violationContent} (<strong>{formatPenaltyDays(p.penaltyDays)}</strong>)
-              </p>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Responder Role Tabs (Self / Manager / Trainer) */}
@@ -481,9 +604,81 @@ export function AssessmentEvaluateClient({
         </div>
       )}
 
-      {/* Group Selector Pills (A - E) */}
+      {/* Onboarding 4-Stage Milestone Unlocker (CD Mới) */}
+      {detail.cycle.cycleType === "new_caddie_onboarding" && (
+        <div className="bg-white rounded-2xl border border-teal-200 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-[#0f4c3a] flex items-center gap-1.5">
+                <LockOpen className="w-4 h-4" />
+                Tiến độ mở khóa tiêu chí đào tạo CD Mới (
+                {detail.assignment.unlockedMilestones.length}/4 chặng)
+              </p>
+              <p className="text-[11px] text-[#54665f]">
+                Tiêu chí thuộc chặng chưa mở khóa sẽ tạm khóa và không tính vào mẫu số điểm.
+              </p>
+            </div>
+            {detail.permissions.canManageMilestones && (
+              <input
+                type="text"
+                value={milestoneNote}
+                onChange={(e) => setMilestoneNote(e.target.value)}
+                placeholder="Ghi chú khi mở/thu hồi chặng (tuỳ chọn)..."
+                className="text-xs px-3 py-1.5 rounded-lg border border-[#d6ddd5] w-full sm:w-64"
+              />
+            )}
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {TRAINING_MILESTONES.map((ms) => {
+              const unlocked = detail.assignment.unlockedMilestones.includes(ms.code);
+              return (
+                <div
+                  key={ms.code}
+                  className={cn(
+                    "rounded-xl border p-2.5 flex flex-col justify-between gap-2 text-xs",
+                    unlocked
+                      ? "bg-emerald-50/70 border-emerald-200"
+                      : "bg-stone-50 border-[#e3e8e2]"
+                  )}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-[#13221d]">{ms.shortLabel}</span>
+                      {unlocked ? (
+                        <LockOpen className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 text-[#54665f] shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#54665f] mt-1 line-clamp-2">
+                      {ms.description}
+                    </p>
+                  </div>
+                  {detail.permissions.canManageMilestones && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleToggleMilestone(ms.code)}
+                      className={cn(
+                        "w-full py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer disabled:opacity-50",
+                        unlocked
+                          ? "bg-white border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                          : "bg-[#0f4c3a] border-[#0f4c3a] text-[#f6e2b3] hover:bg-[#145a44]"
+                      )}
+                    >
+                      {unlocked ? "Đã mở · Thu hồi" : "Mở khóa chặng"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Group Selector Pills (Applicable Groups only) */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {detail.framework.groups.map((g) => {
+        {applicableGroups.map((g) => {
           const liveG = liveScoring.groups.find((x) => x.groupId === g.id);
           const active = g.code === activeGroup.code;
           return (
@@ -498,7 +693,7 @@ export function AssessmentEvaluateClient({
                   : "bg-white text-[#13221d] border-[#d6ddd5] hover:bg-[#f7f8f5]"
               )}
             >
-              Nhóm {g.code} ({g.weightPercent}%)
+              Nhóm {g.code}: {g.name} ({g.weightPercent}%)
               {detail.permissions.canSeeTotalScore && liveG?.score !== null && liveG && (
                 <span className="ml-1.5 font-mono opacity-90">
                   · {liveG.score.toFixed(2)}
@@ -512,8 +707,17 @@ export function AssessmentEvaluateClient({
       {/* Criteria List for Active Group */}
       <div className="space-y-3">
         {activeGroup.criteria.map((crit) => {
+          const isUnlocked = isCriterionUnlocked(
+            crit,
+            detail.cycle.cycleType,
+            detail.assignment.unlockedMilestones
+          );
           const disabledForTrainer =
             responderTab === "trainer" && !crit.evaluatedByTrainer;
+          const criterionDisabled = !isUnlocked || disabledForTrainer;
+          const milestoneMeta = crit.trainingMilestone
+            ? TRAINING_MILESTONES.find((m) => m.code === crit.trainingMilestone)
+            : null;
           const draft = draftMap[crit.id] || {
             criteriaId: crit.id,
             score: null,
@@ -542,8 +746,8 @@ export function AssessmentEvaluateClient({
               key={crit.id}
               className={cn(
                 "bg-white rounded-2xl border p-4 sm:p-5 space-y-3",
-                disabledForTrainer
-                  ? "opacity-55 border-[#e3e8e2]"
+                criterionDisabled
+                  ? "opacity-60 border-[#e3e8e2] bg-stone-50/50"
                   : requiresStrictEvidence
                     ? "border-amber-300"
                     : "border-[#e3e8e2]"
@@ -551,12 +755,27 @@ export function AssessmentEvaluateClient({
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="text-sm font-bold text-[#13221d]">
-                    <span className="font-mono text-[#0f4c3a] mr-1.5">
-                      {crit.code}
-                    </span>
-                    {crit.name}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-bold text-[#13221d]">
+                      <span className="font-mono text-[#0f4c3a] mr-1.5">
+                        {crit.code}
+                      </span>
+                      {crit.name}
+                    </p>
+                    {detail.cycle.cycleType === "new_caddie_onboarding" &&
+                      milestoneMeta && (
+                        <span
+                          className={cn(
+                            "text-[10px] font-bold px-2 py-0.5 rounded-full border",
+                            isUnlocked
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-stone-100 text-stone-600 border-stone-200"
+                          )}
+                        >
+                          {isUnlocked ? "Đã mở" : "Khóa"} · {milestoneMeta.shortLabel}
+                        </span>
+                      )}
+                  </div>
                   <p className="text-xs text-[#54665f] mt-0.5">{crit.description}</p>
                 </div>
                 {responderTab !== "self" && selfRef && (
@@ -566,7 +785,13 @@ export function AssessmentEvaluateClient({
                 )}
               </div>
 
-              {disabledForTrainer ? (
+              {!isUnlocked ? (
+                <p className="text-xs text-[#54665f] italic flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  Tiêu chí đang khóa — Trainer trở lên cần mở khóa{" "}
+                  <strong>{milestoneMeta?.label || "chặng đào tạo"}</strong> trước khi chấm.
+                </p>
+              ) : disabledForTrainer ? (
                 <p className="text-xs text-[#54665f] italic">
                   Tiêu chí này do Tổ trưởng / CD Master đánh giá (ngoài phạm vi chuyên môn Trainer).
                 </p>

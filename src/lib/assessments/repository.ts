@@ -10,10 +10,12 @@ import {
   canCalibrateAssessments,
   canManageAssessmentCycles,
   canManageFrameworks,
+  canManageNewCaddieAssessments,
   canUnlockAssessmentCycle,
   canViewTotalScore,
   hasPermission,
   isInUserTeamScope,
+  shouldDisplayCaddieStars,
 } from "@/lib/rbac/permissions";
 import { sortCdCodeAsc } from "@/lib/utils";
 import type {
@@ -24,6 +26,7 @@ import type {
   AssessmentAssignmentListItem,
   AssessmentCycle,
   AssessmentCycleStatus,
+  AssessmentCycleType,
   AssessmentCycleView,
   AssessmentEvidence,
   AssessmentEvidenceType,
@@ -39,13 +42,18 @@ import type {
   GroupScoreBreakdown,
   OpsReferenceSnapshot,
   SessionUser,
+  TeamType,
+  TrainingMilestoneCode,
 } from "@/types/domain";
 import {
   calculateAssessmentScores,
   calculateDiscrepancy,
+  getApplicableGroups,
   getPerformanceBand,
+  isCriterionUnlocked,
   scoreToPublicStars,
   validateEvaluationSubmission,
+  type AssessmentScopeOptions,
   type ResponseInputItem,
   type ValidationIssue,
 } from "./scoring";
@@ -109,7 +117,13 @@ function canSeeManagerScoresForAssignment(
   emp: Employee,
   cycle: AssessmentCycle
 ): boolean {
-  if (actor.roles.includes("gom") || actor.roles.includes("caddy_master")) {
+  if (
+    actor.roles.includes("gom") ||
+    actor.roles.includes("caddy_master") ||
+    actor.roles.includes("system_admin") ||
+    actor.roles.includes("caddy_trainer") ||
+    actor.roles.includes("caddy_assistant")
+  ) {
     return true;
   }
   if (actor.roles.includes("caddy_supervisor")) {
@@ -118,10 +132,6 @@ function canSeeManagerScoresForAssignment(
   if (actor.employeeId && actor.employeeId === emp.id) {
     return isScorePublishedForEmployee(cycle);
   }
-  if (actor.roles.includes("system_admin")) {
-    return true;
-  }
-  // Trainer & Assistant không xem điểm tổng hay nhận xét đánh giá nội bộ của quản lý
   return false;
 }
 
@@ -153,14 +163,19 @@ function buildLiveOpsSnapshot(
         id: p.id,
         incidentDate: p.incidentDate,
         violationContent: p.violationContent,
+        penaltyMode: p.penaltyMode,
         penaltyDays: p.penaltyDays,
+        effectivePenaltyDays: p.effectivePenaltyDays,
+        customHandling: p.customHandling,
+        supplementsCount: p.supplements.length,
       })),
   };
 }
 
 function computeGroupBreakdowns(
   framework: CompetencyFramework,
-  allResponses: AssessmentResponse[]
+  allResponses: AssessmentResponse[],
+  opts?: AssessmentScopeOptions
 ): {
   groupScores: GroupScoreBreakdown[];
   selfTotal: number | null;
@@ -168,37 +183,36 @@ function computeGroupBreakdowns(
 } {
   const selfSummary = calculateAssessmentScores(
     framework,
-    allResponses.filter((r) => r.responderType === "self")
+    allResponses.filter((r) => r.responderType === "self"),
+    opts
   );
   const mgrSummary = calculateAssessmentScores(
     framework,
-    allResponses.filter((r) => r.responderType === "manager")
+    allResponses.filter((r) => r.responderType === "manager"),
+    opts
   );
   const trnSummary = calculateAssessmentScores(
     framework,
-    allResponses.filter((r) => r.responderType === "trainer")
+    allResponses.filter((r) => r.responderType === "trainer"),
+    opts
   );
 
-  const groupScores: GroupScoreBreakdown[] = framework.groups
-    .slice()
-    .sort((a, b) => a.displayOrder - b.displayOrder)
-    .map((g) => {
-      const s = selfSummary.groups.find((x) => x.groupId === g.id);
-      const m = mgrSummary.groups.find((x) => x.groupId === g.id);
-      const t = trnSummary.groups.find((x) => x.groupId === g.id);
-      return {
-        groupId: g.id,
-        groupCode: g.code,
-        groupName: g.name,
-        weightPercent: g.weightPercent,
-        selfScore: s?.score ?? null,
-        managerScore: m?.score ?? null,
-        trainerScore: t?.score ?? null,
-        scoredCriteriaCount: m?.scoredCriteriaCount ?? s?.scoredCriteriaCount ?? 0,
-        naCriteriaCount: m?.naCriteriaCount ?? s?.naCriteriaCount ?? 0,
-        totalCriteriaCount: g.criteria.length,
-      };
-    });
+  const groupScores: GroupScoreBreakdown[] = selfSummary.groups.map((sg) => {
+    const m = mgrSummary.groups.find((x) => x.groupId === sg.groupId);
+    const t = trnSummary.groups.find((x) => x.groupId === sg.groupId);
+    return {
+      groupId: sg.groupId,
+      groupCode: sg.groupCode,
+      groupName: sg.groupName,
+      weightPercent: sg.weightPercent,
+      selfScore: sg.score,
+      managerScore: m?.score ?? null,
+      trainerScore: t?.score ?? null,
+      scoredCriteriaCount: m?.scoredCriteriaCount ?? sg.scoredCriteriaCount,
+      naCriteriaCount: m?.naCriteriaCount ?? sg.naCriteriaCount,
+      totalCriteriaCount: sg.totalCriteriaCount,
+    };
+  });
 
   return {
     groupScores,
@@ -275,8 +289,12 @@ function toAssignmentListItem(
     teamId: emp.teamId,
     teamCode: team?.code ?? null,
     teamName: team?.name ?? null,
+    teamType: team?.teamType ?? null,
+    positionCode: pos?.code ?? "CADDIE_C",
     positionName: pos?.name ?? "Caddie",
     caddieGrade: emp.caddieGrade,
+    showStarBadge: shouldDisplayCaddieStars(pos?.code),
+    unlockedMilestones: assignment.unlockedMilestones || ["M1_ORIENTATION"],
     evaluatorEmployeeId: assignment.evaluatorEmployeeId,
     evaluatorName: evaluator?.fullName ?? null,
     evaluatorRoleType: assignment.evaluatorRoleType,
@@ -293,7 +311,13 @@ function toAssignmentListItem(
     opsQuick: {
       penaltyCount: penalties.length,
       totalPenaltyDays: round2(
-        penalties.reduce((acc, p) => acc + p.penaltyDays, 0)
+        penalties.reduce((acc, p) => {
+          const extra = (p.supplements || []).reduce(
+            (s, x) => s + (Number(x.additionalPenaltyDays) || 0),
+            0
+          );
+          return acc + p.penaltyDays + extra;
+        }, 0)
       ),
       leaveCount: marks.filter((m) => m.markType === "leave").length,
       shiftSwapCount: marks.filter((m) => m.markType === "shift_swap").length,
@@ -360,10 +384,17 @@ export function updateFrameworkForUser(
   });
 
   if (input.groups) {
-    const sumWeights = input.groups.reduce((acc, g) => acc + g.weightPercent, 0);
-    if (Math.abs(sumWeights - 100) > 0.01) {
+    const coreGroupIds = new Set(
+      fw.groups
+        .filter((g) => !g.applicableTeamTypes || g.applicableTeamTypes.length === 0)
+        .map((g) => g.id)
+    );
+    const sumCoreWeights = input.groups
+      .filter((g) => coreGroupIds.has(g.id))
+      .reduce((acc, g) => acc + g.weightPercent, 0);
+    if (Math.abs(sumCoreWeights - 100) > 0.01) {
       throw new AssessmentValidationError(
-        `Tổng trọng số 5 nhóm phải bằng 100% (hiện tại là ${sumWeights}%).`
+        `Tổng trọng số các nhóm chung (A, B, C) phải bằng 100% (hiện tại là ${sumCoreWeights}%).`
       );
     }
     for (const gPatch of input.groups) {
@@ -536,17 +567,24 @@ export function createCycleForUser(
   input: {
     code: string;
     name: string;
+    cycleType?: AssessmentCycleType;
     periodType: AssessmentPeriodType;
     startDate: string;
     endDate: string;
     selfReviewDeadline?: string | null;
     managerReviewDeadline?: string | null;
     frameworkId?: string;
-    initialStatus?: "draft" | "open" | "self_review";
+    initialStatus?: "draft" | "open" | "self_review" | "manager_review";
     teamIds?: string[];
+    employeeIds?: string[];
   }
 ): AssessmentCycleView {
-  if (!canManageAssessmentCycles(actor)) {
+  const cycleType: AssessmentCycleType = input.cycleType || "periodic";
+  if (cycleType === "new_caddie_onboarding") {
+    if (!canManageNewCaddieAssessments(actor)) {
+      throw new Error("FORBIDDEN");
+    }
+  } else if (!canManageAssessmentCycles(actor)) {
     throw new Error("FORBIDDEN");
   }
   if (input.endDate < input.startDate) {
@@ -577,13 +615,16 @@ export function createCycleForUser(
     id: cycleId,
     code: cleanCode,
     name: input.name.trim(),
+    cycleType,
     periodType: input.periodType,
     startDate: input.startDate,
     endDate: input.endDate,
     selfReviewDeadline: input.selfReviewDeadline || null,
     managerReviewDeadline: input.managerReviewDeadline || null,
     frameworkId: fw.id,
-    status: input.initialStatus || "open",
+    status:
+      input.initialStatus ||
+      (cycleType === "new_caddie_onboarding" ? "manager_review" : "open"),
     penaltyDeductionMode: "reference_only",
     createdBy: actor.id,
     publishedBy: null,
@@ -597,6 +638,7 @@ export function createCycleForUser(
   fw.isLocked = true;
   fw.updatedAt = now;
 
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
   const primaryLineMap = new Map<string, string>();
   const primaryRelMap = new Map<string, string>();
   const trainerLineMap = new Map<string, string>();
@@ -611,38 +653,71 @@ export function createCycleForUser(
     }
   }
 
+  // CD Master & GOM không có phiếu đánh giá (quản lý mức cao, đánh giá ở hệ thống khác)
   const targetEmployees = db.employees.filter((emp) => {
     if (emp.employmentStatus === "resigned") return false;
-    if (emp.positionId === "pos-gom") return false;
+    if (emp.positionId === "pos-gom" || emp.positionId === "pos-master") {
+      return false;
+    }
+    if (
+      actor.primaryRole === "caddy_supervisor" &&
+      actor.roles.length === 1 &&
+      !isInUserTeamScope(actor, emp)
+    ) {
+      return false;
+    }
+    if (input.employeeIds && input.employeeIds.length > 0) {
+      return input.employeeIds.includes(emp.id);
+    }
     if (input.teamIds && input.teamIds.length > 0) {
       return emp.teamId ? input.teamIds.includes(emp.teamId) : false;
+    }
+    if (cycleType === "new_caddie_onboarding") {
+      return emp.employmentStatus === "probation";
     }
     return true;
   });
 
-  const emptyGroupScores = fw.groups.map((g) => ({
-    groupId: g.id,
-    groupCode: g.code,
-    groupName: g.name,
-    weightPercent: g.weightPercent,
-    selfScore: null,
-    managerScore: null,
-    trainerScore: null,
-    scoredCriteriaCount: 0,
-    naCriteriaCount: 0,
-    totalCriteriaCount: g.criteria.length,
-  }));
+  if (targetEmployees.length === 0) {
+    throw new AssessmentValidationError(
+      cycleType === "new_caddie_onboarding"
+        ? "Không có CD mới (thử việc) nào phù hợp để mở kỳ đánh giá."
+        : "Không có nhân sự phù hợp để tạo kỳ đánh giá."
+    );
+  }
+
+  const initialMilestones: TrainingMilestoneCode[] =
+    cycleType === "new_caddie_onboarding"
+      ? ["M1_ORIENTATION"]
+      : ["M1_ORIENTATION", "M2_GOLF_BASICS", "M3_CART_SAFETY", "M4_FIELD_PRACTICE"];
 
   for (const emp of targetEmployees) {
+    const team = emp.teamId ? teamMap.get(emp.teamId) : null;
+    const applicableGroups = getApplicableGroups(fw, team?.teamType ?? null);
     let evaluatorEmployeeId: string | null = primaryLineMap.get(emp.id) ?? "emp-cm-1";
     let evaluatorRoleType: AssessmentAssignment["evaluatorRoleType"] = "direct_supervisor";
-    if (emp.id === "emp-cm-1") {
-      evaluatorEmployeeId = "emp-gom-1";
-      evaluatorRoleType = "gom";
+    if (cycleType === "new_caddie_onboarding") {
+      evaluatorEmployeeId =
+        trainerLineMap.get(emp.id) ?? primaryLineMap.get(emp.id) ?? "emp-tr-1";
     } else if (primaryRelMap.get(emp.id) === "caddie_master") {
       evaluatorEmployeeId = "emp-cm-1";
       evaluatorRoleType = "caddie_master";
     }
+
+    const emptyGroupScores = applicableGroups.map((g) => ({
+      groupId: g.id,
+      groupCode: g.code,
+      groupName: g.name,
+      weightPercent: g.weightPercent,
+      selfScore: null,
+      managerScore: null,
+      trainerScore: null,
+      scoredCriteriaCount: 0,
+      naCriteriaCount: 0,
+      totalCriteriaCount: g.criteria.filter((c) =>
+        isCriterionUnlocked(c, cycleType, initialMilestones)
+      ).length,
+    }));
 
     db.assessmentAssignments.push({
       id: `asg-${cycleId}-${emp.id}`,
@@ -656,8 +731,21 @@ export function createCycleForUser(
       managerTotalScore: null,
       calibratedTotalScore: null,
       finalTotalScore: null,
-      groupScoresJson: clone(emptyGroupScores),
+      groupScoresJson: emptyGroupScores,
       opsSnapshotJson: null,
+      unlockedMilestones: [...initialMilestones],
+      milestoneHistory:
+        cycleType === "new_caddie_onboarding"
+          ? [
+              {
+                milestone: "M1_ORIENTATION",
+                unlockedAt: now,
+                unlockedBy: actor.id,
+                unlockedByName: actor.fullName,
+                note: "Mở khóa mặc định Chặng 1 khi bắt đầu đánh giá CD mới.",
+              },
+            ]
+          : [],
       revisionNote: null,
       selfSubmittedAt: null,
       managerSubmittedAt: null,
@@ -678,6 +766,7 @@ export function createCycleForUser(
     newData: {
       code: cycle.code,
       name: cycle.name,
+      cycleType: cycle.cycleType,
       frameworkId: fw.id,
       assignmentsCount: targetEmployees.length,
     },
@@ -697,7 +786,7 @@ export function updateCycleStatusForUser(
   if (!cycle) throw new Error("NOT_FOUND");
   if (cycle.status === "locked") {
     throw new AssessmentValidationError(
-      "Kỳ đánh giá đã khóa. Chỉ GOM mới có quyền mở khóa kỳ kèm lý do bắt buộc."
+      "Kỳ đánh giá đã khóa. Chỉ CD Master hoặc GOM mới có quyền mở khóa kỳ kèm lý do bắt buộc."
     );
   }
 
@@ -718,7 +807,7 @@ export function updateCycleStatusForUser(
       cycleId: cycle.id,
       approvalStep: "gom_final_approve",
       decision: "approved",
-      note: note?.trim() || "GOM phê duyệt chốt kỳ đánh giá và công bố kết quả.",
+      note: note?.trim() || "Phê duyệt chốt kỳ đánh giá và công bố kết quả.",
       approvedBy: actor.id,
       approvedByName: actor.fullName,
       approvedByRole: actor.primaryRole,
@@ -756,7 +845,7 @@ export function updateCycleStatusForUser(
             eventType: "assessment_completed",
             eventDate: cycle.endDate,
             title: `Hoàn thành ${cycle.name}`,
-            description: `Điểm tổng hợp chính thức: ${effectiveFinal.toFixed(2)}/5.00 (GOM phê duyệt công bố).`,
+            description: `Điểm tổng hợp chính thức: ${effectiveFinal.toFixed(2)}/5.00 (Đã phê duyệt công bố).`,
             oldValue: null,
             newValue: {
               cycleId: cycle.id,
@@ -959,6 +1048,8 @@ export function getAssignmentDetailForUser(
     : undefined;
   const emp = db.employees.find((e) => e.id === assignment.employeeId);
   if (!cycle || !fw || !emp) throw new Error("NOT_FOUND");
+  const empTeam = emp.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
+  const employeeTeamType: TeamType | null = empTeam?.teamType ?? null;
 
   const listItem = toAssignmentListItem(db, actor, assignment, cycle);
   if (!listItem) throw new Error("FORBIDDEN");
@@ -981,16 +1072,18 @@ export function getAssignmentDetailForUser(
   const isSupervisorInScope =
     actor.roles.includes("caddy_supervisor") && isInUserTeamScope(actor, emp);
   const isTrainer = actor.roles.includes("caddy_trainer");
+  const isOnboardingCycle = cycle.cycleType === "new_caddie_onboarding";
 
-  // GOM đánh giá CD Master; Tổ trưởng đánh giá CD tổ mình; CD Master & GOM có thể đánh giá ngoại trừ chính mình
+  // Trong kỳ Đánh giá CD Mới: Trainer trở lên đều được đánh giá phiếu chính
   const canEditManager =
     !isCycleLocked &&
     !isPublished &&
     !isSelf &&
     hasPermission(actor, "assessments:evaluate") &&
-    (emp.id === "emp-cm-1"
-      ? isGom
-      : isGom || isCdMaster || isSupervisorInScope);
+    (isGom ||
+      isCdMaster ||
+      isSupervisorInScope ||
+      (isOnboardingCycle && isTrainer));
 
   const canEditTrainer =
     !isCycleLocked &&
@@ -998,6 +1091,14 @@ export function getAssignmentDetailForUser(
     !isSelf &&
     hasPermission(actor, "assessments:evaluate") &&
     (isTrainer || isCdMaster || isGom);
+
+  const canManageMilestones =
+    !isCycleLocked &&
+    !isPublished &&
+    !isSelf &&
+    isOnboardingCycle &&
+    canManageNewCaddieAssessments(actor) &&
+    (actor.primaryRole !== "caddy_supervisor" || isSupervisorInScope);
 
   const canRequestRevision =
     !isCycleLocked &&
@@ -1050,11 +1151,15 @@ export function getAssignmentDetailForUser(
   }));
 
   const opsSnapshot = buildLiveOpsSnapshot(actor, emp, cycle);
+  const scopedFramework: CompetencyFramework = {
+    ...clone(fw),
+    groups: clone(getApplicableGroups(fw, employeeTeamType)),
+  };
 
   return {
     assignment: listItem,
     cycle: clone(cycle),
-    framework: clone(fw),
+    framework: scopedFramework,
     groupScores: maskedGroupScores,
     opsSnapshot,
     selfResponses: clone(selfResponses),
@@ -1073,6 +1178,7 @@ export function getAssignmentDetailForUser(
       canCalibrate,
       canAcknowledgeOrAppeal,
       canResolveAppeal,
+      canManageMilestones,
       canSeeManagerScores: canSeeManager,
       canSeeTotalScore: canSeeTotal,
     },
@@ -1104,6 +1210,13 @@ export function saveAssignmentEvaluationForUser(
     : undefined;
   const emp = db.employees.find((e) => e.id === assignment.employeeId);
   if (!cycle || !fw || !emp) throw new Error("NOT_FOUND");
+  const empTeam = emp.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
+  const employeeTeamType: TeamType | null = empTeam?.teamType ?? null;
+  const scopeOpts: AssessmentScopeOptions = {
+    employeeTeamType,
+    cycleType: cycle.cycleType,
+    unlockedMilestones: assignment.unlockedMilestones,
+  };
 
   if (cycle.status === "locked") {
     throw new AssessmentValidationError("Kỳ đánh giá đã khóa, không thể chỉnh sửa điểm.");
@@ -1118,6 +1231,7 @@ export function saveAssignmentEvaluationForUser(
   const isSupervisorInScope =
     actor.roles.includes("caddy_supervisor") && isInUserTeamScope(actor, emp);
   const isTrainer = actor.roles.includes("caddy_trainer");
+  const isOnboardingCycle = cycle.cycleType === "new_caddie_onboarding";
 
   if (input.responderType === "self") {
     if (!isSelf) {
@@ -1139,10 +1253,7 @@ export function saveAssignmentEvaluationForUser(
     if (isSelf) {
       throw new Error("FORBIDDEN_SELF_EVAL");
     }
-    if (emp.id === "emp-cm-1" && !isGom) {
-      throw new Error("FORBIDDEN_GOM_ONLY");
-    }
-    if (!isGom && !isCdMaster && !isSupervisorInScope) {
+    if (!isGom && !isCdMaster && !isSupervisorInScope && !(isOnboardingCycle && isTrainer)) {
       throw new Error("FORBIDDEN");
     }
   } else if (input.responderType === "trainer") {
@@ -1159,16 +1270,18 @@ export function saveAssignmentEvaluationForUser(
 
   const now = new Date().toISOString();
 
-  // Allowed criteria set
+  // Allowed criteria set (chỉ gồm nhóm áp dụng + tiêu chí đã mở khóa)
+  const applicableGroups = getApplicableGroups(fw, employeeTeamType);
+  const applicableUnlockedCriteria = applicableGroups
+    .flatMap((g) => g.criteria)
+    .filter((c) => isCriterionUnlocked(c, cycle.cycleType, assignment.unlockedMilestones));
+
   const trainerCriteriaIds = new Set(
-    fw.groups
-      .flatMap((g) => g.criteria)
-      .filter((c) => c.evaluatedByTrainer)
+    applicableUnlockedCriteria
+      .filter((c) => isOnboardingCycle || c.evaluatedByTrainer)
       .map((c) => c.id)
   );
-  const allCriteriaIds = new Set(
-    fw.groups.flatMap((g) => g.criteria).map((c) => c.id)
-  );
+  const allCriteriaIds = new Set(applicableUnlockedCriteria.map((c) => c.id));
 
   // Build candidate responses & evidence for validation before mutating persisted state
   const filteredInputResponses = input.responses.filter((r) => {
@@ -1211,8 +1324,8 @@ export function saveAssignmentEvaluationForUser(
       filteredInputResponses,
       combinedEvidenceForValidation,
       input.responderType === "trainer"
-        ? { criteriaIdFilter: trainerCriteriaIds }
-        : undefined
+        ? { ...scopeOpts, criteriaIdFilter: trainerCriteriaIds }
+        : scopeOpts
     );
     if (!validation.valid) {
       throw new AssessmentValidationError(
@@ -1267,7 +1380,8 @@ export function saveAssignmentEvaluationForUser(
   );
   const { groupScores, selfTotal, managerTotal } = computeGroupBreakdowns(
     fw,
-    assignmentResps
+    assignmentResps,
+    scopeOpts
   );
 
   assignment.groupScoresJson = groupScores;
@@ -1311,6 +1425,100 @@ export function saveAssignmentEvaluationForUser(
       selfTotalScore: assignment.selfTotalScore,
       managerTotalScore: assignment.managerTotalScore,
     },
+  });
+
+  return getAssignmentDetailForUser(actor, assignment.id);
+}
+
+export function updateAssignmentMilestonesForUser(
+  actor: SessionUser,
+  assignmentId: string,
+  input: {
+    unlockedMilestones: TrainingMilestoneCode[];
+    note?: string | null;
+  }
+): AssessmentAssignmentDetail {
+  if (!canManageNewCaddieAssessments(actor)) {
+    throw new Error("FORBIDDEN");
+  }
+  const db = loadSandboxDb();
+  const assignment = db.assessmentAssignments.find((a) => a.id === assignmentId);
+  if (!assignment) throw new Error("NOT_FOUND");
+  const cycle = db.assessmentCycles.find((c) => c.id === assignment.cycleId);
+  const fw = cycle
+    ? db.competencyFrameworks.find((f) => f.id === cycle.frameworkId)
+    : undefined;
+  const emp = db.employees.find((e) => e.id === assignment.employeeId);
+  if (!cycle || !fw || !emp) throw new Error("NOT_FOUND");
+
+  if (cycle.cycleType !== "new_caddie_onboarding") {
+    throw new AssessmentValidationError(
+      "Tính năng mở khóa tiêu chí theo đào tạo chỉ áp dụng cho kỳ Đánh giá CD Mới."
+    );
+  }
+  if (cycle.status === "locked" || isScorePublishedForEmployee(cycle)) {
+    throw new AssessmentValidationError("Kỳ đánh giá đã công bố hoặc khóa.");
+  }
+  if (actor.employeeId && actor.employeeId === emp.id) {
+    throw new Error("FORBIDDEN_SELF_EVAL");
+  }
+  if (
+    actor.primaryRole === "caddy_supervisor" &&
+    actor.roles.length === 1 &&
+    !isInUserTeamScope(actor, emp)
+  ) {
+    throw new Error("FORBIDDEN");
+  }
+
+  const prevSet = new Set(assignment.unlockedMilestones || ["M1_ORIENTATION"]);
+  const nextUnique: TrainingMilestoneCode[] = Array.from(
+    new Set<TrainingMilestoneCode>(["M1_ORIENTATION", ...input.unlockedMilestones])
+  );
+
+  const now = new Date().toISOString();
+  if (!Array.isArray(assignment.milestoneHistory)) {
+    assignment.milestoneHistory = [];
+  }
+  for (const m of nextUnique) {
+    if (!prevSet.has(m)) {
+      assignment.milestoneHistory.push({
+        milestone: m,
+        unlockedAt: now,
+        unlockedBy: actor.id,
+        unlockedByName: actor.fullName,
+        note: input.note?.trim() || "Hoàn thành đào tạo & mở khóa chặng đánh giá.",
+      });
+    }
+  }
+  assignment.unlockedMilestones = nextUnique;
+
+  const empTeam = emp.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
+  const assignmentResps = db.assessmentResponses.filter(
+    (r) => r.assignmentId === assignment.id
+  );
+  const { groupScores, selfTotal, managerTotal } = computeGroupBreakdowns(
+    fw,
+    assignmentResps,
+    {
+      employeeTeamType: empTeam?.teamType ?? null,
+      cycleType: cycle.cycleType,
+      unlockedMilestones: nextUnique,
+    }
+  );
+  assignment.groupScoresJson = groupScores;
+  assignment.selfTotalScore = selfTotal;
+  assignment.managerTotalScore = managerTotal;
+  assignment.updatedAt = now;
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "UPDATE_TRAINING_MILESTONES",
+    entityType: "assessment_assignment",
+    entityId: assignment.id,
+    oldData: { unlockedMilestones: Array.from(prevSet) },
+    newData: { unlockedMilestones: nextUnique },
+    reason: input.note?.trim() || null,
   });
 
   return getAssignmentDetailForUser(actor, assignment.id);

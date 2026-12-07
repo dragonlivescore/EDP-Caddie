@@ -19,10 +19,11 @@ import {
   Lock,
   Plus,
   Search,
-  Star,
   X,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
+import { shouldDisplayCaddieStars } from "@/lib/rbac/permissions";
 import {
   formatExperienceLabel,
   matchesCdCodeExact,
@@ -66,7 +67,10 @@ export function EmployeeDirectoryClient({
   const [contractFilter, setContractFilter] = useState<ContractType | "all">("all");
   const [gradeFilter, setGradeFilter] = useState<CaddieGrade | "all">("all");
   const [statusFilter, setStatusFilter] = useState<EmploymentStatus | "all">("all");
-  const [onlyCaddies, setOnlyCaddies] = useState(true);
+  const [audienceFilter, setAudienceFilter] = useState<"starred_staff" | "only_cd" | "all">(
+    "starred_staff"
+  );
+  const [sortBy, setSortBy] = useState<"cd" | "stars_desc" | "stars_asc">("cd");
 
   // Create Modal state
   const [showCreate, setShowCreate] = useState(false);
@@ -95,7 +99,10 @@ export function EmployeeDirectoryClient({
 
     return initialEmployees
       .filter((e) => {
-        if (onlyCaddies && !e.cdCode) return false;
+        if (audienceFilter === "only_cd" && !e.cdCode) return false;
+        if (audienceFilter === "starred_staff" && !shouldDisplayCaddieStars(e.positionCode)) {
+          return false;
+        }
         if (teamFilter !== "all" && e.teamId !== teamFilter) return false;
         if (contractFilter !== "all" && e.contractType !== contractFilter)
           return false;
@@ -111,6 +118,14 @@ export function EmployeeDirectoryClient({
         return true;
       })
       .sort((a, b) => {
+        if (sortBy === "stars_desc" || sortBy === "stars_asc") {
+          const sa = shouldDisplayCaddieStars(a.positionCode) ? a.edpTotalScore : null;
+          const sb = shouldDisplayCaddieStars(b.positionCode) ? b.edpTotalScore : null;
+          if (sa === null && sb === null) return 0;
+          if (sa === null) return 1;
+          if (sb === null) return -1;
+          return sortBy === "stars_desc" ? sb - sa : sa - sb;
+        }
         if (raw) {
           const ae = matchesCdCodeExact(a.cdCode, raw) ? 0 : 1;
           const be = matchesCdCodeExact(b.cdCode, raw) ? 0 : 1;
@@ -125,7 +140,8 @@ export function EmployeeDirectoryClient({
     contractFilter,
     gradeFilter,
     statusFilter,
-    onlyCaddies,
+    audienceFilter,
+    sortBy,
   ]);
 
   const columns = useMemo<ColumnDef<EmployeeViewModel>[]>(() => {
@@ -265,26 +281,25 @@ export function EmployeeDirectoryClient({
 
     if (canSeeTotalScore) {
       base.push({
-        header: "Điểm tổng [Q8]",
+        header: "Số sao & Điểm tổng",
         id: "edpTotalScore",
         cell: ({ row }) => {
           const e = row.original;
           if (!e.canViewTotalScore) {
             return (
               <span className="inline-flex items-center gap-1 text-[11px] text-stone-400">
-                <Lock className="w-3 h-3" /> Ẩn
+                <Lock className="w-3 h-3" /> Ẩn ngoài tổ
               </span>
             );
           }
-          if (e.edpTotalScore === null) {
-            return <span className="text-xs text-[#54665f]">Kỳ đầu</span>;
+          if (!shouldDisplayCaddieStars(e.positionCode)) {
+            return (
+              <span className="text-[11px] font-medium text-[#54665f]">
+                Cấp quản lý
+              </span>
+            );
           }
-          return (
-            <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-[#0f4c3a]">
-              <Star className="w-3.5 h-3.5 fill-[#c59b43] text-[#c59b43]" />
-              {e.edpTotalScore.toFixed(2)}
-            </span>
-          );
+          return <StarRatingBadge score={e.edpTotalScore} size="sm" />;
         },
       });
     }
@@ -461,15 +476,31 @@ export function EmployeeDirectoryClient({
             <option value="resigned">Nghỉ việc</option>
           </select>
 
-          <label className="col-span-2 inline-flex items-center gap-1.5 text-xs text-[#54665f] sm:ml-auto cursor-pointer select-none pt-1 sm:pt-0">
-            <input
-              type="checkbox"
-              checked={onlyCaddies}
-              onChange={(e) => setOnlyCaddies(e.target.checked)}
-              className="rounded accent-[#0f4c3a] w-4 h-4"
-            />
-            Chỉ hiển thị CD có Mã số CD
-          </label>
+          <select
+            value={audienceFilter}
+            onChange={(e) =>
+              setAudienceFilter(
+                e.target.value as "starred_staff" | "only_cd" | "all"
+              )
+            }
+            className="text-xs px-3 py-2 sm:py-1.5 rounded-lg border border-[#d6ddd5] bg-white"
+          >
+            <option value="starred_staff">CD + Hỗ trợ &amp; Trainer</option>
+            <option value="only_cd">Chỉ CD (Mã số 01–200)</option>
+            <option value="all">Tất cả nhân sự</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(e.target.value as "cd" | "stars_desc" | "stars_asc")
+            }
+            className="text-xs px-3 py-2 sm:py-1.5 rounded-lg border border-[#0f4c3a]/30 bg-[#f3f9f6] font-semibold text-[#0f4c3a] sm:ml-auto"
+          >
+            <option value="cd">Sắp xếp: Mã số CD</option>
+            <option value="stars_desc">Số sao: Cao → Thấp</option>
+            <option value="stars_asc">Số sao: Thấp → Cao</option>
+          </select>
         </div>
       </div>
 
@@ -510,45 +541,49 @@ export function EmployeeDirectoryClient({
                 </span>
               </div>
 
-              {ops && e.cdCode && (
-                <div className="mt-2.5 pt-2 border-t border-[#eef1ed] flex items-center justify-between gap-2 text-[11px] font-mono">
+              {(ops && e.cdCode) ||
+              (canSeeTotalScore && e.canViewTotalScore && shouldDisplayCaddieStars(e.positionCode)) ? (
+                <div className="mt-2.5 pt-2 border-t border-[#eef1ed] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={
-                        ops.penaltyCount > 0
-                          ? "px-2 py-0.5 rounded bg-red-50 text-red-700 font-bold"
-                          : "text-stone-400"
-                      }
-                    >
-                      Phạt: {ops.penaltyCount} ({ops.totalPenaltyDays}ng)
-                    </span>
-                    <span
-                      className={
-                        ops.leaveCount > 0
-                          ? "px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold"
-                          : "text-stone-400"
-                      }
-                    >
-                      Nghỉ: {ops.leaveCount}
-                    </span>
-                    <span
-                      className={
-                        ops.shiftSwapCount > 0
-                          ? "px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold"
-                          : "text-stone-400"
-                      }
-                    >
-                      Đổi ca: {ops.shiftSwapCount}
-                    </span>
+                    {ops && e.cdCode && (
+                      <>
+                        <span
+                          className={
+                            ops.penaltyCount > 0
+                              ? "px-2 py-0.5 rounded bg-red-50 text-red-700 font-bold"
+                              : "text-stone-400"
+                          }
+                        >
+                          Phạt: {ops.penaltyCount} ({ops.totalPenaltyDays}ng)
+                        </span>
+                        <span
+                          className={
+                            ops.leaveCount > 0
+                              ? "px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold"
+                              : "text-stone-400"
+                          }
+                        >
+                          Nghỉ: {ops.leaveCount}
+                        </span>
+                        <span
+                          className={
+                            ops.shiftSwapCount > 0
+                              ? "px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold"
+                              : "text-stone-400"
+                          }
+                        >
+                          Đổi ca: {ops.shiftSwapCount}
+                        </span>
+                      </>
+                    )}
                   </div>
-                  {canSeeTotalScore && e.canViewTotalScore && e.edpTotalScore !== null && (
-                    <span className="inline-flex items-center gap-0.5 font-bold text-[#0f4c3a]">
-                      <Star className="w-3 h-3 fill-[#c59b43] text-[#c59b43]" />
-                      {e.edpTotalScore.toFixed(1)}
-                    </span>
-                  )}
+                  {canSeeTotalScore &&
+                    e.canViewTotalScore &&
+                    shouldDisplayCaddieStars(e.positionCode) && (
+                      <StarRatingBadge score={e.edpTotalScore} size="xs" />
+                    )}
                 </div>
-              )}
+              ) : null}
             </Link>
           );
         })}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import {
+  addPenaltySupplementForUser,
   authenticateSandboxUser,
   createEmployeeForUser,
   getEmployeeDetailForUser,
@@ -29,6 +30,7 @@ import {
   canViewTalent9Box,
   canViewTotalScore,
   hasPermission,
+  shouldDisplayCaddieStars,
 } from "@/lib/rbac/permissions";
 import { normalizeCdCode, sortCdCodeAsc } from "@/lib/utils";
 import type { SessionUser } from "@/types/domain";
@@ -199,11 +201,26 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     expect(canViewTalent9Box(LEADER_T1_USER)).toBe(false);
     expect(canEditEmployee(LEADER_T1_USER, { id: "emp-tl-1", teamId: "team-t1" })).toBe(false);
 
-    // Trainer & Assistant: NEVER see total score, PII or 9-Box
-    expect(trainerList.every((c) => c.edpTotalScore === null && c.privateDetails === null)).toBe(true);
-    expect(assistantList.every((c) => c.edpTotalScore === null && c.privateDetails === null)).toBe(true);
-    expect(canViewTotalScore(TRAINER_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(false);
-    expect(canViewTotalScore(ASSISTANT_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(false);
+    // Trainer & Assistant: xem được điểm tổng (trừ Tổ trưởng), nhưng VẪN bị chặn PII & 9-Box
+    expect(trainerList.every((c) => c.privateDetails === null)).toBe(true);
+    expect(assistantList.every((c) => c.privateDetails === null)).toBe(true);
+    expect(canViewTotalScore(TRAINER_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(true);
+    expect(canViewTotalScore(ASSISTANT_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(true);
+    expect(canViewTalent9Box(TRAINER_USER)).toBe(false);
+    expect(canViewTalent9Box(ASSISTANT_USER)).toBe(false);
+
+    // CD Master toàn quyền ngang GOM (bao gồm users:manage & approve_final)
+    expect(hasPermission(MASTER_USER, "users:manage")).toBe(true);
+    expect(hasPermission(MASTER_USER, "assessments:approve_final")).toBe(true);
+    expect(hasPermission(MASTER_USER, "assessments:unlock")).toBe(true);
+
+    // Sao chỉ hiển thị với CD (A/B/C), Assistant & Trainer; không hiển thị trên Tổ trưởng/Master/GOM
+    expect(shouldDisplayCaddieStars("CADDIE_A")).toBe(true);
+    expect(shouldDisplayCaddieStars("CADDIE_ASSISTANT")).toBe(true);
+    expect(shouldDisplayCaddieStars("CADDIE_TRAINER")).toBe(true);
+    expect(shouldDisplayCaddieStars("TEAM_LEADER")).toBe(false);
+    expect(shouldDisplayCaddieStars("CADDIE_MASTER")).toBe(false);
+    expect(shouldDisplayCaddieStars("GOM")).toBe(false);
 
     // CD Employee: self-only, adminNotes stripped, blocked from /admin
     expect(canAccessAdminPortal(CD_01_USER)).toBe(false);
@@ -343,6 +360,35 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
       "ChiTiet_Nghi_DoiCa",
     ]);
 
+    // Phạt với chế độ "Khác" (nhập thủ công) & Bổ sung xử lý phạt (có lý do >= 10 ký tự)
+    const customPen = recordPenaltyForUser(MASTER_USER, {
+      employeeId: "emp-cd-01",
+      incidentDate: "2026-12-06",
+      violationContent: "Không mặc đúng áo mưa quy định khi sân có gió lớn",
+      penaltyMode: "custom",
+      penaltyDays: 0,
+      customHandling: "Nhắc nhở trực tiếp và đào tạo lại SOP thời tiết xấu",
+    });
+    expect(customPen.penaltyMode).toBe("custom");
+    expect(customPen.customHandling).toContain("đào tạo lại SOP");
+    expect(customPen.effectivePenaltyDays).toBe(0);
+
+    expect(() =>
+      addPenaltySupplementForUser(MASTER_USER, customPen.id, {
+        supplementMode: "days",
+        additionalPenaltyDays: 1,
+        reason: "Ngắn",
+      })
+    ).toThrow(/tối thiểu 10 ký tự/i);
+
+    const supplemented = addPenaltySupplementForUser(MASTER_USER, customPen.id, {
+      supplementMode: "days",
+      additionalPenaltyDays: 1.5,
+      reason: "Tái phạm cùng lỗi tác phong trang phục trong buổi chiều cùng ngày.",
+    });
+    expect(supplemented.effectivePenaltyDays).toBe(1.5);
+    expect(supplemented.supplements).toHaveLength(1);
+
     resetSandboxDatabase(ADMIN_USER);
   });
 
@@ -381,7 +427,7 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     expect(preview.rows[2].errors.some((e) => e.includes('Mã số CD "03"'))).toBe(true);
     expect(preview.rows[3].errors.length).toBeGreaterThanOrEqual(3);
 
-    // Export RBAC scoping: Trainer export must have Mã số CD first, NO total score, NO PII
+    // Export helper masks PII & Total Score when options explicitly set to false
     const trainerExport = buildEmployeeExportWorkbook(
       listEmployeesForUser(TRAINER_USER, { onlyCaddies: true }),
       { includePii: false, includeTotalScore: false }

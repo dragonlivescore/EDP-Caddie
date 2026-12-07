@@ -11,6 +11,7 @@ import {
   canCalibrateAssessments,
   canManageAssessmentCycles,
   canManageFrameworks,
+  canManageNewCaddieAssessments,
   canUnlockAssessmentCycle,
   hasPermission,
   ROLE_META,
@@ -44,7 +45,7 @@ export default async function AdminAssessmentsPage() {
           Khung năng lực &amp; Kỳ Đánh giá 11 bước
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự động liên kết dữ liệu Phạt – Xin nghỉ – Xin đổi ca vào Nhóm C · GOM Trần Thị Miên phê duyệt chốt kỳ.
+          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự động liên kết dữ liệu Phạt (chính) & Nghỉ/Đổi ca (phụ) vào Nhóm C · CD Master & GOM cùng toàn quyền quản lý và phê duyệt chốt kỳ.
         </p>
       </div>
 
@@ -57,6 +58,7 @@ export default async function AdminAssessmentsPage() {
         teams={teams}
         permissions={{
           canManageCycles: canManageAssessmentCycles(session),
+          canManageNewCaddie: canManageNewCaddieAssessments(session),
           canCalibrate,
           canApproveFinal: canApproveFinalAssessment(session),
           canUnlock: canUnlockAssessmentCycle(session),

@@ -45,8 +45,10 @@ import type {
   OpsMonthlyTrendPoint,
   OpsStatisticsResult,
   OpsTeamBreakdown,
+  PenaltyMode,
   PenaltyRecord,
   PenaltyRecordView,
+  PenaltySupplement,
   Position,
   PublicCaddieCard,
   ReportingLine,
@@ -941,6 +943,14 @@ export function addEmployeeHistoryEventForUser(
 // =============================================================================
 // Phase 2: Ghi nhận Phạt, Đánh dấu Xin nghỉ & Xin đổi ca + Thống kê Thời gian
 // =============================================================================
+function getEffectivePenaltyDays(record: PenaltyRecord): number {
+  const extra = (record.supplements || []).reduce(
+    (sum, s) => sum + (Number(s.additionalPenaltyDays) || 0),
+    0
+  );
+  return Number((record.penaltyDays + extra).toFixed(1));
+}
+
 function toPenaltyView(
   db: SandboxDatabase,
   user: SessionUser,
@@ -950,6 +960,10 @@ function toPenaltyView(
   const team = emp?.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
   return {
     ...record,
+    penaltyMode: record.penaltyMode ?? "days",
+    customHandling: record.customHandling ?? null,
+    supplements: record.supplements ?? [],
+    effectivePenaltyDays: getEffectivePenaltyDays(record),
     employeeName: emp?.fullName ?? "Không xác định",
     employeeCdCode: emp?.cdCode ?? record.cdCodeSnapshot,
     teamCode: team?.code ?? null,
@@ -957,6 +971,9 @@ function toPenaltyView(
     canVoid:
       !record.isVoided &&
       Boolean(emp && canVoidOpsRecord(user, record, emp)),
+    canSupplement:
+      !record.isVoided &&
+      Boolean(emp && canWriteOpsForEmployee(user, emp)),
   };
 }
 
@@ -990,7 +1007,9 @@ export function recordPenaltyForUser(
     employeeId: string;
     incidentDate: string;
     violationContent: string;
-    penaltyDays: number;
+    penaltyMode?: PenaltyMode;
+    penaltyDays?: number;
+    customHandling?: string | null;
     notes?: string | null;
   }
 ): PenaltyRecordView {
@@ -1006,7 +1025,15 @@ export function recordPenaltyForUser(
   if (content.length < 3) {
     throw new Error("Nội dung lỗi tối thiểu 3 ký tự.");
   }
-  if (Number.isNaN(input.penaltyDays) || input.penaltyDays < 0 || input.penaltyDays > 365) {
+
+  const penaltyMode: PenaltyMode = input.penaltyMode === "custom" ? "custom" : "days";
+  const customHandling = input.customHandling?.trim() || null;
+  const rawDays = input.penaltyDays ?? 0;
+
+  if (penaltyMode === "custom" && (!customHandling || customHandling.length < 3)) {
+    throw new Error("Vui lòng nhập hình thức xử lý phạt thủ công (tối thiểu 3 ký tự).");
+  }
+  if (Number.isNaN(rawDays) || rawDays < 0 || rawDays > 365) {
     throw new Error("Số ngày bị phạt không hợp lệ (từ 0 đến 365 ngày).");
   }
 
@@ -1017,7 +1044,10 @@ export function recordPenaltyForUser(
     cdCodeSnapshot: emp.cdCode,
     incidentDate: input.incidentDate,
     violationContent: content,
-    penaltyDays: Math.round(input.penaltyDays * 10) / 10,
+    penaltyMode,
+    penaltyDays: Math.round(rawDays * 10) / 10,
+    customHandling,
+    supplements: [],
     notes: input.notes?.trim() || null,
     recordedBy: user.id,
     recordedByName: user.fullName,
@@ -1045,9 +1075,89 @@ export function recordPenaltyForUser(
       employeeName: emp.fullName,
       incidentDate: record.incidentDate,
       violationContent: record.violationContent,
+      penaltyMode: record.penaltyMode,
       penaltyDays: record.penaltyDays,
+      customHandling: record.customHandling,
     },
-    reason: `Ghi nhận phạt CD ${emp.cdCode ?? emp.employeeCode} (${record.penaltyDays} ngày): ${record.violationContent}`,
+    reason:
+      penaltyMode === "custom"
+        ? `Ghi nhận phạt CD ${emp.cdCode ?? emp.employeeCode} (Khác: ${customHandling}): ${record.violationContent}`
+        : `Ghi nhận phạt CD ${emp.cdCode ?? emp.employeeCode} (${record.penaltyDays} ngày): ${record.violationContent}`,
+  });
+
+  return toPenaltyView(db, user, record);
+}
+
+export function addPenaltySupplementForUser(
+  user: SessionUser,
+  penaltyId: string,
+  input: {
+    supplementMode: PenaltyMode;
+    additionalPenaltyDays?: number;
+    customHandling?: string | null;
+    reason: string;
+  }
+): PenaltyRecordView {
+  const db = loadDb();
+  const record = db.penaltyRecords.find((p) => p.id === penaltyId);
+  if (!record) throw new Error("Không tìm thấy phiếu phạt.");
+  if (record.isVoided) {
+    throw new Error("Không thể bổ sung xử lý vào phiếu phạt đã hủy.");
+  }
+  const emp = db.employees.find((e) => e.id === record.employeeId);
+  if (!emp || !canWriteOpsForEmployee(user, emp)) {
+    throw new Error("Bạn không có quyền bổ sung xử lý cho phiếu phạt này.");
+  }
+
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 10) {
+    throw new Error("Vui lòng nhập lý do bổ sung xử lý phạt (tối thiểu 10 ký tự).");
+  }
+
+  const mode: PenaltyMode = input.supplementMode === "custom" ? "custom" : "days";
+  const customHandling = input.customHandling?.trim() || null;
+  const extraDays = Number(input.additionalPenaltyDays ?? 0);
+
+  if (mode === "custom" && (!customHandling || customHandling.length < 3)) {
+    throw new Error("Vui lòng nhập nội dung xử lý bổ sung (tối thiểu 3 ký tự).");
+  }
+  if (Number.isNaN(extraDays) || extraDays < 0 || extraDays > 365) {
+    throw new Error("Số ngày phạt bổ sung không hợp lệ (0–365).");
+  }
+  if (mode === "days" && extraDays <= 0) {
+    throw new Error("Số ngày phạt bổ sung phải lớn hơn 0 (hoặc chọn Khác để nhập thủ công).");
+  }
+
+  const now = new Date().toISOString();
+  const supplement: PenaltySupplement = {
+    id: crypto.randomUUID(),
+    penaltyId: record.id,
+    supplementMode: mode,
+    additionalPenaltyDays: Math.round(extraDays * 10) / 10,
+    customHandling,
+    reason: cleanReason,
+    recordedBy: user.id,
+    recordedByName: user.fullName,
+    recordedByRole: user.primaryRole,
+    createdAt: now,
+  };
+
+  if (!Array.isArray(record.supplements)) record.supplements = [];
+  record.supplements.push(supplement);
+  record.updatedAt = now;
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action: "ADD_PENALTY_SUPPLEMENT",
+    entityType: "penalty_record",
+    entityId: record.id,
+    oldData: { effectivePenaltyDays: getEffectivePenaltyDays(record) - supplement.additionalPenaltyDays },
+    newData: {
+      supplement,
+      effectivePenaltyDays: getEffectivePenaltyDays(record),
+    },
+    reason: cleanReason,
   });
 
   return toPenaltyView(db, user, record);
@@ -1318,7 +1428,9 @@ export function getOpsStatisticsForUser(
       const s = summaryMap.get(p.employeeId);
       if (s) {
         s.penaltyCount += 1;
-        s.totalPenaltyDays = Number((s.totalPenaltyDays + p.penaltyDays).toFixed(1));
+        s.totalPenaltyDays = Number(
+          (s.totalPenaltyDays + getEffectivePenaltyDays(p)).toFixed(1)
+        );
       }
     }
   }
@@ -1420,7 +1532,7 @@ export function getOpsStatisticsForUser(
       if (p.isVoided || !visibleIds.has(p.employeeId)) continue;
       if (p.incidentDate >= r.fromDate && p.incidentDate <= r.toDate) {
         penaltyCount += 1;
-        totalPenaltyDays += p.penaltyDays;
+        totalPenaltyDays += getEffectivePenaltyDays(p);
       }
     }
     for (const m of db.attendanceMarks) {

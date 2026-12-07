@@ -1,8 +1,13 @@
 import type {
+  AssessmentCycleType,
   AssessmentEvidence,
   AssessmentResponse,
+  CompetencyCriterion,
   CompetencyFramework,
+  CompetencyGroup,
   ScoringSummary,
+  TeamType,
+  TrainingMilestoneCode,
 } from "@/types/domain";
 
 export const BEHAVIOR_LEVEL_META: Record<
@@ -41,6 +46,43 @@ export const BEHAVIOR_LEVEL_META: Record<
   },
 };
 
+export const TRAINING_MILESTONES: Array<{
+  code: TrainingMilestoneCode;
+  order: number;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    code: "M1_ORIENTATION",
+    order: 1,
+    label: "Chặng 1: Hội nhập, Nội quy & Giao tiếp",
+    shortLabel: "Chặng 1: Hội nhập",
+    description: "Giờ giấc, đồng phục, bảo mật, chào hỏi và ứng xử chuẩn Dragon Golf Links.",
+  },
+  {
+    code: "M2_GOLF_BASICS",
+    order: 2,
+    label: "Chặng 2: Kiến thức Golf, Luật & Sơ đồ sân",
+    shortLabel: "Chặng 2: Luật & Sân",
+    description: "Thuật ngữ, tên gậy, khoảng cách yardage, luật golf & etiquette.",
+  },
+  {
+    code: "M3_CART_SAFETY",
+    order: 3,
+    label: "Chặng 3: Xe điện, Cảnh báo bóng & Sơ cứu",
+    shortLabel: "Chặng 3: An toàn",
+    description: "Hô Fore!, lái xe điện an toàn, quy trình sấm sét & sơ cấp cứu cơ bản.",
+  },
+  {
+    code: "M4_FIELD_PRACTICE",
+    order: 4,
+    label: "Chặng 4: Thực địa 18 hố & Đọc Green",
+    shortLabel: "Chặng 4: Thực địa",
+    description: "Đọc line putt, cào hố cát, sửa divot, đáp ứng golfer & xử lý tình huống.",
+  },
+];
+
 export const DISCREPANCY_THRESHOLD = 0.75;
 export const MANDATORY_COMMENT_MIN_LENGTH = 20;
 
@@ -57,17 +99,52 @@ export interface ValidationIssue {
   message: string;
 }
 
+export interface AssessmentScopeOptions {
+  employeeTeamType?: TeamType | null;
+  cycleType?: AssessmentCycleType;
+  unlockedMilestones?: TrainingMilestoneCode[];
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function getApplicableGroups(
+  framework: CompetencyFramework,
+  employeeTeamType?: TeamType | null
+): CompetencyGroup[] {
+  return [...framework.groups]
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .filter((g) => {
+      if (!g.applicableTeamTypes || g.applicableTeamTypes.length === 0) {
+        return true;
+      }
+      if (!employeeTeamType) return false;
+      return g.applicableTeamTypes.includes(employeeTeamType);
+    });
+}
+
+export function isCriterionUnlocked(
+  criterion: Pick<CompetencyCriterion, "trainingMilestone">,
+  cycleType?: AssessmentCycleType,
+  unlockedMilestones?: TrainingMilestoneCode[]
+): boolean {
+  if (cycleType !== "new_caddie_onboarding") return true;
+  if (!criterion.trainingMilestone) return true;
+  return Boolean(unlockedMilestones?.includes(criterion.trainingMilestone));
+}
+
 /**
  * Tính điểm theo từng nhóm và điểm tổng (thang 1.00 - 5.00).
- * Tiêu chí chọn N/A hoặc bỏ trống bị loại khỏi mẫu số (tuyệt đối không quy thành 0).
+ * - Chỉ tính trên các nhóm áp dụng cho đối tượng (VD: Nhóm E chỉ áp dụng cho Assistant & Trainer).
+ * - Trong kỳ Đánh giá CD Mới, các tiêu chí chưa mở khóa theo tiến độ đào tạo không tính vào mẫu số.
+ * - Tiêu chí chọn N/A hoặc bỏ trống bị loại khỏi mẫu số (tuyệt đối không quy thành 0).
+ * - Điểm tổng chia chuẩn hóa trên tổng trọng số các nhóm áp dụng (Method 1: A 40 + B 35 + C 25 = 100; thêm E 20 = 120).
  */
 export function calculateAssessmentScores(
   framework: CompetencyFramework,
-  responses: Array<Pick<AssessmentResponse, "criteriaId" | "score" | "isNa">>
+  responses: Array<Pick<AssessmentResponse, "criteriaId" | "score" | "isNa">>,
+  opts?: AssessmentScopeOptions
 ): ScoringSummary {
   const responseMap = new Map<
     string,
@@ -77,9 +154,7 @@ export function calculateAssessmentScores(
     responseMap.set(r.criteriaId, r);
   }
 
-  const sortedGroups = [...framework.groups].sort(
-    (a, b) => a.displayOrder - b.displayOrder
-  );
+  const applicableGroups = getApplicableGroups(framework, opts?.employeeTeamType);
 
   let answeredCount = 0;
   let naCount = 0;
@@ -88,10 +163,12 @@ export function calculateAssessmentScores(
   let totalWeightedScoreSum = 0;
   let totalActiveGroupWeight = 0;
 
-  const groupResults = sortedGroups.map((group) => {
-    const sortedCriteria = [...group.criteria].sort(
-      (a, b) => a.displayOrder - b.displayOrder
-    );
+  const groupResults = applicableGroups.map((group) => {
+    const sortedCriteria = [...group.criteria]
+      .sort((a, b) => a.displayOrder - b.displayOrder)
+      .filter((c) =>
+        isCriterionUnlocked(c, opts?.cycleType, opts?.unlockedMilestones)
+      );
 
     let groupWeightedSum = 0;
     let groupActiveWeight = 0;
@@ -110,11 +187,7 @@ export function calculateAssessmentScores(
         continue;
       }
 
-      if (
-        resp.score !== null &&
-        resp.score >= 1 &&
-        resp.score <= 5
-      ) {
+      if (resp.score !== null && resp.score >= 1 && resp.score <= 5) {
         answeredCount += 1;
         scoredCriteriaCount += 1;
         const w = crit.weightInGroup > 0 ? crit.weightInGroup : 1;
@@ -159,14 +232,14 @@ export function calculateAssessmentScores(
 
 /**
  * Kiểm tra điều kiện nộp phiếu đánh giá theo quy chế:
- * - Tiêu chí bắt buộc phải có điểm 1..5 hoặc N/A (nếu allowNa = true).
+ * - Chỉ kiểm tra các nhóm áp dụng và các tiêu chí đã mở khóa theo đào tạo.
  * - Điểm mức 1, 2 và 5 bắt buộc có nhận xét >= 20 ký tự VÀ ít nhất 1 minh chứng đính kèm.
  */
 export function validateEvaluationSubmission(
   framework: CompetencyFramework,
   responses: ResponseInputItem[],
   evidence: Array<Pick<AssessmentEvidence, "criteriaId">>,
-  opts?: {
+  opts?: AssessmentScopeOptions & {
     criteriaIdFilter?: Set<string>;
   }
 ): { valid: boolean; errors: ValidationIssue[] } {
@@ -184,14 +257,14 @@ export function validateEvaluationSubmission(
   }
 
   const errors: ValidationIssue[] = [];
-  const sortedGroups = [...framework.groups].sort(
-    (a, b) => a.displayOrder - b.displayOrder
-  );
+  const applicableGroups = getApplicableGroups(framework, opts?.employeeTeamType);
 
-  for (const group of sortedGroups) {
-    const sortedCriteria = [...group.criteria].sort(
-      (a, b) => a.displayOrder - b.displayOrder
-    );
+  for (const group of applicableGroups) {
+    const sortedCriteria = [...group.criteria]
+      .sort((a, b) => a.displayOrder - b.displayOrder)
+      .filter((c) =>
+        isCriterionUnlocked(c, opts?.cycleType, opts?.unlockedMilestones)
+      );
 
     for (const crit of sortedCriteria) {
       if (opts?.criteriaIdFilter && !opts.criteriaIdFilter.has(crit.id)) {
@@ -318,8 +391,15 @@ export function getPerformanceBand(score: number | null): {
   };
 }
 
+/**
+ * Chia 4 nấc mỗi sao (0%, 25%, 50%, 75%, 100%) để hiển thị trực quan từ trắng đến đầy.
+ */
+export function scoreToQuarterStars(score: number | null): number | null {
+  if (score === null || Number.isNaN(score)) return null;
+  const clamped = Math.min(5, Math.max(0, score));
+  return Math.round(clamped * 4) / 4;
+}
+
 export function scoreToPublicStars(score: number | null): number | null {
-  if (score === null) return null;
-  const clamped = Math.min(5, Math.max(1, score));
-  return Math.round(clamped * 2) / 2;
+  return scoreToQuarterStars(score);
 }

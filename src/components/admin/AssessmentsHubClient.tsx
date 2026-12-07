@@ -22,7 +22,12 @@ import {
   Users,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
-import { BEHAVIOR_LEVEL_META, getPerformanceBand } from "@/lib/assessments/scoring";
+import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
+import {
+  BEHAVIOR_LEVEL_META,
+  getPerformanceBand,
+  scoreToQuarterStars,
+} from "@/lib/assessments/scoring";
 import { cn, formatDateVi } from "@/lib/utils";
 import type {
   AssessmentAssignmentListItem,
@@ -177,6 +182,7 @@ export function AssessmentsHubClient({
   teams: Team[];
   permissions: {
     canManageCycles: boolean;
+    canManageNewCaddie?: boolean;
     canCalibrate: boolean;
     canApproveFinal: boolean;
     canUnlock: boolean;
@@ -201,6 +207,7 @@ export function AssessmentsHubClient({
   const [teamFilter, setTeamFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [onlyDiscrepancy, setOnlyDiscrepancy] = useState(false);
+  const [sortBy, setSortBy] = useState<"cd" | "stars_desc" | "stars_asc">("cd");
 
   const [loading, setLoading] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<{
@@ -211,8 +218,13 @@ export function AssessmentsHubClient({
   // Create Cycle modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newCycleForm, setNewCycleForm] = useState({
-    code: "EDP-2027-H1",
-    name: "Kỳ Đánh giá Năng lực 6 Tháng Đầu Năm 2027 (H1/2027)",
+    code: permissions.canManageCycles ? "EDP-2027-H1" : "EDP-NEW-CD-2026-B2",
+    name: permissions.canManageCycles
+      ? "Kỳ Đánh giá Năng lực 6 Tháng Đầu Năm 2027 (H1/2027)"
+      : "Đánh giá Caddie Mới theo tiến độ đào tạo (Đợt mới)",
+    cycleType: (permissions.canManageCycles ? "periodic" : "new_caddie_onboarding") as
+      | "periodic"
+      | "new_caddie_onboarding",
     periodType: "semi_annual" as "quarterly" | "semi_annual" | "annual",
     startDate: "2027-01-01",
     endDate: "2027-06-30",
@@ -305,7 +317,10 @@ export function AssessmentsHubClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...newCycleForm,
-          initialStatus: "self_review",
+          initialStatus:
+            newCycleForm.cycleType === "new_caddie_onboarding"
+              ? "manager_review"
+              : "self_review",
         }),
       });
       const json = (await res.json()) as {
@@ -517,7 +532,7 @@ export function AssessmentsHubClient({
 
   const filteredAssignments = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return assignments.filter((a) => {
+    const filtered = assignments.filter((a) => {
       if (teamFilter !== "all" && a.teamId !== teamFilter) return false;
       if (statusFilter !== "all" && a.status !== statusFilter) return false;
       if (onlyDiscrepancy && !a.isLargeDiscrepancy) return false;
@@ -527,14 +542,36 @@ export function AssessmentsHubClient({
       }
       return true;
     });
-  }, [assignments, search, teamFilter, statusFilter, onlyDiscrepancy]);
+
+    if (sortBy === "cd") {
+      return filtered;
+    }
+
+    const effectiveScore = (a: AssessmentAssignmentListItem): number | null =>
+      a.canViewTotalScore
+        ? (a.finalTotalScore ?? a.calibratedTotalScore ?? a.managerTotalScore ?? a.selfTotalScore)
+        : null;
+
+    return [...filtered].sort((a, b) => {
+      const sa = effectiveScore(a);
+      const sb = effectiveScore(b);
+      if (sa === null && sb === null) return 0;
+      if (sa === null) return 1;
+      if (sb === null) return -1;
+      const qa = scoreToQuarterStars(sa) ?? sa;
+      const qb = scoreToQuarterStars(sb) ?? sb;
+      if (qa !== qb) {
+        return sortBy === "stars_desc" ? qb - qa : qa - qb;
+      }
+      return sortBy === "stars_desc" ? sb - sa : sa - sb;
+    });
+  }, [assignments, search, teamFilter, statusFilter, onlyDiscrepancy, sortBy]);
 
   const sumEditingWeights = useMemo(() => {
     if (!editingFramework) return 100;
-    return editingFramework.groups.reduce(
-      (acc, g) => acc + Number(weightDraft[g.id] ?? g.weightPercent),
-      0
-    );
+    return editingFramework.groups
+      .filter((g) => !g.applicableTeamTypes || g.applicableTeamTypes.length === 0)
+      .reduce((acc, g) => acc + Number(weightDraft[g.id] ?? g.weightPercent), 0);
   }, [editingFramework, weightDraft]);
 
   const activeStepIdx = currentCycle ? getActiveStepIndex(currentCycle.status) : 0;
@@ -583,20 +620,23 @@ export function AssessmentsHubClient({
             )}
           >
             <SlidersHorizontal className="w-4 h-4" />
-            Khung Năng lực (5 Nhóm)
+            Khung Năng lực (A/B/C/E)
           </button>
         </div>
 
-        {permissions.canManageCycles && activeTab === "cycles" && (
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Tạo Kỳ Đánh giá mới
-          </button>
-        )}
+        {(permissions.canManageCycles || permissions.canManageNewCaddie) &&
+          activeTab === "cycles" && (
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              {permissions.canManageCycles
+                ? "Tạo Kỳ Đánh giá mới"
+                : "Tạo Kỳ Đánh giá CD Mới"}
+            </button>
+          )}
       </div>
 
       {bannerMsg && (
@@ -634,10 +674,16 @@ export function AssessmentsHubClient({
                   >
                     {cycles.map((c) => (
                       <option key={c.id} value={c.id}>
+                        {c.cycleType === "new_caddie_onboarding" ? "[CD Mới] " : ""}
                         {c.code} — {c.name}
                       </option>
                     ))}
                   </select>
+                  {currentCycle.cycleType === "new_caddie_onboarding" && (
+                    <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-teal-50 text-teal-900 border border-teal-200">
+                      Đánh giá CD Mới (Mở khóa theo đào tạo)
+                    </span>
+                  )}
                   <span
                     className={cn(
                       "text-[11px] font-bold px-2.5 py-1 rounded-full border",
@@ -689,7 +735,7 @@ export function AssessmentsHubClient({
                       }
                       className="px-3.5 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer disabled:opacity-50"
                     >
-                      Trình GOM Phê duyệt (Bước 8)
+                      Trình CD Master / GOM Phê duyệt (Bước 8)
                     </button>
                   )}
                 {permissions.canApproveFinal &&
@@ -704,7 +750,7 @@ export function AssessmentsHubClient({
                           onClick={() =>
                             void handleTransitionStatus(
                               "calibration",
-                              "GOM yêu cầu rà soát lại mặt bằng điểm."
+                              "CD Master / GOM yêu cầu rà soát lại mặt bằng điểm."
                             )
                           }
                           className="px-3 py-2 rounded-xl border border-[#d6ddd5] text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer"
@@ -719,7 +765,7 @@ export function AssessmentsHubClient({
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer disabled:opacity-50"
                       >
                         <CheckCircle2 className="w-4 h-4" />
-                        GOM Phê duyệt &amp; Công bố
+                        CD Master / GOM Phê duyệt &amp; Công bố
                       </button>
                     </>
                   )}
@@ -742,7 +788,7 @@ export function AssessmentsHubClient({
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
                   >
                     <LockOpen className="w-3.5 h-3.5" />
-                    GOM Mở khóa kỳ
+                    Mở khóa kỳ (CD Master / GOM)
                   </button>
                 )}
               </div>
@@ -863,6 +909,20 @@ export function AssessmentsHubClient({
             </select>
 
             {permissions.canViewTotalScore && (
+              <select
+                value={sortBy}
+                onChange={(e) =>
+                  setSortBy(e.target.value as "cd" | "stars_desc" | "stars_asc")
+                }
+                className="px-3 py-2.5 text-xs font-semibold rounded-xl border border-[#d6ddd5] bg-[#f7f8f5]"
+              >
+                <option value="cd">Sắp xếp: Mã số CD</option>
+                <option value="stars_desc">Số sao: Cao → Thấp</option>
+                <option value="stars_asc">Số sao: Thấp → Cao</option>
+              </select>
+            )}
+
+            {permissions.canViewTotalScore && (
               <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-[#f7f8f5] text-xs font-semibold text-[#13221d] cursor-pointer">
                 <input
                   type="checkbox"
@@ -932,25 +992,43 @@ export function AssessmentsHubClient({
                   </div>
 
                   {item.canViewTotalScore && (
-                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                      <div className="bg-sky-50/70 rounded-lg p-1.5">
-                        <p className="text-[10px] text-sky-900">Tự chấm</p>
-                        <p className="font-mono font-bold text-sky-950">
-                          {item.selfTotalScore?.toFixed(2) ?? "—"}
-                        </p>
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                        <div className="bg-sky-50/70 rounded-lg p-1.5">
+                          <p className="text-[10px] text-sky-900">Tự chấm</p>
+                          <p className="font-mono font-bold text-sky-950">
+                            {item.selfTotalScore?.toFixed(2) ?? "—"}
+                          </p>
+                        </div>
+                        <div className="bg-emerald-50/70 rounded-lg p-1.5">
+                          <p className="text-[10px] text-emerald-900">Quản lý</p>
+                          <p className="font-mono font-bold text-emerald-950">
+                            {item.managerTotalScore?.toFixed(2) ?? "—"}
+                          </p>
+                        </div>
+                        <div className="bg-[#fbf4e4] rounded-lg p-1.5">
+                          <p className="text-[10px] text-[#8a6315]">Hiệu chỉnh</p>
+                          <p className="font-mono font-bold text-[#8a6315]">
+                            {(item.finalTotalScore ?? item.calibratedTotalScore)?.toFixed(2) ?? "—"}
+                          </p>
+                        </div>
                       </div>
-                      <div className="bg-emerald-50/70 rounded-lg p-1.5">
-                        <p className="text-[10px] text-emerald-900">Quản lý</p>
-                        <p className="font-mono font-bold text-emerald-950">
-                          {item.managerTotalScore?.toFixed(2) ?? "—"}
-                        </p>
-                      </div>
-                      <div className="bg-[#fbf4e4] rounded-lg p-1.5">
-                        <p className="text-[10px] text-[#8a6315]">Hiệu chỉnh</p>
-                        <p className="font-mono font-bold text-[#8a6315]">
-                          {(item.finalTotalScore ?? item.calibratedTotalScore)?.toFixed(2) ?? "—"}
-                        </p>
-                      </div>
+                      {item.showStarBadge && (
+                        <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#fbf4e4]/60 border border-[#e7cf96]/60">
+                          <span className="text-[10px] font-semibold text-[#54665f]">
+                            Mức sao tổng:
+                          </span>
+                          <StarRatingBadge
+                            size="xs"
+                            showNumeric={false}
+                            score={
+                              item.finalTotalScore ??
+                              item.calibratedTotalScore ??
+                              item.managerTotalScore
+                            }
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1057,10 +1135,28 @@ export function AssessmentsHubClient({
                           )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-[#8a6315]">
-                          {item.canViewTotalScore
-                            ? (item.finalTotalScore ?? item.calibratedTotalScore)?.toFixed(2) ??
-                              "—"
-                            : "Ẩn"}
+                          {item.canViewTotalScore ? (
+                            <div className="inline-flex flex-col items-end gap-0.5">
+                              <span>
+                                {(item.finalTotalScore ?? item.calibratedTotalScore)?.toFixed(2) ??
+                                  item.managerTotalScore?.toFixed(2) ??
+                                  "—"}
+                              </span>
+                              {item.showStarBadge && (
+                                <StarRatingBadge
+                                  size="xs"
+                                  showNumeric={false}
+                                  score={
+                                    item.finalTotalScore ??
+                                    item.calibratedTotalScore ??
+                                    item.managerTotalScore
+                                  }
+                                />
+                              )}
+                            </div>
+                          ) : (
+                            "Ẩn"
+                          )}
                         </td>
                         <td className="py-3 px-3">
                           <span
@@ -1404,7 +1500,7 @@ export function AssessmentsHubClient({
                       : "text-red-700"
                   )}
                 >
-                  Tổng trọng số hiện tại: {sumEditingWeights}% (bắt buộc = 100%)
+                  Tổng trọng số nhóm cốt lõi (A+B+C): {sumEditingWeights}% (bắt buộc = 100% · Nhóm E +20% cho Hỗ trợ &amp; Trainer)
                 </p>
                 <button
                   type="button"
@@ -1443,6 +1539,11 @@ export function AssessmentsHubClient({
                         <span className="font-mono text-[#0f4c3a]">
                           ({g.weightPercent}%)
                         </span>
+                        {g.applicableTeamTypes && g.applicableTeamTypes.length > 0 && (
+                          <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            Chỉ hiện cho Team Hỗ trợ &amp; Trainer
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-[#54665f]">{g.description}</p>
                     </div>
@@ -1520,6 +1621,38 @@ export function AssessmentsHubClient({
               Tạo Kỳ Đánh giá Năng lực mới
             </h3>
             <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1">Loại kỳ đánh giá</label>
+                <select
+                  value={newCycleForm.cycleType}
+                  disabled={!permissions.canManageCycles}
+                  onChange={(e) => {
+                    const nextType = e.target.value as
+                      | "periodic"
+                      | "new_caddie_onboarding";
+                    setNewCycleForm((p) => ({
+                      ...p,
+                      cycleType: nextType,
+                      code:
+                        nextType === "new_caddie_onboarding"
+                          ? "EDP-NEW-CD-2026-B2"
+                          : "EDP-2027-H1",
+                      name:
+                        nextType === "new_caddie_onboarding"
+                          ? "Đánh giá Caddie Mới theo tiến độ đào tạo (Đợt mới)"
+                          : "Kỳ Đánh giá Năng lực 6 Tháng Đầu Năm 2027 (H1/2027)",
+                    }));
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] disabled:bg-stone-100"
+                >
+                  <option value="periodic">
+                    Đánh giá định kỳ toàn bộ phận (CD Master / GOM)
+                  </option>
+                  <option value="new_caddie_onboarding">
+                    Đánh giá CD Mới mở khóa theo đào tạo (Trainer trở lên)
+                  </option>
+                </select>
+              </div>
               <div>
                 <label className="block font-semibold mb-1">Mã kỳ</label>
                 <input
@@ -1628,7 +1761,7 @@ export function AssessmentsHubClient({
             className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl"
           >
             <h3 className="text-base font-bold text-[#13221d]">
-              GOM Mở khóa Kỳ Đánh giá
+              Mở khóa Kỳ Đánh giá (CD Master / GOM)
             </h3>
             <p className="text-xs text-[#54665f]">
               Mọi thao tác mở khóa kỳ đã khóa đều được lưu vào Audit Log và nhật ký mở khóa.

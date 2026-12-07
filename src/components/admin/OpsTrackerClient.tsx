@@ -36,12 +36,13 @@ import {
 import type {
   EmployeeViewModel,
   OpsStatisticsResult,
+  PenaltyMode,
+  PenaltyRecordView,
   Team,
 } from "@/types/domain";
 
 type PeriodMode = "month" | "custom";
-type ViewTab = "summary" | "logs";
-type LogSubFilter = "all" | "penalty" | "leave" | "shift_swap";
+type ViewTab = "summary" | "penalties" | "attendance";
 type QuickActionType = "leave" | "shift_swap" | "penalty";
 
 function shiftMonth(monthKey: string, delta: number): string {
@@ -76,7 +77,9 @@ export function OpsTrackerClient({
   const [onlyWithActivity, setOnlyWithActivity] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [viewTab, setViewTab] = useState<ViewTab>("summary");
-  const [logSubFilter, setLogSubFilter] = useState<LogSubFilter>("all");
+  const [attendanceSubFilter, setAttendanceSubFilter] = useState<
+    "all" | "leave" | "shift_swap"
+  >("all");
   const [sortKey, setSortKey] = useState<
     "cd" | "penaltyDays" | "penaltyCount" | "leaveCount" | "shiftSwapCount"
   >("cd");
@@ -93,11 +96,20 @@ export function OpsTrackerClient({
   const [selectedEmpId, setSelectedEmpId] = useState<string>("");
   const [actionDate, setActionDate] = useState(getTodayIsoLocal());
   const [violationContent, setViolationContent] = useState("");
+  const [penaltyMode, setPenaltyMode] = useState<PenaltyMode>("days");
   const [penaltyDays, setPenaltyDays] = useState<string>("1");
+  const [customHandling, setCustomHandling] = useState("");
   const [actionNote, setActionNote] = useState("");
   const [partnerSearch, setPartnerSearch] = useState("");
   const [partnerEmpId, setPartnerEmpId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+
+  // Supplement Penalty Modal
+  const [suppTarget, setSuppTarget] = useState<PenaltyRecordView | null>(null);
+  const [suppMode, setSuppMode] = useState<PenaltyMode>("days");
+  const [suppDays, setSuppDays] = useState("1");
+  const [suppCustom, setSuppCustom] = useState("");
+  const [suppReason, setSuppReason] = useState("");
 
   // Soft Void Modal
   const [voidTarget, setVoidTarget] = useState<{
@@ -237,7 +249,9 @@ export function OpsTrackerClient({
     setQuickType(type);
     setActionDate(getTodayIsoLocal());
     setViolationContent("");
+    setPenaltyMode("days");
     setPenaltyDays("1");
+    setCustomHandling("");
     setActionNote("");
     setPartnerSearch("");
     setPartnerEmpId("");
@@ -315,7 +329,9 @@ export function OpsTrackerClient({
             employeeId: selectedEmpId,
             incidentDate: actionDate,
             violationContent,
-            penaltyDays: Number(penaltyDays),
+            penaltyMode,
+            penaltyDays: penaltyMode === "custom" ? Number(penaltyDays || 0) : Number(penaltyDays),
+            customHandling: penaltyMode === "custom" ? customHandling : null,
             notes: actionNote || null,
           }),
         });
@@ -326,7 +342,10 @@ export function OpsTrackerClient({
         }
         setToast({
           type: "ok",
-          text: `Đã ghi nhận phạt cho CD ${selectedEmp?.cdCode ?? ""} (${penaltyDays} ngày).`,
+          text:
+            penaltyMode === "custom"
+              ? `Đã ghi nhận phạt cho CD ${selectedEmp?.cdCode ?? ""} (${customHandling}).`
+              : `Đã ghi nhận phạt cho CD ${selectedEmp?.cdCode ?? ""} (${penaltyDays} ngày).`,
         });
       } else {
         const res = await fetch("/api/ops/attendance", {
@@ -355,6 +374,39 @@ export function OpsTrackerClient({
         });
       }
       setQuickOpen(false);
+      refreshCurrent();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmSupplement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!suppTarget) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/ops/penalties/${suppTarget.id}/supplement`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          supplementMode: suppMode,
+          additionalPenaltyDays: suppMode === "days" ? Number(suppDays) : Number(suppDays || 0),
+          customHandling: suppMode === "custom" ? suppCustom : null,
+          reason: suppReason,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setToast({ type: "err", text: json.error || "Không thể bổ sung xử lý." });
+        return;
+      }
+      setSuppTarget(null);
+      setSuppCustom("");
+      setSuppReason("");
+      setToast({
+        type: "ok",
+        text: "Đã bổ sung xử lý phạt vào phiếu và lưu Audit Log.",
+      });
       refreshCurrent();
     } finally {
       setSubmitting(false);
@@ -445,49 +497,46 @@ export function OpsTrackerClient({
       });
   }, [stats.byCaddie, search, onlyWithActivity, onlyAlerts, sortKey]);
 
-  // Unified chronological log stream
-  const filteredLogs = useMemo(() => {
+  // Filtered Penalties list
+  const filteredPenalties = useMemo(() => {
     const raw = search.trim();
     const norm = raw ? normalizeVietnamese(raw) : "";
     const normCd = raw ? normalizeCdCode(raw) : null;
+    return stats.penalties
+      .filter((p) => {
+        if (!norm) return true;
+        const hay = `${p.employeeCdCode || ""} ${normalizeVietnamese(p.employeeName)} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")}`.toLowerCase();
+        return Boolean(normCd && p.employeeCdCode === normCd) || hay.includes(norm);
+      })
+      .sort(
+        (a, b) =>
+          b.incidentDate.localeCompare(a.incidentDate) ||
+          b.createdAt.localeCompare(a.createdAt)
+      );
+  }, [stats.penalties, search]);
 
-    type UnifiedItem =
-      | { kind: "penalty"; date: string; createdAt: string; item: OpsStatisticsResult["penalties"][number] }
-      | { kind: "leave" | "shift_swap"; date: string; createdAt: string; item: OpsStatisticsResult["attendanceMarks"][number] };
-
-    const items: UnifiedItem[] = [];
-    if (logSubFilter === "all" || logSubFilter === "penalty") {
-      for (const p of stats.penalties) {
-        if (norm) {
-          const hay = `${p.employeeCdCode || ""} ${normalizeVietnamese(p.employeeName)} ${normalizeVietnamese(p.violationContent)}`.toLowerCase();
-          if (!(normCd && p.employeeCdCode === normCd) && !hay.includes(norm)) {
-            continue;
-          }
+  // Filtered Leave & Shift-Swap list (Tiêu chí phụ)
+  const filteredAttendance = useMemo(() => {
+    const raw = search.trim();
+    const norm = raw ? normalizeVietnamese(raw) : "";
+    const normCd = raw ? normalizeCdCode(raw) : null;
+    return stats.attendanceMarks
+      .filter((m) => {
+        if (attendanceSubFilter !== "all" && m.markType !== attendanceSubFilter) {
+          return false;
         }
-        items.push({ kind: "penalty", date: p.incidentDate, createdAt: p.createdAt, item: p });
-      }
-    }
-    if (logSubFilter !== "penalty") {
-      for (const m of stats.attendanceMarks) {
-        if (logSubFilter !== "all" && m.markType !== logSubFilter) continue;
-        if (norm) {
-          const hay = `${m.employeeCdCode || ""} ${normalizeVietnamese(m.employeeName)} ${m.swapPartnerCdCode || ""} ${normalizeVietnamese(m.note || "")}`.toLowerCase();
-          if (
-            !(normCd && (m.employeeCdCode === normCd || m.swapPartnerCdCode === normCd)) &&
-            !hay.includes(norm)
-          ) {
-            continue;
-          }
-        }
-        items.push({ kind: m.markType, date: m.markDate, createdAt: m.createdAt, item: m });
-      }
-    }
-
-    return items.sort(
-      (a, b) =>
-        b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
-    );
-  }, [stats.penalties, stats.attendanceMarks, logSubFilter, search]);
+        if (!norm) return true;
+        const hay = `${m.employeeCdCode || ""} ${normalizeVietnamese(m.employeeName)} ${m.swapPartnerCdCode || ""} ${normalizeVietnamese(m.note || "")}`.toLowerCase();
+        return (
+          Boolean(normCd && (m.employeeCdCode === normCd || m.swapPartnerCdCode === normCd)) ||
+          hay.includes(norm)
+        );
+      })
+      .sort(
+        (a, b) =>
+          b.markDate.localeCompare(a.markDate) || b.createdAt.localeCompare(a.createdAt)
+      );
+  }, [stats.attendanceMarks, attendanceSubFilter, search]);
 
   const exportUrl = useMemo(() => {
     const qs = new URLSearchParams();
@@ -948,32 +997,44 @@ export function OpsTrackerClient({
         </div>
       </div>
 
-      {/* MAIN TABS: Per-CD Summary vs Chronological Logs */}
+      {/* MAIN TABS: Per-CD Summary | Penalties | Leave & Shift Swap (Secondary) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl bg-white border border-[#e3e8e2] p-1 text-xs font-semibold shadow-2xs">
+        <div className="inline-flex flex-wrap rounded-xl bg-white border border-[#e3e8e2] p-1 text-xs font-semibold shadow-2xs">
           <button
             type="button"
             onClick={() => setViewTab("summary")}
             className={cn(
-              "px-4 py-2 rounded-lg cursor-pointer transition",
+              "px-3.5 py-2 rounded-lg cursor-pointer transition",
               viewTab === "summary"
                 ? "bg-[#0f4c3a] text-white"
                 : "text-[#54665f] hover:text-[#13221d]"
             )}
           >
-            Tổng hợp theo từng CD ({filteredSummary.length})
+            Tổng hợp theo CD ({filteredSummary.length})
           </button>
           <button
             type="button"
-            onClick={() => setViewTab("logs")}
+            onClick={() => setViewTab("penalties")}
             className={cn(
-              "px-4 py-2 rounded-lg cursor-pointer transition",
-              viewTab === "logs"
+              "px-3.5 py-2 rounded-lg cursor-pointer transition",
+              viewTab === "penalties"
+                ? "bg-red-700 text-white"
+                : "text-[#54665f] hover:text-[#13221d]"
+            )}
+          >
+            Phạt / Vi phạm ({filteredPenalties.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab("attendance")}
+            className={cn(
+              "px-3.5 py-2 rounded-lg cursor-pointer transition",
+              viewTab === "attendance"
                 ? "bg-[#0f4c3a] text-white"
                 : "text-[#54665f] hover:text-[#13221d]"
             )}
           >
-            Nhật ký chi tiết ({filteredLogs.length})
+            Nghỉ &amp; Đổi ca · Phụ ({filteredAttendance.length})
           </button>
         </div>
 
@@ -994,11 +1055,10 @@ export function OpsTrackerClient({
           </div>
         )}
 
-        {viewTab === "logs" && (
+        {viewTab === "attendance" && (
           <div className="flex flex-wrap gap-1.5 text-xs">
             {[
               { id: "all", label: "Tất cả" },
-              { id: "penalty", label: `Phạt (${stats.penalties.length})` },
               {
                 id: "leave",
                 label: `Xin nghỉ (${stats.attendanceMarks.filter((m) => m.markType === "leave").length})`,
@@ -1011,10 +1071,12 @@ export function OpsTrackerClient({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setLogSubFilter(f.id as LogSubFilter)}
+                onClick={() =>
+                  setAttendanceSubFilter(f.id as "all" | "leave" | "shift_swap")
+                }
                 className={cn(
                   "px-3 py-1.5 rounded-full font-semibold cursor-pointer border transition",
-                  logSubFilter === f.id
+                  attendanceSubFilter === f.id
                     ? "bg-[#0f4c3a] text-white border-[#0f4c3a]"
                     : "bg-white text-[#54665f] border-[#e3e8e2]"
                 )}
@@ -1276,135 +1338,189 @@ export function OpsTrackerClient({
         </>
       )}
 
-      {/* TAB 2: CHRONOLOGICAL LOGS */}
-      {viewTab === "logs" && (
+      {/* TAB 2: PENALTIES LOG (Separate from Leave/Shift-Swap) */}
+      {viewTab === "penalties" && (
         <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm divide-y divide-[#eef1ed]">
-          {filteredLogs.map((entry) => {
-            if (entry.kind === "penalty") {
-              const p = entry.item;
-              return (
-                <div
-                  key={p.id}
-                  className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-[#fafbf9]"
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <CdCodeBadge code={p.employeeCdCode} size="md" />
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/admin/employees/${p.employeeId}`}
-                          className="font-bold text-sm text-[#13221d] hover:text-[#0f4c3a] hover:underline"
-                        >
-                          {p.employeeName}
-                        </Link>
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-800">
-                          PHẠT · {formatPenaltyDays(p.penaltyDays)}
-                        </span>
-                        <span className="text-[11px] font-mono text-[#54665f] inline-flex items-center gap-1">
-                          <Calendar className="w-3 h-3" />
-                          Ngày lỗi: {formatDateVi(p.incidentDate)}
-                        </span>
-                      </div>
-                      <p className="text-xs sm:text-sm text-[#13221d]">
-                        {p.violationContent}
-                      </p>
-                      {p.notes && (
-                        <p className="text-xs text-[#54665f]">Ghi chú: {p.notes}</p>
-                      )}
-                      <p className="text-[11px] text-[#54665f]">
-                        {p.teamName || "—"} · Ghi nhận bởi <strong>{p.recordedByName}</strong>
-                      </p>
-                    </div>
-                  </div>
-                  {p.canVoid && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVoidTarget({
-                          kind: "penalty",
-                          recordId: p.id,
-                          label: `Phạt CD ${p.employeeCdCode ?? ""} (${formatPenaltyDays(p.penaltyDays)}) ngày ${formatDateVi(p.incidentDate)}`,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200 self-end sm:self-start cursor-pointer shrink-0"
+          {filteredPenalties.map((p) => (
+            <div
+              key={p.id}
+              className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-[#fafbf9]"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <CdCodeBadge code={p.employeeCdCode} size="md" />
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/admin/employees/${p.employeeId}`}
+                      className="font-bold text-sm text-[#13221d] hover:text-[#0f4c3a] hover:underline"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Hủy nhầm
-                    </button>
-                  )}
-                </div>
-              );
-            }
-
-            const m = entry.item;
-            return (
-              <div
-                key={m.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-[#fafbf9]"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <CdCodeBadge code={m.employeeCdCode} size="md" />
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        href={`/admin/employees/${m.employeeId}`}
-                        className="font-bold text-sm text-[#13221d] hover:text-[#0f4c3a] hover:underline"
-                      >
-                        {m.employeeName}
-                      </Link>
-                      {m.markType === "leave" ? (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                          XIN NGHỈ
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
-                          XIN ĐỔI CA
-                        </span>
-                      )}
-                      <span className="text-[11px] font-mono text-[#54665f] inline-flex items-center gap-1">
-                        <Calendar className="w-3 h-3" />
-                        {formatDateVi(m.markDate)}
+                      {p.employeeName}
+                    </Link>
+                    {p.penaltyMode === "custom" ? (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        PHẠT · XỬ LÝ KHÁC
+                        {p.effectivePenaltyDays > 0
+                          ? ` (+${formatPenaltyDays(p.effectivePenaltyDays)})`
+                          : ""}
                       </span>
-                    </div>
-                    {m.swapPartnerCdCode && (
-                      <p className="text-xs text-emerald-800 font-medium flex items-center gap-1.5">
-                        <Handshake className="w-3.5 h-3.5 shrink-0" />
-                        Đổi ca cùng (Hỗ trợ đổi ca):{" "}
-                        <CdCodeBadge code={m.swapPartnerCdCode} size="sm" variant="soft" />
-                        <span>{m.swapPartnerName}</span>
-                      </p>
+                    ) : (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-800">
+                        PHẠT · {formatPenaltyDays(p.effectivePenaltyDays)}
+                      </span>
                     )}
-                    {m.note && (
-                      <p className="text-xs sm:text-sm text-[#13221d]">{m.note}</p>
-                    )}
-                    <p className="text-[11px] text-[#54665f]">
-                      {m.teamName || "—"} · Đánh dấu bởi <strong>{m.recordedByName}</strong>
-                    </p>
+                    <span className="text-[11px] font-mono text-[#54665f] inline-flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      Ngày lỗi: {formatDateVi(p.incidentDate)}
+                    </span>
                   </div>
+                  <p className="text-xs sm:text-sm text-[#13221d]">
+                    {p.violationContent}
+                  </p>
+                  {p.customHandling && (
+                    <p className="text-xs bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 text-amber-950">
+                      <strong>Hình thức xử lý:</strong> {p.customHandling}
+                    </p>
+                  )}
+                  {p.supplements.length > 0 && (
+                    <div className="pl-3 border-l-2 border-[#0f4c3a]/40 space-y-1">
+                      {p.supplements.map((s) => (
+                        <p key={s.id} className="text-xs text-[#13221d]">
+                          <strong className="text-[#0f4c3a]">
+                            [Bổ sung{" "}
+                            {s.supplementMode === "custom"
+                              ? s.customHandling
+                              : `+${formatPenaltyDays(s.additionalPenaltyDays)}`}
+                            ]
+                          </strong>{" "}
+                          Lý do: {s.reason}{" "}
+                          <span className="text-[11px] text-[#54665f]">
+                            ({s.recordedByName})
+                          </span>
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  {p.notes && (
+                    <p className="text-xs text-[#54665f]">Ghi chú: {p.notes}</p>
+                  )}
+                  <p className="text-[11px] text-[#54665f]">
+                    {p.teamName || "—"} · Ghi nhận bởi <strong>{p.recordedByName}</strong>
+                  </p>
                 </div>
-                {m.canVoid && (
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-start shrink-0">
+                {p.canSupplement && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSuppTarget(p);
+                      setSuppMode("days");
+                      setSuppDays("1");
+                      setSuppCustom("");
+                      setSuppReason("");
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#0f4c3a] hover:bg-[#f3f9f6] px-2.5 py-1.5 rounded-lg border border-[#0f4c3a]/30 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Bổ sung xử lý
+                  </button>
+                )}
+                {p.canVoid && (
                   <button
                     type="button"
                     onClick={() =>
                       setVoidTarget({
-                        kind: "attendance",
-                        recordId: m.id,
-                        label: `${m.markType === "leave" ? "Xin nghỉ" : "Xin đổi ca"} CD ${m.employeeCdCode ?? ""} ngày ${formatDateVi(m.markDate)}`,
+                        kind: "penalty",
+                        recordId: p.id,
+                        label: `Phạt CD ${p.employeeCdCode ?? ""} (${formatPenaltyDays(p.effectivePenaltyDays)}) ngày ${formatDateVi(p.incidentDate)}`,
                       })
                     }
-                    className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200 self-end sm:self-start cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Hủy nhầm
                   </button>
                 )}
               </div>
-            );
-          })}
-
-          {filteredLogs.length === 0 && (
+            </div>
+          ))}
+          {filteredPenalties.length === 0 && (
             <div className="p-10 text-center text-sm text-[#54665f]">
-              Chưa có bản ghi phạt, xin nghỉ hoặc xin đổi ca nào trong khoảng thời gian đã chọn.
+              Không có phiếu phạt nào trong khoảng thời gian đã chọn.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: LEAVE & SHIFT SWAP (Secondary criteria) */}
+      {viewTab === "attendance" && (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm divide-y divide-[#eef1ed]">
+          {filteredAttendance.map((m) => (
+            <div
+              key={m.id}
+              className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-[#fafbf9]"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <CdCodeBadge code={m.employeeCdCode} size="md" />
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/admin/employees/${m.employeeId}`}
+                      className="font-bold text-sm text-[#13221d] hover:text-[#0f4c3a] hover:underline"
+                    >
+                      {m.employeeName}
+                    </Link>
+                    {m.markType === "leave" ? (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        XIN NGHỈ (Phụ)
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
+                        XIN ĐỔI CA (Phụ)
+                      </span>
+                    )}
+                    <span className="text-[11px] font-mono text-[#54665f] inline-flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      {formatDateVi(m.markDate)}
+                    </span>
+                  </div>
+                  {m.swapPartnerCdCode && (
+                    <p className="text-xs text-emerald-800 font-medium flex items-center gap-1.5">
+                      <Handshake className="w-3.5 h-3.5 shrink-0" />
+                      Đổi ca cùng (Hỗ trợ đổi ca):{" "}
+                      <CdCodeBadge code={m.swapPartnerCdCode} size="sm" variant="soft" />
+                      <span>{m.swapPartnerName}</span>
+                    </p>
+                  )}
+                  {m.note && (
+                    <p className="text-xs sm:text-sm text-[#13221d]">{m.note}</p>
+                  )}
+                  <p className="text-[11px] text-[#54665f]">
+                    {m.teamName || "—"} · Đánh dấu bởi <strong>{m.recordedByName}</strong>
+                  </p>
+                </div>
+              </div>
+              {m.canVoid && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVoidTarget({
+                      kind: "attendance",
+                      recordId: m.id,
+                      label: `${m.markType === "leave" ? "Xin nghỉ" : "Xin đổi ca"} CD ${m.employeeCdCode ?? ""} ngày ${formatDateVi(m.markDate)}`,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200 self-end sm:self-start cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Hủy nhầm
+                </button>
+              )}
+            </div>
+          ))}
+          {filteredAttendance.length === 0 && (
+            <div className="p-10 text-center text-sm text-[#54665f]">
+              Không có lượt xin nghỉ hoặc xin đổi ca nào trong khoảng thời gian đã chọn.
             </div>
           )}
         </div>
@@ -1561,17 +1677,20 @@ export function OpsTrackerClient({
                 <>
                   <div>
                     <label className="block text-xs font-bold text-[#13221d] mb-1.5">
-                      3. Số ngày bị phạt (*)
+                      3. Hình thức xử lý phạt (*)
                     </label>
                     <div className="flex flex-wrap items-center gap-1.5 mb-2">
                       {["0", "0.5", "1", "2", "3", "5", "7"].map((d) => (
                         <button
                           key={d}
                           type="button"
-                          onClick={() => setPenaltyDays(d)}
+                          onClick={() => {
+                            setPenaltyMode("days");
+                            setPenaltyDays(d);
+                          }}
                           className={cn(
                             "px-3 py-1.5 rounded-lg text-xs font-mono font-bold border cursor-pointer transition",
-                            penaltyDays === d
+                            penaltyMode === "days" && penaltyDays === d
                               ? "bg-red-700 text-white border-red-700"
                               : "bg-white border-[#d6ddd5] text-[#13221d]"
                           )}
@@ -1579,17 +1698,42 @@ export function OpsTrackerClient({
                           {d === "0" ? "0 (Nhắc nhở)" : `${d} ngày`}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPenaltyMode("custom");
+                          setPenaltyDays("0");
+                        }}
+                        className={cn(
+                          "px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition",
+                          penaltyMode === "custom"
+                            ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
+                            : "bg-white border-[#d6ddd5] text-[#13221d]"
+                        )}
+                      >
+                        Khác (nhập thủ công)
+                      </button>
                     </div>
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max="365"
-                      required
-                      value={penaltyDays}
-                      onChange={(e) => setPenaltyDays(e.target.value)}
-                      className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-[#d6ddd5] font-mono"
-                    />
+                    {penaltyMode === "days" ? (
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="365"
+                        required
+                        value={penaltyDays}
+                        onChange={(e) => setPenaltyDays(e.target.value)}
+                        className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-[#d6ddd5] font-mono"
+                      />
+                    ) : (
+                      <input
+                        required
+                        value={customHandling}
+                        onChange={(e) => setCustomHandling(e.target.value)}
+                        placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP, trực vệ sinh, kiểm điểm...)..."
+                        className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-[#0f4c3a]/40"
+                      />
+                    )}
                   </div>
 
                   <div>
@@ -1734,6 +1878,110 @@ export function OpsTrackerClient({
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* SUPPLEMENT PENALTY MODAL */}
+      {suppTarget && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmSupplement}
+            className="bg-white max-w-md w-full rounded-2xl border border-[#e3e8e2] p-5 shadow-2xl space-y-4 text-xs"
+          >
+            <h3 className="text-base font-bold text-[#13221d]">
+              Bổ sung xử lý phạt vào phiếu
+            </h3>
+            <p className="text-[#54665f] bg-[#f7f8f5] p-3 rounded-xl border border-[#e3e8e2]">
+              CD <strong className="font-mono">{suppTarget.employeeCdCode}</strong> —{" "}
+              <strong>{suppTarget.employeeName}</strong> ({formatDateVi(suppTarget.incidentDate)})
+              <br />
+              Lỗi gốc: {suppTarget.violationContent}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSuppMode("days")}
+                className={cn(
+                  "flex-1 py-2 rounded-xl border font-bold cursor-pointer",
+                  suppMode === "days"
+                    ? "bg-red-700 text-white border-red-700"
+                    : "bg-white border-[#d6ddd5]"
+                )}
+              >
+                Thêm ngày phạt
+              </button>
+              <button
+                type="button"
+                onClick={() => setSuppMode("custom")}
+                className={cn(
+                  "flex-1 py-2 rounded-xl border font-bold cursor-pointer",
+                  suppMode === "custom"
+                    ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
+                    : "bg-white border-[#d6ddd5]"
+                )}
+              >
+                Khác (nhập thủ công)
+              </button>
+            </div>
+            {suppMode === "days" ? (
+              <div>
+                <label className="block font-bold mb-1">Số ngày phạt bổ sung (*)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  max="365"
+                  required
+                  value={suppDays}
+                  onChange={(e) => setSuppDays(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] font-mono text-sm"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block font-bold mb-1">
+                  Hình thức xử lý bổ sung (*)
+                </label>
+                <input
+                  required
+                  value={suppCustom}
+                  onChange={(e) => setSuppCustom(e.target.value)}
+                  placeholder="Nhập thủ công hình thức xử lý bổ sung..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] text-sm"
+                />
+              </div>
+            )}
+            <div>
+              <label className="block font-bold mb-1">
+                Lý do bổ sung xử lý phạt (bắt buộc ≥ 10 ký tự)
+              </label>
+              <textarea
+                required
+                minLength={10}
+                rows={2}
+                value={suppReason}
+                onChange={(e) => setSuppReason(e.target.value)}
+                placeholder="Ghi rõ lý do bổ sung vào phiếu phạt..."
+                className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSuppTarget(null)}
+                className="px-4 py-2 rounded-xl border border-[#d6ddd5] font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || suppReason.trim().length < 10}
+                className="px-4 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] font-bold cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? "Đang lưu..." : "Lưu bổ sung"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

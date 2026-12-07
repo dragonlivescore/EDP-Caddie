@@ -27,7 +27,7 @@ import type {
   UserAccount,
 } from "@/types/domain";
 
-export const SANDBOX_SCHEMA_VERSION = 3;
+export const SANDBOX_SCHEMA_VERSION = 4;
 
 export interface SandboxDatabase {
   version: number;
@@ -712,7 +712,10 @@ export function generateSandboxDatabase(): SandboxDatabase {
       cdCodeSnapshot: cd,
       incidentDate: p.date,
       violationContent: p.content,
+      penaltyMode: "days",
       penaltyDays: p.days,
+      customHandling: null,
+      supplements: [],
       notes: p.notes ?? null,
       recordedBy: rec.id,
       recordedByName: rec.name,
