@@ -22,7 +22,15 @@ export type PermissionCode =
   | "assessment_total_score:read"
   | "talent_9box:read"
   | "users:manage"
-  | "audit_logs:read";
+  | "audit_logs:read"
+  | "frameworks:read"
+  | "frameworks:write"
+  | "assessments:read"
+  | "assessments:manage"
+  | "assessments:evaluate"
+  | "assessments:calibrate"
+  | "assessments:approve_final"
+  | "assessments:unlock";
 
 export type ScopeType = "all" | "assigned_scope" | "self";
 
@@ -371,4 +379,357 @@ export interface PublicCaddieCard {
   languages: LanguageSkill[];
   personalityTags: string[];
   publicSkillStars: number | null;
+}
+
+// =============================================================================
+// Phase 3: Khung năng lực & Quy trình Đánh giá 11 bước (EDP Core)
+// =============================================================================
+export interface BehaviorIndicator {
+  level: 1 | 2 | 3 | 4 | 5;
+  levelLabel: string;
+  behaviorDescription: string;
+}
+
+export interface CompetencyCriterion {
+  id: string;
+  groupId: string;
+  code: string;
+  name: string;
+  description: string;
+  weightInGroup: number;
+  displayOrder: number;
+  isRequired: boolean;
+  allowNa: boolean;
+  evaluatedByTrainer: boolean;
+  behaviorIndicators: BehaviorIndicator[];
+}
+
+export interface CompetencyGroup {
+  id: string;
+  frameworkId: string;
+  code: "A" | "B" | "C" | "D" | "E" | string;
+  name: string;
+  description: string;
+  weightPercent: number;
+  displayOrder: number;
+  opsReferenceEnabled: boolean;
+  criteria: CompetencyCriterion[];
+}
+
+export interface CompetencyFramework {
+  id: string;
+  code: string;
+  name: string;
+  versionLabel: string;
+  description: string;
+  isActive: boolean;
+  isLocked: boolean;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  groups: CompetencyGroup[];
+}
+
+export type AssessmentPeriodType = "quarterly" | "semi_annual" | "annual";
+
+export type AssessmentCycleStatus =
+  | "draft"
+  | "open"
+  | "self_review"
+  | "manager_review"
+  | "calibration"
+  | "pending_gom_approval"
+  | "published"
+  | "locked";
+
+export type AssessmentAssignmentStatus =
+  | "not_started"
+  | "self_in_progress"
+  | "self_submitted"
+  | "manager_in_progress"
+  | "manager_submitted"
+  | "revision_requested"
+  | "calibrated"
+  | "published"
+  | "acknowledged"
+  | "appealed";
+
+export type AssessmentResponderType = "self" | "manager" | "trainer";
+
+export type AssessmentEvidenceType =
+  | "observation"
+  | "ops_record"
+  | "training_record"
+  | "incident_report"
+  | "peer_note";
+
+export interface AssessmentCycle {
+  id: string;
+  code: string;
+  name: string;
+  periodType: AssessmentPeriodType;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  selfReviewDeadline: string | null;
+  managerReviewDeadline: string | null;
+  frameworkId: string;
+  status: AssessmentCycleStatus;
+  penaltyDeductionMode: "reference_only" | "formula_active";
+  createdBy: string | null;
+  publishedBy: string | null;
+  publishedAt: string | null;
+  lockedBy: string | null;
+  lockedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GroupScoreBreakdown {
+  groupId: string;
+  groupCode: string;
+  groupName: string;
+  weightPercent: number;
+  selfScore: number | null;
+  managerScore: number | null;
+  trainerScore: number | null;
+  scoredCriteriaCount: number;
+  naCriteriaCount: number;
+  totalCriteriaCount: number;
+}
+
+export interface ScoringSummary {
+  totalScore: number | null;
+  groups: Array<{
+    groupId: string;
+    groupCode: string;
+    groupName: string;
+    weightPercent: number;
+    score: number | null;
+    scoredCriteriaCount: number;
+    naCriteriaCount: number;
+    totalCriteriaCount: number;
+  }>;
+  answeredCount: number;
+  naCount: number;
+  totalCriteriaCount: number;
+}
+
+export interface OpsReferenceSnapshot {
+  fromDate: string;
+  toDate: string;
+  penaltyCount: number;
+  totalPenaltyDays: number;
+  leaveCount: number;
+  shiftSwapCount: number;
+  swapSupportCount: number;
+  hasAlert: boolean;
+  alerts: string[];
+  recentPenalties: Array<{
+    id: string;
+    incidentDate: string;
+    violationContent: string;
+    penaltyDays: number;
+  }>;
+}
+
+export interface AssessmentAssignment {
+  id: string;
+  cycleId: string;
+  employeeId: string;
+  evaluatorEmployeeId: string | null;
+  trainerEmployeeId: string | null;
+  evaluatorRoleType: "direct_supervisor" | "gom" | "caddie_master";
+  status: AssessmentAssignmentStatus;
+  selfTotalScore: number | null;
+  managerTotalScore: number | null;
+  calibratedTotalScore: number | null;
+  finalTotalScore: number | null;
+  groupScoresJson: GroupScoreBreakdown[];
+  opsSnapshotJson: OpsReferenceSnapshot | null;
+  revisionNote: string | null;
+  selfSubmittedAt: string | null;
+  managerSubmittedAt: string | null;
+  acknowledgedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssessmentResponse {
+  id: string;
+  assignmentId: string;
+  criteriaId: string;
+  responderType: AssessmentResponderType;
+  responderUserId: string | null;
+  score: 1 | 2 | 3 | 4 | 5 | null;
+  isNa: boolean;
+  comment: string;
+  updatedAt: string;
+}
+
+export interface AssessmentEvidence {
+  id: string;
+  assignmentId: string;
+  criteriaId: string;
+  responderType: AssessmentResponderType;
+  evidenceType: AssessmentEvidenceType;
+  title: string;
+  description: string | null;
+  referenceUrl: string | null;
+  recordedBy: string | null;
+  recordedByName: string;
+  createdAt: string;
+}
+
+export interface CalibrationRecord {
+  id: string;
+  assignmentId: string;
+  previousScore: number | null;
+  calibratedScore: number;
+  rationale: string;
+  calibratedBy: string | null;
+  calibratedByName: string;
+  createdAt: string;
+}
+
+export interface AssessmentApproval {
+  id: string;
+  cycleId: string;
+  approvalStep:
+    | "cd_master_review"
+    | "calibration_confirm"
+    | "gom_final_approve"
+    | "cycle_lock";
+  decision: "approved" | "returned";
+  note: string | null;
+  approvedBy: string | null;
+  approvedByName: string;
+  approvedByRole: RoleCode | "system";
+  createdAt: string;
+}
+
+export interface AssessmentAppeal {
+  id: string;
+  assignmentId: string;
+  employeeId: string;
+  reason: string;
+  status: "pending" | "accepted" | "rejected";
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  resolvedByName: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface CycleUnlockLog {
+  id: string;
+  cycleId: string;
+  reason: string;
+  unlockedBy: string | null;
+  unlockedByName: string;
+  unlockedByRole: RoleCode | "system";
+  createdAt: string;
+}
+
+export interface AssessmentCycleView extends AssessmentCycle {
+  frameworkName: string;
+  frameworkVersion: string;
+  totalAssignments: number;
+  selfSubmittedCount: number;
+  managerSubmittedCount: number;
+  calibratedCount: number;
+  publishedOrAcknowledgedCount: number;
+  largeDiscrepancyCount: number;
+  pendingAppealsCount: number;
+  approvals: AssessmentApproval[];
+  unlockLogs: CycleUnlockLog[];
+}
+
+export interface AssessmentAssignmentListItem {
+  id: string;
+  cycleId: string;
+  employeeId: string;
+  cdCode: string | null;
+  employeeCode: string;
+  employeeName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  positionName: string;
+  caddieGrade: CaddieGrade | null;
+  evaluatorEmployeeId: string | null;
+  evaluatorName: string | null;
+  evaluatorRoleType: "direct_supervisor" | "gom" | "caddie_master";
+  trainerEmployeeId: string | null;
+  trainerName: string | null;
+  status: AssessmentAssignmentStatus;
+  selfTotalScore: number | null;
+  managerTotalScore: number | null;
+  calibratedTotalScore: number | null;
+  finalTotalScore: number | null;
+  discrepancyGap: number;
+  isLargeDiscrepancy: boolean;
+  canViewTotalScore: boolean;
+  opsQuick: {
+    penaltyCount: number;
+    totalPenaltyDays: number;
+    leaveCount: number;
+    shiftSwapCount: number;
+  };
+  revisionNote: string | null;
+  pendingAppealCount: number;
+  selfSubmittedAt: string | null;
+  managerSubmittedAt: string | null;
+  acknowledgedAt: string | null;
+}
+
+export interface AssessmentAssignmentDetail {
+  assignment: AssessmentAssignmentListItem;
+  cycle: AssessmentCycle;
+  framework: CompetencyFramework;
+  groupScores: GroupScoreBreakdown[];
+  opsSnapshot: OpsReferenceSnapshot;
+  selfResponses: AssessmentResponse[];
+  managerResponses: AssessmentResponse[];
+  trainerResponses: AssessmentResponse[];
+  evidence: AssessmentEvidence[];
+  calibrationRecords: CalibrationRecord[];
+  appeals: AssessmentAppeal[];
+  permissions: {
+    canEditSelf: boolean;
+    canEditManager: boolean;
+    canEditTrainer: boolean;
+    canRequestRevision: boolean;
+    canCalibrate: boolean;
+    canAcknowledgeOrAppeal: boolean;
+    canResolveAppeal: boolean;
+    canSeeManagerScores: boolean;
+    canSeeTotalScore: boolean;
+  };
+}
+
+export interface CalibrationTeamSummary {
+  teamId: string;
+  teamCode: string;
+  teamName: string;
+  totalCount: number;
+  scoredCount: number;
+  calibratedCount: number;
+  avgSelfScore: number | null;
+  avgManagerScore: number | null;
+  avgEffectiveScore: number | null;
+  minScore: number | null;
+  maxScore: number | null;
+  largeDiscrepancyCount: number;
+}
+
+export interface CalibrationOverview {
+  cycleId: string;
+  teams: CalibrationTeamSummary[];
+  bandDistribution: Array<{
+    bandKey: string;
+    label: string;
+    count: number;
+    percent: number;
+  }>;
+  flaggedAssignments: AssessmentAssignmentListItem[];
 }

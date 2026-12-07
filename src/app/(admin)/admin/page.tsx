@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CalendarClock,
   CalendarOff,
+  ClipboardCheck,
   FileSpreadsheet,
   Gavel,
   Lock,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
 import { getAdminDashboardStats } from "@/lib/data/repository";
+import { getActiveCycleDashboardSnippet } from "@/lib/assessments/repository";
 import {
   canViewTalent9Box,
   hasPermission,
@@ -32,6 +34,7 @@ export default async function AdminDashboardPage({
   const session = await requireAdminSession();
   const params = await searchParams;
   const stats = getAdminDashboardStats(session);
+  const activeCycleSnippet = getActiveCycleDashboardSnippet(session).cycle;
   const roleMeta = ROLE_META[session.primaryRole];
   const canSeeAnyTotalScore = hasPermission(
     session,
@@ -52,7 +55,7 @@ export default async function AdminDashboardPage({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-            Quản trị Nội bộ · Phase 1 &amp; 2
+            Quản trị Nội bộ · Phase 1–3
           </p>
           <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
             Tổng quan Đội ngũ CD
@@ -69,6 +72,13 @@ export default async function AdminDashboardPage({
           >
             <CalendarClock className="w-4 h-4" />
             {canWriteOps ? "Đánh dấu Phạt/Nghỉ" : "Thống kê Phạt/Nghỉ"}
+          </Link>
+          <Link
+            href="/admin/assessments"
+            className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold bg-white border border-[#d6ddd5] text-[#13221d] px-3.5 py-2.5 rounded-xl hover:bg-stone-50 transition"
+          >
+            <ClipboardCheck className="w-4 h-4 text-[#0f4c3a]" />
+            Đánh giá Năng lực
           </Link>
           <Link
             href="/admin/employees"
@@ -178,6 +188,40 @@ export default async function AdminDashboardPage({
         </div>
         </div>
       </div>
+
+      {/* Phase 3 Active Cycle Progress Card */}
+      {activeCycleSnippet && (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#e7f3ee] text-[#0f4c3a]">
+                <ClipboardCheck className="w-3 h-3" /> Phase 3 · Đánh giá Năng lực
+              </span>
+              <span className="text-xs font-mono text-[#54665f]">
+                {activeCycleSnippet.code}
+              </span>
+            </div>
+            <p className="text-sm font-bold text-[#13221d]">
+              {activeCycleSnippet.name}
+            </p>
+            <p className="text-xs text-[#54665f]">
+              Tổng phiếu: <strong>{activeCycleSnippet.totalAssignments}</strong> · Tự chấm:{" "}
+              <strong>{activeCycleSnippet.selfSubmittedCount}</strong> · Quản lý đã chấm:{" "}
+              <strong>{activeCycleSnippet.managerSubmittedCount}</strong> · Lệch ≥ 0.75:{" "}
+              <strong className="text-amber-800">
+                {activeCycleSnippet.largeDiscrepancyCount}
+              </strong>
+            </p>
+          </div>
+          <Link
+            href="/admin/assessments"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] shrink-0"
+          >
+            Mở Kỳ Đánh giá
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      )}
 
       {/* Top Alert Caddies Strip (Hiển thị nổi bật Mã số CD trước Họ tên) */}
       {stats.topAlertCaddies.length > 0 && (

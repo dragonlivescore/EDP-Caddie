@@ -1,0 +1,38 @@
+import { notFound } from "next/navigation";
+import { requirePermissionSession } from "@/lib/auth/session";
+import { getAssignmentDetailForUser } from "@/lib/assessments/repository";
+import { AssessmentEvaluateClient } from "@/components/admin/AssessmentEvaluateClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function AdminAssessmentEvaluatePage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const session = await requirePermissionSession("assessments:read");
+  const { id } = await params;
+
+  let detail;
+  try {
+    detail = getAssignmentDetailForUser(session, id);
+  } catch {
+    notFound();
+  }
+
+  const defaultMode = detail.permissions.canEditManager
+    ? "manager"
+    : detail.permissions.canEditTrainer
+      ? "trainer"
+      : detail.permissions.canEditSelf
+        ? "self"
+        : "readonly";
+
+  return (
+    <AssessmentEvaluateClient
+      initialDetail={detail}
+      backHref="/admin/assessments"
+      defaultMode={defaultMode}
+    />
+  );
+}

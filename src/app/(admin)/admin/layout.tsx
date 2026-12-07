@@ -33,6 +33,17 @@ export default async function AdminLayout({
           },
         ]
       : []),
+    ...(hasPermission(session, "assessments:read")
+      ? [
+          {
+            href: "/admin/assessments",
+            label: "Đánh giá Năng lực",
+            shortLabel: "Đánh giá",
+            iconKey: "assessments" as const,
+            badge: "P3",
+          },
+        ]
+      : []),
     ...(hasPermission(session, "employees:read")
       ? [
           {

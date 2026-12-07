@@ -31,6 +31,7 @@ export interface AdminNavItem {
     | "dashboard"
     | "employees"
     | "ops"
+    | "assessments"
     | "import"
     | "users"
     | "audit";
@@ -41,13 +42,13 @@ const ICONS = {
   dashboard: LayoutDashboard,
   employees: Users,
   ops: CalendarClock,
+  assessments: ClipboardCheck,
   import: FileSpreadsheet,
   users: Shield,
   audit: ScrollText,
 };
 
 const ROADMAP_ITEMS = [
-  { label: "Khung năng lực & Kỳ 6 tháng", phase: "Phase 3", icon: ClipboardCheck },
   { label: "Kế hoạch IDP & Đào tạo", phase: "Phase 4", icon: GraduationCap },
   { label: "Career Path (đến CD Master) & 9-Box", phase: "Phase 5", icon: TrendingUp },
   { label: "Công khai & Đánh giá QR", phase: "Phase 7 (Hoãn)", icon: QrCode },
@@ -81,7 +82,7 @@ export function AdminNavShell({
   };
 
   // 4 mục chính trên thanh điều hướng đáy Mobile (thao tác 1 tay)
-  const mobileBottomPrimary = navItems.slice(0, 3);
+  const mobileBottomPrimary = navItems.slice(0, 4);
 
   return (
     <div className="min-h-screen bg-[#f7f8f5] flex flex-col lg:flex-row">
@@ -141,7 +142,7 @@ export function AdminNavShell({
 
               <div className="p-3 space-y-1">
                 <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/60">
-                  Quản lý Nội bộ (Phase 1–2)
+                  Quản lý Nội bộ (Phase 1–3)
                 </p>
                 {navItems.map((item) => {
                   const Icon = ICONS[item.iconKey];
@@ -263,7 +264,7 @@ export function AdminNavShell({
           {/* Active Navigation */}
           <nav className="p-3 space-y-1">
             <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/60">
-              Phase 1 &amp; 2 · Đang hoạt động
+              Phase 1–3 · Đang hoạt động
             </p>
             {navItems.map((item) => {
               const Icon = ICONS[item.iconKey];
@@ -359,7 +360,7 @@ export function AdminNavShell({
         aria-label="Điều hướng nhanh di động"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-[#d6ddd5] shadow-[0_-4px_16px_rgba(9,44,34,0.08)]"
       >
-        <div className="grid grid-cols-4 h-16 px-1">
+        <div className="grid grid-cols-5 h-16 px-1">
           {mobileBottomPrimary.map((item) => {
             const Icon = ICONS[item.iconKey];
             const active = isActive(item.href);
@@ -368,21 +369,21 @@ export function AdminNavShell({
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 rounded-xl mx-0.5 my-1 text-[11px] font-semibold transition",
+                  "flex flex-col items-center justify-center gap-0.5 rounded-xl mx-0.5 my-1 text-[10px] font-semibold transition",
                   active
                     ? "bg-[#e7f3ee] text-[#0f4c3a]"
                     : "text-[#54665f] active:bg-stone-100"
                 )}
               >
                 <Icon className={cn("w-5 h-5", active && "text-[#0f4c3a]")} />
-                <span className="truncate max-w-full px-1">{item.shortLabel}</span>
+                <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
               </Link>
             );
           })}
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl mx-0.5 my-1 text-[11px] font-semibold text-[#54665f] active:bg-stone-100 cursor-pointer"
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl mx-0.5 my-1 text-[10px] font-semibold text-[#54665f] active:bg-stone-100 cursor-pointer"
           >
             <Menu className="w-5 h-5" />
             <span>Thêm</span>

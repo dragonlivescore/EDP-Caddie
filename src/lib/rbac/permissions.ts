@@ -140,6 +140,14 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "assessment_total_score:read": "all",
     "talent_9box:read": "all",
     "audit_logs:read": "all",
+    "frameworks:read": "all",
+    "frameworks:write": "all",
+    "assessments:read": "all",
+    "assessments:manage": "all",
+    "assessments:evaluate": "all",
+    "assessments:calibrate": "all",
+    "assessments:approve_final": "all",
+    "assessments:unlock": "all",
   },
   caddy_master: {
     "admin_portal:access": "all",
@@ -156,6 +164,12 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "assessment_total_score:read": "all",
     "talent_9box:read": "all",
     "audit_logs:read": "all",
+    "frameworks:read": "all",
+    "frameworks:write": "all",
+    "assessments:read": "all",
+    "assessments:manage": "all",
+    "assessments:evaluate": "all",
+    "assessments:calibrate": "all",
   },
   caddy_supervisor: {
     "admin_portal:access": "assigned_scope",
@@ -167,6 +181,9 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:write": "assigned_scope",
     "ops_records:void": "assigned_scope",
     "assessment_total_score:read": "assigned_scope",
+    "frameworks:read": "all",
+    "assessments:read": "assigned_scope",
+    "assessments:evaluate": "assigned_scope",
   },
   caddy_assistant: {
     "admin_portal:access": "all",
@@ -175,12 +192,17 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "all",
     "ops_records:write": "all",
     "ops_records:void": "all",
+    "frameworks:read": "all",
+    "assessments:read": "all",
   },
   caddy_trainer: {
     "admin_portal:access": "all",
     "employees:read": "all",
     "employee_history:read": "all",
     "ops_records:read": "all",
+    "frameworks:read": "all",
+    "assessments:read": "all",
+    "assessments:evaluate": "all",
   },
   system_admin: {
     "admin_portal:access": "all",
@@ -196,12 +218,18 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:void": "all",
     "users:manage": "all",
     "audit_logs:read": "all",
+    "frameworks:read": "all",
+    "frameworks:write": "all",
+    "assessments:read": "all",
+    "assessments:manage": "all",
   },
   caddy_employee: {
     "employees:read": "self",
     "employee_history:read": "self",
     "ops_records:read": "self",
     "assessment_total_score:read": "self",
+    "frameworks:read": "all",
+    "assessments:read": "self",
   },
 };
 
@@ -376,6 +404,26 @@ export function canViewTotalScore(
 
 export function canViewTalent9Box(user: SessionUser | null): boolean {
   return hasPermission(user, "talent_9box:read");
+}
+
+export function canManageFrameworks(user: SessionUser | null): boolean {
+  return hasPermission(user, "frameworks:write");
+}
+
+export function canManageAssessmentCycles(user: SessionUser | null): boolean {
+  return hasPermission(user, "assessments:manage");
+}
+
+export function canCalibrateAssessments(user: SessionUser | null): boolean {
+  return hasPermission(user, "assessments:calibrate");
+}
+
+export function canApproveFinalAssessment(user: SessionUser | null): boolean {
+  return hasPermission(user, "assessments:approve_final");
+}
+
+export function canUnlockAssessmentCycle(user: SessionUser | null): boolean {
+  return hasPermission(user, "assessments:unlock");
 }
 
 export function sanitizePrivateDetailsForUser(

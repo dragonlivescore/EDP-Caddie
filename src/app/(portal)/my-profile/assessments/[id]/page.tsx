@@ -1,0 +1,63 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireSession } from "@/lib/auth/session";
+import { getAssignmentDetailForUser } from "@/lib/assessments/repository";
+import { BrandLogo } from "@/components/ui/BrandLogo";
+import { LogoutButton } from "@/components/layout/LogoutButton";
+import { AssessmentEvaluateClient } from "@/components/admin/AssessmentEvaluateClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function MyProfileAssessmentPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const session = await requireSession();
+  const { id } = await params;
+
+  let detail;
+  try {
+    detail = getAssignmentDetailForUser(session, id);
+  } catch {
+    notFound();
+  }
+
+  if (
+    !session.employeeId ||
+    detail.assignment.employeeId !== session.employeeId
+  ) {
+    notFound();
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f7f8f5]">
+      <header className="bg-white border-b border-[#e3e8e2] sticky top-0 z-20">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Link href="/my-profile" className="shrink-0">
+              <BrandLogo size="md" surface="light" />
+            </Link>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#13221d] truncate">
+                Phiếu Tự Đánh giá &amp; Kết quả EDP
+              </p>
+              <p className="text-[11px] text-[#54665f] truncate">
+                Dragon Golf Links · {detail.cycle.name}
+              </p>
+            </div>
+          </div>
+          <LogoutButton />
+        </div>
+      </header>
+
+      <main className="px-3.5 sm:px-6 py-5 sm:py-6 pb-20">
+        <AssessmentEvaluateClient
+          initialDetail={detail}
+          backHref="/my-profile"
+          defaultMode="self"
+        />
+      </main>
+    </div>
+  );
+}

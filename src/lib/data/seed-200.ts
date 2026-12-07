@@ -1,9 +1,19 @@
 import { normalizeCdCode, normalizeVietnamese } from "@/lib/utils";
+import { createInitialPhase3Data } from "@/lib/assessments/seed-phase3";
 import type {
+  AssessmentApproval,
+  AssessmentAppeal,
+  AssessmentAssignment,
+  AssessmentCycle,
+  AssessmentEvidence,
+  AssessmentResponse,
   AttendanceMark,
   AuditLogEntry,
   CaddieGrade,
+  CalibrationRecord,
+  CompetencyFramework,
   ContractType,
+  CycleUnlockLog,
   Department,
   Employee,
   EmployeeHistoryEvent,
@@ -17,7 +27,7 @@ import type {
   UserAccount,
 } from "@/types/domain";
 
-export const SANDBOX_SCHEMA_VERSION = 2;
+export const SANDBOX_SCHEMA_VERSION = 3;
 
 export interface SandboxDatabase {
   version: number;
@@ -33,6 +43,15 @@ export interface SandboxDatabase {
   attendanceMarks: AttendanceMark[];
   alertThresholds: OpsAlertThresholds;
   auditLogs: AuditLogEntry[];
+  competencyFrameworks: CompetencyFramework[];
+  assessmentCycles: AssessmentCycle[];
+  assessmentAssignments: AssessmentAssignment[];
+  assessmentResponses: AssessmentResponse[];
+  assessmentEvidence: AssessmentEvidence[];
+  calibrationRecords: CalibrationRecord[];
+  assessmentApprovals: AssessmentApproval[];
+  assessmentAppeals: AssessmentAppeal[];
+  cycleUnlockLogs: CycleUnlockLog[];
 }
 
 export const DEFAULT_ALERT_THRESHOLDS: OpsAlertThresholds = {
@@ -944,6 +963,12 @@ export function generateSandboxDatabase(): SandboxDatabase {
     },
   ];
 
+  const phase3 = createInitialPhase3Data({
+    employees,
+    reportingLines,
+    teams,
+  });
+
   return {
     version: SANDBOX_SCHEMA_VERSION,
     departments,
@@ -958,5 +983,6 @@ export function generateSandboxDatabase(): SandboxDatabase {
     attendanceMarks,
     alertThresholds: { ...DEFAULT_ALERT_THRESHOLDS },
     auditLogs,
+    ...phase3,
   };
 }

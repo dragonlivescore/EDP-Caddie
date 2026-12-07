@@ -87,7 +87,10 @@ function loadDb(): SandboxDatabase {
         Array.isArray(parsed.employees) &&
         parsed.employees.length > 0 &&
         Array.isArray(parsed.penaltyRecords) &&
-        Array.isArray(parsed.attendanceMarks)
+        Array.isArray(parsed.attendanceMarks) &&
+        Array.isArray(parsed.competencyFrameworks) &&
+        Array.isArray(parsed.assessmentCycles) &&
+        Array.isArray(parsed.assessmentAssignments)
       ) {
         globalStore.__edpSandboxDb = parsed;
         return parsed;
@@ -110,6 +113,8 @@ function saveDb(db: SandboxDatabase): void {
     // In read-only environments, keep in memory
   }
 }
+
+export { loadDb as loadSandboxDb, saveDb as saveSandboxDb };
 
 export function resetSandboxDatabase(actor: SessionUser): void {
   if (!hasPermission(actor, "users:manage")) {

@@ -4,6 +4,7 @@ import {
   Briefcase,
   Calendar,
   CalendarClock,
+  ClipboardCheck,
   Clock,
   ShieldCheck,
   Star,
@@ -14,6 +15,7 @@ import {
   getEmployeeDetailForUser,
   getOpsStatisticsForUser,
 } from "@/lib/data/repository";
+import { listMyAssessmentsForUser } from "@/lib/assessments/repository";
 import { canAccessAdminPortal, ROLE_META } from "@/lib/rbac/permissions";
 import {
   formatDateVi,
@@ -45,6 +47,7 @@ export default async function MyProfilePage({
         employeeId: detail.employee.id,
       })
     : null;
+  const myAssessments = detail ? listMyAssessmentsForUser(session) : [];
 
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
@@ -161,6 +164,75 @@ export default async function MyProfilePage({
                 </div>
               </div>
             </div>
+
+            {/* Personal Assessments Section (Phase 3) */}
+            {myAssessments.length > 0 && (
+              <section className="space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <ClipboardCheck className="w-4 h-4 text-[#0f4c3a]" />
+                  <h2 className="text-base font-bold text-[#13221d]">
+                    Đánh giá Năng lực Định kỳ (Phase 3)
+                  </h2>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {myAssessments.map(({ cycle, assignment }) => {
+                    const isPublished =
+                      cycle.status === "published" || cycle.status === "locked";
+                    const needsSelfAction = [
+                      "not_started",
+                      "self_in_progress",
+                      "revision_requested",
+                    ].includes(assignment.status);
+                    return (
+                      <div
+                        key={assignment.id}
+                        className="bg-white rounded-2xl border border-[#e3e8e2] p-4 shadow-2xs flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-[#f3f9f6] text-[#0f4c3a]">
+                              {cycle.code}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#54665f]">
+                              {formatDateVi(cycle.startDate)} → {formatDateVi(cycle.endDate)}
+                            </span>
+                          </div>
+                          <p className="text-sm font-bold text-[#13221d]">
+                            {cycle.name}
+                          </p>
+                          <p className="text-xs text-[#54665f]">
+                            Tự chấm:{" "}
+                            <strong className="font-mono text-[#13221d]">
+                              {assignment.selfTotalScore?.toFixed(2) ?? "Chưa nộp"}
+                            </strong>
+                            {isPublished && (
+                              <>
+                                {" "}
+                                · Kết quả chính thức:{" "}
+                                <strong className="font-mono text-[#0f4c3a]">
+                                  {assignment.finalTotalScore?.toFixed(2) ?? "—"} / 5.00
+                                </strong>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        <Link
+                          href={`/my-profile/assessments/${assignment.id}`}
+                          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] transition"
+                        >
+                          <ClipboardCheck className="w-4 h-4" />
+                          {needsSelfAction
+                            ? "Thực hiện Tự đánh giá"
+                            : isPublished
+                              ? "Xem & Xác nhận Kết quả"
+                              : "Xem phiếu đánh giá"}
+                        </Link>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Personal Phạt / Xin nghỉ / Xin đổi ca Section (Phase 2) */}
             {personalOpsStats && (
