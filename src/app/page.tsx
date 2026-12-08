@@ -50,7 +50,7 @@ export default async function HomePage() {
                   liveSupabase ? "bg-emerald-600" : "bg-amber-500"
                 }`}
               />
-              {liveSupabase ? "Supabase Live" : "Sandbox · 200 CD"}
+              {liveSupabase ? "Hệ thống Live" : "Bản thử nghiệm"}
             </span>
 
             {session ? (
@@ -91,16 +91,14 @@ export default async function HomePage() {
           <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6">
             <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-semibold tracking-wide uppercase px-3 py-1 rounded-full bg-white/10 text-[#e7cf96] border border-white/15 mb-4">
               <Award className="w-3.5 h-3.5" />
-              v3.0 · Ưu tiên Quản lý Nhân sự Nội bộ &amp; Mobile-First
+              Hệ thống Quản lý &amp; Phát triển Caddie · Dragon Golf Links
             </div>
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight max-w-3xl leading-[1.18]">
-              Quản trị 200 CD theo Mã số CD — Minh bạch, Nhanh gọn trên Điện thoại.
+              Quản trị Đội ngũ Caddie — Minh bạch, Nhanh gọn trên Điện thoại.
             </h1>
             <p className="mt-3 sm:mt-4 text-sm sm:text-base text-emerald-100/85 max-w-2xl leading-relaxed">
-              Tập trung vào hệ thống nội bộ cho{" "}
-              <strong className="text-white">GOM Trần Thị Miên</strong>,{" "}
-              <strong className="text-white">Caddie Master Nguyễn Hoài Nam</strong>, 4 Tổ trưởng, Đội Assistant, Trainer &amp; 200 CD: quản lý hồ sơ nhân sự (hợp nhất HR), đánh dấu &amp; thống kê{" "}
-              <strong className="text-[#e7cf96]">Phạt – Xin nghỉ – Xin đổi ca</strong> theo tháng hoặc tùy chọn thời gian.
+              Quản lý tập trung hồ sơ theo Mã số CD, đánh dấu &amp; thống kê{" "}
+              <strong className="text-[#e7cf96]">Phạt – Xin nghỉ – Xin đổi ca</strong>, đánh giá năng lực định kỳ và lộ trình phát triển cá nhân.
             </p>
 
             <div className="mt-6 flex flex-wrap gap-2.5">
@@ -138,18 +136,18 @@ export default async function HomePage() {
               </div>
               <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
                 <p className="text-xl sm:text-2xl font-bold font-mono text-[#e7cf96]">
-                  GOM &amp; Master
+                  7 Vai trò
                 </p>
                 <p className="text-xs text-emerald-100/80 mt-0.5">
-                  7 vai trò · Hợp nhất HR
+                  Phân quyền theo phạm vi tổ &amp; cấp quản lý
                 </p>
               </div>
               <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
                 <p className="text-xl sm:text-2xl font-bold font-mono text-[#e7cf96]">
-                  Phase 1–2
+                  Nhanh gọn
                 </p>
                 <p className="text-xs text-emerald-100/80 mt-0.5">
-                  Hồ sơ + Phạt/Nghỉ/Đổi ca
+                  Hồ sơ, Phạt/Nghỉ/Đổi ca &amp; Đánh giá
                 </p>
               </div>
               <div className="bg-[#062018]/45 backdrop-blur-xs border border-white/20 rounded-xl p-3.5 sm:p-4">
@@ -175,21 +173,17 @@ export default async function HomePage() {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-lg font-bold text-[#13221d]">
-                    1. Cổng Quản trị Nội bộ
+                    1. Cổng Quản trị Điều hành
                   </h2>
-                  <span className="text-[11px] font-mono bg-emerald-50 text-emerald-900 px-2 py-0.5 rounded">
-                    /admin
-                  </span>
                 </div>
                 <p className="text-sm text-[#54665f] mt-2 leading-relaxed">
-                  Dành cho <strong>GOM Trần Thị Miên</strong>,{" "}
-                  <strong>Caddie Master Nguyễn Hoài Nam</strong> (kiêm HR toàn bộ phận), 4 Tổ trưởng (kiêm HR cấp tổ), Đội Assistant, Đội Trainer &amp; System Admin.
+                  Dành cho Ban điều hành sân, Tổ trưởng các tổ, Assistant và đội ngũ Trainer quản lý công việc hàng ngày.
                 </p>
                 <ul className="mt-4 space-y-1.5 text-xs text-[#54665f]">
-                  <li>• Quản lý ~200 hồ sơ CD nổi bật Mã số CD (03, 78, 212) &amp; Import/Export Excel</li>
-                  <li>• Đánh dấu nhanh Xin nghỉ, Xin đổi ca &amp; Ghi nhận Phạt theo ngày (không duyệt rườm rà)</li>
-                  <li>• Thống kê theo tháng &amp; tùy chọn khoảng thời gian + Xuất Excel 3 sheet</li>
-                  <li>• Lộ trình phát triển &amp; Cán bộ nguồn giới hạn trần tại Caddie Master</li>
+                  <li>• Quản lý hồ sơ Caddie theo Mã số CD (03, 78, 212) &amp; Import/Export Excel</li>
+                  <li>• Đánh dấu nhanh Xin nghỉ, Xin đổi ca &amp; Ghi nhận Phạt ngay trên sân</li>
+                  <li>• Đánh giá năng lực định kỳ, kế hoạch phát triển IDP &amp; xuất báo cáo Excel/PDF</li>
+                  <li>• Quy hoạch đội ngũ kế nhiệm Tổ trưởng &amp; Caddie Master</li>
                 </ul>
               </div>
               <Link
@@ -209,21 +203,18 @@ export default async function HomePage() {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-lg font-bold text-[#13221d]">
-                    2. Cổng Cá nhân CD
+                    2. Cổng Cá nhân Caddie
                   </h2>
-                  <span className="text-[11px] font-mono bg-stone-100 text-stone-700 px-2 py-0.5 rounded">
-                    /my-profile
-                  </span>
                 </div>
                 <p className="text-sm text-[#54665f] mt-2 leading-relaxed">
-                  Tối ưu cho điện thoại cá nhân của từng CD: đăng nhập trực tiếp bằng{" "}
-                  <strong>Mã số CD + Mật khẩu</strong> để theo dõi hồ sơ &amp; lịch sử của chính mình.
+                  Tối ưu cho điện thoại cá nhân: đăng nhập trực tiếp bằng{" "}
+                  <strong>Mã số CD + Mật khẩu</strong> để theo dõi hồ sơ &amp; lịch sử công tác.
                 </p>
                 <ul className="mt-4 space-y-1.5 text-xs text-[#54665f]">
-                  <li>• Xem thống kê Phạt (số lần &amp; số ngày phạt), Xin nghỉ, Xin đổi ca của chính mình</li>
-                  <li>• Lọc theo tháng hoặc khoảng thời gian tùy chọn hoàn toàn minh bạch</li>
-                  <li>• Theo dõi quá trình công tác bất biến &amp; lộ trình lên Hạng A → Tổ trưởng → CD Master</li>
-                  <li>• Cô lập tuyệt đối phạm vi cá nhân (không xem được dữ liệu của CD khác)</li>
+                  <li>• Xem thống kê Phạt, Xin nghỉ, Xin đổi ca của chính mình minh bạch</li>
+                  <li>• Tự đánh giá năng lực định kỳ &amp; theo dõi mục tiêu đào tạo (IDP)</li>
+                  <li>• Gửi yêu cầu cập nhật thông tin liên hệ cá nhân trực tiếp</li>
+                  <li>• Cô lập tuyệt đối phạm vi cá nhân, bảo mật dữ liệu riêng tư</li>
                 </ul>
               </div>
               <Link
@@ -236,13 +227,13 @@ export default async function HomePage() {
             </div>
           </div>
 
-          {/* Note about Deferred Phase 7 & Mobile PWA */}
+          {/* Mobile PWA & Quick Access */}
           <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#54665f]">
             <div className="flex items-start gap-2.5">
               <Smartphone className="w-4 h-4 text-[#0f4c3a] shrink-0 mt-0.5" />
               <p>
-                <strong className="text-[#13221d]">Chiến lược Nội bộ Trước:</strong>{" "}
-                Cổng Công khai cho khách hàng (<span className="font-mono">/caddies</span>) và Đánh giá QR đã được tạm hoãn sang <strong>Phase 7</strong> để tập trung hoàn thiện quản lý nhân sự nội bộ trước.
+                <strong className="text-[#13221d]">Hỗ trợ tác nghiệp di động:</strong>{" "}
+                Có thể cài đặt thành ứng dụng trên điện thoại (PWA) để đánh dấu nhanh trên sân ngay cả khi mạng yếu.
               </p>
             </div>
             <Link

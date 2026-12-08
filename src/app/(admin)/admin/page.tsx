@@ -17,11 +17,13 @@ import { requireAdminSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
+import { getTalentRepository } from "@/lib/talent/provider";
 import {
   canViewTalent9Box,
   hasPermission,
   ROLE_META,
 } from "@/lib/rbac/permissions";
+import { ExecutiveDashboardCharts } from "@/components/admin/ExecutiveDashboardCharts";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { formatPenaltyDays } from "@/lib/utils";
 
@@ -34,12 +36,35 @@ export default async function AdminDashboardPage({
 }) {
   const session = await requireAdminSession();
   const params = await searchParams;
-  const [stats, activeCycleRes, idpHub] = await Promise.all([
-    getDataRepository().getAdminDashboardStats(session),
-    getAssessmentRepository().getActiveCycleDashboardSnippet(session),
-    getIdpRepository().listIdpHubForUser(session),
-  ]);
+  const isExecutive9Box = canViewTalent9Box(session);
+
+  const [stats, activeCycleRes, idpHub, nineBoxOverview, successionOverview] =
+    await Promise.all([
+      getDataRepository().getAdminDashboardStats(session),
+      getAssessmentRepository().getActiveCycleDashboardSnippet(session),
+      getIdpRepository().listIdpHubForUser(session),
+      isExecutive9Box
+        ? getTalentRepository().getNineBoxOverviewForUser(session)
+        : Promise.resolve(null),
+      isExecutive9Box
+        ? getTalentRepository().getSuccessionOverviewForUser(session)
+        : Promise.resolve(null),
+    ]);
   const activeCycleSnippet = activeCycleRes.cycle;
+  const executiveTalent =
+    isExecutive9Box && nineBoxOverview && successionOverview
+      ? {
+          totalMapped: nineBoxOverview.cards.length,
+          boxCounts: nineBoxOverview.boxCounts,
+          totalSlots: successionOverview.slots.length,
+          zeroCandidateCount: successionOverview.zeroCandidateCount,
+          pendingSuccessionApprovals: successionOverview.slots.reduce(
+            (acc, slot) =>
+              acc + slot.candidates.filter((c) => c.status === "nominated").length,
+            0
+          ),
+        }
+      : null;
   const roleMeta = ROLE_META[session.primaryRole];
   const canSeeAnyTotalScore = hasPermission(
     session,
@@ -75,7 +100,9 @@ export default async function AdminDashboardPage({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-            Quản trị Nội bộ · Phase 1–3
+            {isExecutive9Box
+              ? "Trung tâm Điều hành · EDP Caddie"
+              : "Quản trị Nội bộ · EDP Caddie"}
           </p>
           <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
             Tổng quan Đội ngũ CD
@@ -209,13 +236,26 @@ export default async function AdminDashboardPage({
         </div>
       </div>
 
+      {/* Executive Action Queue, 6-Month Ops Trend & Mini 9-Box (strictly gated) */}
+      <ExecutiveDashboardCharts
+        opsMonthlyTrend={stats.opsMonthlyTrend}
+        actionItems={{
+          caddiesWithAlert: stats.opsCurrentMonth.caddiesWithAlert,
+          pendingPenaltySupplements: stats.pendingPenaltySupplementsCount,
+          idpOverdueCount: idpHub.summary.overdueCount,
+          activeCycleDiscrepancy: activeCycleSnippet?.largeDiscrepancyCount ?? 0,
+          activeCycleName: activeCycleSnippet?.name ?? null,
+        }}
+        executiveTalent={executiveTalent}
+      />
+
       {/* Phase 3 Active Cycle Progress Card */}
       {activeCycleSnippet && (
         <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#e7f3ee] text-[#0f4c3a]">
-                <ClipboardCheck className="w-3 h-3" /> Phase 3 · Đánh giá Năng lực
+                <ClipboardCheck className="w-3 h-3" /> Kỳ Đánh giá đang mở
               </span>
               <span className="text-xs font-mono text-[#54665f]">
                 {activeCycleSnippet.code}
@@ -319,28 +359,24 @@ export default async function AdminDashboardPage({
             ))}
           </div>
           <p className="text-[11px] text-[#54665f] mt-1">
-            Lộ trình trần: <strong>Caddie Master</strong>
+            Định hướng phát triển lên <strong>Caddie Master</strong>
           </p>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 shadow-2xs">
-          <p className="text-xs text-[#54665f]">Phân quyền Điểm tổng &amp; 9-Box</p>
-          <div className="mt-1.5 space-y-1">
-            <span
-              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                canSeeAnyTotalScore
-                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                  : "bg-stone-100 text-stone-700 border border-stone-200"
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              {canSeeAnyTotalScore ? "Xem điểm theo phạm vi" : "Ẩn điểm tổng"}
-            </span>
-            <p className="text-[11px] text-[#54665f]">
-              9-Box (đến CD Master):{" "}
-              {canViewTalent9Box(session) ? "Toàn quyền (GOM / CD Master)" : "Không cấp quyền"}
-            </p>
+          <p className="text-xs text-[#54665f]">Kế hoạch Phát triển (IDP)</p>
+          <div className="flex items-baseline gap-2 mt-1.5 font-mono">
+            <strong className="text-[#0f4c3a] text-2xl sm:text-3xl">
+              {idpHub.summary.completedCount}/{idpHub.summary.totalGoals}
+            </strong>
+            <span className="text-xs text-[#54665f]">mục tiêu xong</span>
           </div>
+          <p className="text-[11px] text-[#54665f] mt-1 flex items-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#0f4c3a]" />
+            {idpHub.summary.overdueCount > 0
+              ? `${idpHub.summary.overdueCount} mục tiêu quá hạn`
+              : "Đúng tiến độ toàn bộ"}
+          </p>
         </div>
       </div>
 
@@ -415,7 +451,7 @@ export default async function AdminDashboardPage({
                 <th className="px-3 py-3 text-right">Phạt (lần/ngày)</th>
                 <th className="px-3 py-3 text-right">Xin nghỉ</th>
                 <th className="px-3 py-3 text-right">Đổi ca</th>
-                <th className="px-5 py-3 text-right">Điểm tổng TB [Q8]</th>
+                <th className="px-5 py-3 text-right">Điểm tổng TB</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#eef1ed] text-xs">
@@ -459,7 +495,7 @@ export default async function AdminDashboardPage({
                       )
                     ) : (
                       <span className="inline-flex items-center gap-1 text-[11px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-full">
-                        <Lock className="w-3 h-3" /> Ẩn theo [Q8]
+                        <Lock className="w-3 h-3" /> Đã ẩn
                       </span>
                     )}
                   </td>
@@ -479,10 +515,10 @@ export default async function AdminDashboardPage({
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#13221d]">
-                Nhật ký Kiểm toán Bất biến (Audit Log)
+                Nhật ký Thao tác Hệ thống
               </h3>
               <p className="text-xs text-[#54665f] mt-0.5">
-                Đang lưu <strong className="font-mono text-[#13221d]">{stats.recentAuditCount}</strong> bản ghi thao tác (hồ sơ CD, ghi nhận Phạt/Nghỉ/Đổi ca, hủy nhầm, Excel, phân quyền).
+                Đang lưu <strong className="font-mono text-[#13221d]">{stats.recentAuditCount}</strong> bản ghi thay đổi hồ sơ, ghi nhận vận hành và phân quyền.
               </p>
             </div>
           </div>
@@ -490,7 +526,7 @@ export default async function AdminDashboardPage({
             href="/admin/audit-logs"
             className="text-xs font-semibold text-[#0f4c3a] border border-[#0f4c3a]/30 px-4 py-2 rounded-xl hover:bg-[#f3f9f6] self-start sm:self-center"
           >
-            Xem Nhật ký Audit Log →
+            Xem Nhật ký →
           </Link>
         </div>
       )}

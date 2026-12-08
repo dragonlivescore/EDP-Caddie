@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Award, BookOpen, Plus } from "lucide-react";
+import { formatCompetencyGroupLabel } from "@/lib/assessments/scoring";
 import type {
   CourseEnrollmentView,
   TrainingCourse,
@@ -148,7 +149,7 @@ export function IdpCoursesTab({
                   : "bg-white text-[#13221d] border-[#d6ddd5]"
               }`}
             >
-              {g === "all" ? "Tất cả nhóm" : `Nhóm ${g}`}
+              {g === "all" ? "Tất cả nhóm" : formatCompetencyGroupLabel(g)}
             </button>
           ))}
         </div>
@@ -188,10 +189,10 @@ export function IdpCoursesTab({
             onChange={(e) => setGroupCode(e.target.value as "A" | "B" | "C" | "E")}
             className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white"
           >
-            <option value="A">Nhóm A — Chuyên môn sân</option>
-            <option value="B">Nhóm B — Phục vụ &amp; Ngoại ngữ</option>
-            <option value="C">Nhóm C — Kỷ luật &amp; Tác phong</option>
-            <option value="E">Nhóm E — Assistant / Trainer</option>
+            <option value="A">Nhóm 1 — Chuyên môn sân</option>
+            <option value="B">Nhóm 2 — Dịch vụ &amp; Ngoại ngữ</option>
+            <option value="C">Nhóm 3 — Ý thức &amp; Kỷ luật</option>
+            <option value="E">Nhóm 4 — Hỗ trợ &amp; Đào tạo</option>
           </select>
           <select
             value={milestone}
@@ -245,7 +246,7 @@ export function IdpCoursesTab({
                 {c.code}
               </span>
               <span className="text-[11px] font-semibold text-[#54665f]">
-                Nhóm {c.competencyGroupCode} · {c.durationHours}h · Đạt ≥{" "}
+                {formatCompetencyGroupLabel(c.competencyGroupCode)} · {c.durationHours}h · Đạt ≥{" "}
                 {c.passScore}
               </span>
             </div>

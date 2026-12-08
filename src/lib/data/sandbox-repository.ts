@@ -4,6 +4,7 @@ import {
   addPenaltySupplementForUser,
   appendAuditLog,
   bulkImportEmployeesForUser,
+  bulkTransferEmployeesForUser,
   createEmployeeForUser,
   getAdminDashboardStats,
   getEmployeeDetailForUser,
@@ -12,11 +13,14 @@ import {
   getRawEmployeesSnapshotForValidation,
   listAuditLogsForUser,
   listEmployeesForUser,
+  listProfileChangeRequestsForUser,
   listPublicCaddies,
   listUsersForAdmin,
   recordAttendanceMarkForUser,
   recordPenaltyForUser,
   resetSandboxDatabase,
+  reviewProfileChangeRequestForUser,
+  submitProfileChangeRequestForUser,
   updateEmployeeForUser,
   updateUserAccountForAdmin,
   voidOpsRecordForUser,
@@ -41,6 +45,9 @@ import type {
   PenaltyMode,
   PenaltyRecordView,
   Position,
+  ProfileChangeRequestStatus,
+  ProfileChangeRequestView,
+  ProfileSelfUpdatePayload,
   PublicCaddieCard,
   RoleCode,
   SessionUser,
@@ -124,6 +131,7 @@ export class SandboxDataRepository implements DataRepository {
       penaltyDays?: number;
       customHandling?: string | null;
       notes?: string | null;
+      clientRequestId?: string | null;
     }
   ): Promise<PenaltyRecordView> {
     return recordPenaltyForUser(user, input);
@@ -150,6 +158,7 @@ export class SandboxDataRepository implements DataRepository {
       markDate: string;
       swapPartnerEmployeeId?: string | null;
       note?: string | null;
+      clientRequestId?: string | null;
     }
   ): Promise<AttendanceMarkView> {
     return recordAttendanceMarkForUser(user, input);
@@ -179,6 +188,13 @@ export class SandboxDataRepository implements DataRepository {
     mode: "insert_only" | "upsert"
   ): Promise<{ inserted: number; updated: number }> {
     return bulkImportEmployeesForUser(user, rows, mode);
+  }
+
+  async bulkTransferEmployeesForUser(
+    user: SessionUser,
+    input: { employeeIds: string[]; targetTeamId: string; reason: string }
+  ): Promise<{ transferred: number; skipped: number }> {
+    return bulkTransferEmployeesForUser(user, input);
   }
 
   async listUsersForAdmin(
@@ -215,5 +231,33 @@ export class SandboxDataRepository implements DataRepository {
 
   async getRawEmployeesSnapshotForValidation(): Promise<Employee[]> {
     return getRawEmployeesSnapshotForValidation();
+  }
+
+  async listProfileChangeRequestsForUser(
+    user: SessionUser,
+    filters?: { status?: ProfileChangeRequestStatus | "all"; employeeId?: string }
+  ): Promise<ProfileChangeRequestView[]> {
+    return listProfileChangeRequestsForUser(user, filters);
+  }
+
+  async submitProfileChangeRequestForUser(
+    user: SessionUser,
+    input: {
+      requestedFields: ProfileSelfUpdatePayload;
+      note?: string | null;
+    }
+  ): Promise<ProfileChangeRequestView> {
+    return submitProfileChangeRequestForUser(user, input);
+  }
+
+  async reviewProfileChangeRequestForUser(
+    user: SessionUser,
+    requestId: string,
+    input: {
+      action: "approve" | "reject";
+      reviewNote?: string | null;
+    }
+  ): Promise<ProfileChangeRequestView> {
+    return reviewProfileChangeRequestForUser(user, requestId, input);
   }
 }

@@ -24,13 +24,13 @@ export default async function AdminUsersPage() {
     <div className="max-w-6xl mx-auto space-y-5">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-          Quản trị Phân quyền RBAC / RLS
+          Quản trị Tài khoản
         </p>
         <h1 className="text-2xl font-bold text-[#13221d] mt-0.5">
-          Quản lý Tài khoản &amp; 7 Vai trò
+          Tài khoản &amp; Phân quyền
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Mọi thay đổi vai trò, phạm vi Tổ hoặc trạng thái khóa tài khoản đều được ghi vào Nhật ký Kiểm toán (Audit Log).
+          Quản lý vai trò truy cập, phạm vi tổ phụ trách và trạng thái kích hoạt tài khoản.
         </p>
       </div>
 

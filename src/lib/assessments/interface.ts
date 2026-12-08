@@ -70,6 +70,12 @@ export interface AssessmentRepository {
     }
   ): Promise<AssessmentCycleView>;
 
+  bulkAssignEmployeesToCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    employeeIds: string[]
+  ): Promise<{ added: number; skipped: number }>;
+
   updateCycleStatusForUser(
     actor: SessionUser,
     cycleId: string,

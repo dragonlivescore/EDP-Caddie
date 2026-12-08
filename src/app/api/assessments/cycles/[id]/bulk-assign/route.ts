@@ -1,0 +1,54 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getSessionUser } from "@/lib/auth/session";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
+import { AssessmentValidationError } from "@/lib/assessments/repository";
+
+const BulkAssignSchema = z.object({
+  employeeIds: z.array(z.string().min(1)).min(1).max(200),
+});
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const session = await getSessionUser();
+  if (!session) {
+    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  }
+
+  try {
+    const { id } = await context.params;
+    const body = await request.json();
+    const parsed = BulkAssignSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ||
+            "Danh sách nhân sự gán kỳ đánh giá không hợp lệ.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const result =
+      await getAssessmentRepository().bulkAssignEmployeesToCycleForUser(
+        session,
+        id,
+        parsed.data.employeeIds
+      );
+    return NextResponse.json({ data: result });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : "Gán kỳ đánh giá hàng loạt thất bại";
+    if (msg === "FORBIDDEN") {
+      return NextResponse.json(
+        { error: "Bạn không có quyền gán nhân sự vào kỳ đánh giá này." },
+        { status: 403 }
+      );
+    }
+    const status = err instanceof AssessmentValidationError ? 400 : 400;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}

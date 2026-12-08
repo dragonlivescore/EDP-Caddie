@@ -18,6 +18,9 @@ import type {
   PenaltyMode,
   PenaltyRecordView,
   Position,
+  ProfileChangeRequestStatus,
+  ProfileChangeRequestView,
+  ProfileSelfUpdatePayload,
   PublicCaddieCard,
   RoleCode,
   SessionUser,
@@ -92,6 +95,7 @@ export interface DataRepository {
       penaltyDays?: number;
       customHandling?: string | null;
       notes?: string | null;
+      clientRequestId?: string | null;
     }
   ): Promise<PenaltyRecordView>;
 
@@ -114,6 +118,7 @@ export interface DataRepository {
       markDate: string;
       swapPartnerEmployeeId?: string | null;
       note?: string | null;
+      clientRequestId?: string | null;
     }
   ): Promise<AttendanceMarkView>;
 
@@ -136,6 +141,11 @@ export interface DataRepository {
     rows: ValidatedExcelEmployeeRow[],
     mode: "insert_only" | "upsert"
   ): Promise<{ inserted: number; updated: number }>;
+
+  bulkTransferEmployeesForUser(
+    user: SessionUser,
+    input: { employeeIds: string[]; targetTeamId: string; reason: string }
+  ): Promise<{ transferred: number; skipped: number }>;
 
   listUsersForAdmin(
     user: SessionUser
@@ -160,4 +170,26 @@ export interface DataRepository {
   getAdminDashboardStats(user: SessionUser): Promise<AdminDashboardStats>;
 
   getRawEmployeesSnapshotForValidation(): Promise<Employee[]>;
+
+  listProfileChangeRequestsForUser(
+    user: SessionUser,
+    filters?: { status?: ProfileChangeRequestStatus | "all"; employeeId?: string }
+  ): Promise<ProfileChangeRequestView[]>;
+
+  submitProfileChangeRequestForUser(
+    user: SessionUser,
+    input: {
+      requestedFields: ProfileSelfUpdatePayload;
+      note?: string | null;
+    }
+  ): Promise<ProfileChangeRequestView>;
+
+  reviewProfileChangeRequestForUser(
+    user: SessionUser,
+    requestId: string,
+    input: {
+      action: "approve" | "reject";
+      reviewNote?: string | null;
+    }
+  ): Promise<ProfileChangeRequestView>;
 }

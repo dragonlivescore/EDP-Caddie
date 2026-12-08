@@ -9,9 +9,13 @@ import {
   getPaginationRowModel,
   useReactTable,
   type ColumnDef,
+  type RowSelectionState,
 } from "@tanstack/react-table";
 import {
   AlertTriangle,
+  ArrowRightLeft,
+  CalendarPlus,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -31,6 +35,8 @@ import {
   normalizeVietnamese,
 } from "@/lib/utils";
 import type {
+  AssessmentCycleStatus,
+  AssessmentCycleType,
   CaddieGrade,
   ContractType,
   EmployeeViewModel,
@@ -53,6 +59,9 @@ export function EmployeeDirectoryClient({
   canCreate,
   canImportExport,
   canSeeTotalScore,
+  canBulkTransfer = false,
+  canBulkAssignCycle = false,
+  assignableCycles = [],
 }: {
   initialEmployees: EmployeeViewModel[];
   teams: Team[];
@@ -60,6 +69,15 @@ export function EmployeeDirectoryClient({
   canCreate: boolean;
   canImportExport: boolean;
   canSeeTotalScore: boolean;
+  canBulkTransfer?: boolean;
+  canBulkAssignCycle?: boolean;
+  assignableCycles?: Array<{
+    id: string;
+    code: string;
+    name: string;
+    cycleType: AssessmentCycleType;
+    status: AssessmentCycleStatus;
+  }>;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
@@ -71,6 +89,19 @@ export function EmployeeDirectoryClient({
     "starred_staff"
   );
   const [sortBy, setSortBy] = useState<"cd" | "stars_desc" | "stars_asc">("cd");
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [bulkFeedback, setBulkFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferTeamId, setTransferTeamId] = useState(
+    teams.find((t) => t.code === "T1")?.id || teams[0]?.id || ""
+  );
+  const [transferReason, setTransferReason] = useState("");
+  const [showAssignModal, setShowAssignModal] = useState(false);
+  const [assignCycleId, setAssignCycleId] = useState(assignableCycles[0]?.id || "");
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
 
   // Create Modal state
   const [showCreate, setShowCreate] = useState(false);
@@ -146,6 +177,30 @@ export function EmployeeDirectoryClient({
 
   const columns = useMemo<ColumnDef<EmployeeViewModel>[]>(() => {
     const base: ColumnDef<EmployeeViewModel>[] = [
+      {
+        id: "select",
+        header: ({ table }) => (
+          <input
+            type="checkbox"
+            aria-label="Chọn tất cả hồ sơ trong trang"
+            checked={table.getIsAllPageRowsSelected()}
+            ref={(el) => {
+              if (el) el.indeterminate = table.getIsSomePageRowsSelected();
+            }}
+            onChange={table.getToggleAllPageRowsSelectedHandler()}
+            className="w-4 h-4 rounded border-[#d6ddd5] accent-[#0f4c3a] cursor-pointer"
+          />
+        ),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            aria-label={`Chọn ${row.original.fullName}`}
+            checked={row.getIsSelected()}
+            onChange={row.getToggleSelectedHandler()}
+            className="w-4 h-4 rounded border-[#d6ddd5] accent-[#0f4c3a] cursor-pointer"
+          />
+        ),
+      },
       {
         header: "Mã số CD & Họ tên",
         accessorKey: "cdCode",
@@ -323,10 +378,103 @@ export function EmployeeDirectoryClient({
   const table = useReactTable({
     data: filteredData,
     columns,
+    getRowId: (row) => row.id,
+    enableRowSelection: true,
+    onRowSelectionChange: setRowSelection,
+    state: { rowSelection },
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     initialState: { pagination: { pageSize: 25 } },
   });
+
+  const validEmployeeIds = useMemo(
+    () => new Set(initialEmployees.map((e) => e.id)),
+    [initialEmployees]
+  );
+
+  const selectedIds = useMemo(
+    () =>
+      Object.keys(rowSelection).filter(
+        (id) => rowSelection[id] && validEmployeeIds.has(id)
+      ),
+    [rowSelection, validEmployeeIds]
+  );
+
+  async function handleBulkTransferSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (selectedIds.length === 0) return;
+    setBulkSubmitting(true);
+    setBulkFeedback(null);
+    try {
+      const res = await fetch("/api/employees/bulk-transfer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          employeeIds: selectedIds,
+          targetTeamId: transferTeamId,
+          reason: transferReason,
+        }),
+      });
+      const json = (await res.json()) as {
+        data?: { transferred: number; skipped: number };
+        error?: string;
+      };
+      if (!res.ok) {
+        setBulkFeedback({
+          type: "error",
+          text: json.error || "Chuyển tổ hàng loạt thất bại.",
+        });
+        return;
+      }
+      setShowTransferModal(false);
+      setTransferReason("");
+      setRowSelection({});
+      setBulkFeedback({
+        type: "success",
+        text: `Đã chuyển tổ cho ${json.data?.transferred ?? 0} nhân sự (bỏ qua ${json.data?.skipped ?? 0} hồ sơ đã ở tổ đích).`,
+      });
+      router.refresh();
+    } finally {
+      setBulkSubmitting(false);
+    }
+  }
+
+  async function handleBulkAssignSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (selectedIds.length === 0 || !assignCycleId) return;
+    setBulkSubmitting(true);
+    setBulkFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/assessments/cycles/${encodeURIComponent(assignCycleId)}/bulk-assign`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ employeeIds: selectedIds }),
+        }
+      );
+      const json = (await res.json()) as {
+        data?: { added: number; skipped: number };
+        error?: string;
+      };
+      if (!res.ok) {
+        setBulkFeedback({
+          type: "error",
+          text: json.error || "Gán kỳ đánh giá hàng loạt thất bại.",
+        });
+        return;
+      }
+      setShowAssignModal(false);
+      setRowSelection({});
+      setBulkFeedback({
+        type: "success",
+        text: `Đã gán ${json.data?.added ?? 0} nhân sự vào kỳ đánh giá (bỏ qua ${json.data?.skipped ?? 0} hồ sơ đã có hoặc ngoài phạm vi).`,
+      });
+      router.refresh();
+    } finally {
+      setBulkSubmitting(false);
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -504,87 +652,176 @@ export function EmployeeDirectoryClient({
         </div>
       </div>
 
+      {/* Bulk Feedback Banner */}
+      {bulkFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+            bulkFeedback.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-red-50 border-red-200 text-red-800"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {bulkFeedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setBulkFeedback(null)}
+            className="p-1 rounded hover:bg-black/5 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Bulk Action Bar */}
+      {selectedIds.length > 0 && (
+        <div className="bg-[#092c22] text-white rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-lg bg-[#e7cf96] text-[#092c22] text-xs font-bold font-mono">
+              Đã chọn {selectedIds.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRowSelection({})}
+              className="text-xs text-emerald-200 hover:text-white underline cursor-pointer"
+            >
+              Bỏ chọn
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`/api/employees/excel/export?ids=${encodeURIComponent(selectedIds.join(","))}`}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
+            >
+              <Download className="w-3.5 h-3.5 text-[#e7cf96]" />
+              Xuất Excel ({selectedIds.length})
+            </a>
+
+            {canBulkTransfer && (
+              <button
+                type="button"
+                onClick={() => setShowTransferModal(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5 text-[#e7cf96]" />
+                Chuyển Tổ
+              </button>
+            )}
+
+            {canBulkAssignCycle && assignableCycles.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAssignModal(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-[#e7cf96] text-[#092c22] hover:bg-[#f1dca9] transition cursor-pointer"
+              >
+                <CalendarPlus className="w-3.5 h-3.5" />
+                Gán Kỳ Đánh giá
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* MOBILE CARD LIST (< md) — Nổi bật Mã số CD ĐẦU TIÊN */}
       <div className="md:hidden space-y-2.5">
         {pageRows.map((row) => {
           const e = row.original;
           const statusCfg = STATUS_BADGE[e.employmentStatus];
           const ops = e.currentMonthOps;
+          const isSelected = row.getIsSelected();
           return (
-            <Link
+            <div
               key={e.id}
-              href={`/admin/employees/${e.id}`}
-              className="block bg-white rounded-2xl border border-[#e3e8e2] p-3.5 shadow-2xs active:bg-[#f3f9f6]/60 transition"
+              className={`bg-white rounded-2xl border p-3.5 shadow-2xs transition ${
+                isSelected ? "border-[#0f4c3a] ring-1 ring-[#0f4c3a]/30" : "border-[#e3e8e2]"
+              }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CdCodeBadge
-                    code={e.cdCode}
-                    fallbackLabel={e.employeeCode}
-                    size="md"
-                  />
-                  <div className="min-w-0">
-                    <p className="font-bold text-sm text-[#13221d] truncate">
-                      {e.fullName}
-                    </p>
-                    <p className="text-[11px] text-[#54665f] truncate">
-                      {e.teamName || "—"}
-                      {e.caddieGrade ? ` · Hạng ${e.caddieGrade}` : ` · ${e.positionName}`} ·{" "}
-                      {e.contractType === "full_time" ? "FT" : "PT"}
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${statusCfg.cls}`}
+              <div className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  aria-label={`Chọn ${e.fullName}`}
+                  checked={isSelected}
+                  onChange={row.getToggleSelectedHandler()}
+                  className="mt-1.5 w-4.5 h-4.5 rounded border-[#d6ddd5] accent-[#0f4c3a] shrink-0 cursor-pointer"
+                />
+                <Link
+                  href={`/admin/employees/${e.id}`}
+                  className="flex-1 min-w-0 block active:opacity-80"
                 >
-                  {statusCfg.label}
-                </span>
-              </div>
-
-              {(ops && e.cdCode) ||
-              (canSeeTotalScore && e.canViewTotalScore && shouldDisplayCaddieStars(e.positionCode)) ? (
-                <div className="mt-2.5 pt-2 border-t border-[#eef1ed] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {ops && e.cdCode && (
-                      <>
-                        <span
-                          className={
-                            ops.penaltyCount > 0
-                              ? "px-2 py-0.5 rounded bg-red-50 text-red-700 font-bold"
-                              : "text-stone-400"
-                          }
-                        >
-                          Phạt: {ops.penaltyCount} ({ops.totalPenaltyDays}ng)
-                        </span>
-                        <span
-                          className={
-                            ops.leaveCount > 0
-                              ? "px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold"
-                              : "text-stone-400"
-                          }
-                        >
-                          Nghỉ: {ops.leaveCount}
-                        </span>
-                        <span
-                          className={
-                            ops.shiftSwapCount > 0
-                              ? "px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold"
-                              : "text-stone-400"
-                          }
-                        >
-                          Đổi ca: {ops.shiftSwapCount}
-                        </span>
-                      </>
-                    )}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CdCodeBadge
+                        code={e.cdCode}
+                        fallbackLabel={e.employeeCode}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#13221d] truncate">
+                          {e.fullName}
+                        </p>
+                        <p className="text-[11px] text-[#54665f] truncate">
+                          {e.teamName || "—"}
+                          {e.caddieGrade ? ` · Hạng ${e.caddieGrade}` : ` · ${e.positionName}`} ·{" "}
+                          {e.contractType === "full_time" ? "FT" : "PT"}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${statusCfg.cls}`}
+                    >
+                      {statusCfg.label}
+                    </span>
                   </div>
-                  {canSeeTotalScore &&
-                    e.canViewTotalScore &&
-                    shouldDisplayCaddieStars(e.positionCode) && (
-                      <StarRatingBadge score={e.edpTotalScore} size="xs" />
-                    )}
-                </div>
-              ) : null}
-            </Link>
+
+                  {(ops && e.cdCode) ||
+                  (canSeeTotalScore && e.canViewTotalScore && shouldDisplayCaddieStars(e.positionCode)) ? (
+                    <div className="mt-2.5 pt-2 border-t border-[#eef1ed] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {ops && e.cdCode && (
+                          <>
+                            <span
+                              className={
+                                ops.penaltyCount > 0
+                                  ? "px-2 py-0.5 rounded bg-red-50 text-red-700 font-bold"
+                                  : "text-stone-400"
+                              }
+                            >
+                              Phạt: {ops.penaltyCount} ({ops.totalPenaltyDays}ng)
+                            </span>
+                            <span
+                              className={
+                                ops.leaveCount > 0
+                                  ? "px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-bold"
+                                  : "text-stone-400"
+                              }
+                            >
+                              Nghỉ: {ops.leaveCount}
+                            </span>
+                            <span
+                              className={
+                                ops.shiftSwapCount > 0
+                                  ? "px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold"
+                                  : "text-stone-400"
+                              }
+                            >
+                              Đổi ca: {ops.shiftSwapCount}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {canSeeTotalScore &&
+                        e.canViewTotalScore &&
+                        shouldDisplayCaddieStars(e.positionCode) && (
+                          <StarRatingBadge score={e.edpTotalScore} size="xs" />
+                        )}
+                    </div>
+                  ) : null}
+                </Link>
+              </div>
+            </div>
           );
         })}
 
@@ -864,7 +1101,7 @@ export function EmployeeDirectoryClient({
                 </div>
                 <div>
                   <label className="block font-semibold mb-1">
-                    Số điện thoại (PII)
+                    Số điện thoại liên hệ
                   </label>
                   <input
                     value={newEmp.phone}
@@ -891,6 +1128,128 @@ export function EmployeeDirectoryClient({
                   className="px-5 py-2.5 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer disabled:opacity-60"
                 >
                   {saving ? "Đang lưu..." : "Tạo hồ sơ CD"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Transfer Modal */}
+      {showTransferModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#e3e8e2] max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#13221d]">
+                Chuyển Tổ hàng loạt ({selectedIds.length} nhân sự)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowTransferModal(false)}
+                className="p-2 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkTransferSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">Tổ / Đội đích</label>
+                <select
+                  value={transferTeamId}
+                  onChange={(e) => setTransferTeamId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white"
+                >
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">
+                  Lý do điều chuyển (*, tối thiểu 3 ký tự)
+                </label>
+                <input
+                  required
+                  minLength={3}
+                  value={transferReason}
+                  onChange={(e) => setTransferReason(e.target.value)}
+                  placeholder="VD: Cân đối nhân sự Tổ 1 - Tổ 2 tháng 12"
+                  className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5]"
+                />
+              </div>
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTransferModal(false)}
+                  className="px-4 py-2 rounded-xl border border-[#d6ddd5] font-medium cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={bulkSubmitting || transferReason.trim().length < 3}
+                  className="px-4 py-2 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] disabled:opacity-50 cursor-pointer"
+                >
+                  {bulkSubmitting ? "Đang xử lý..." : "Xác nhận chuyển tổ"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Assign Cycle Modal */}
+      {showAssignModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl border border-[#e3e8e2] max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#13221d]">
+                Gán vào Kỳ Đánh giá ({selectedIds.length} nhân sự)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAssignModal(false)}
+                className="p-2 rounded-lg hover:bg-stone-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkAssignSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">Chọn Kỳ Đánh giá</label>
+                <select
+                  value={assignCycleId}
+                  onChange={(e) => setAssignCycleId(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white"
+                >
+                  {assignableCycles.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      [{c.code}] {c.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-[#54665f] mt-1.5">
+                  Hệ thống tự bỏ qua nhân sự đã có phiếu trong kỳ, nhân sự đã nghỉ việc hoặc cấp GOM/CD Master.
+                </p>
+              </div>
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAssignModal(false)}
+                  className="px-4 py-2 rounded-xl border border-[#d6ddd5] font-medium cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={bulkSubmitting || !assignCycleId}
+                  className="px-4 py-2 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] disabled:opacity-50 cursor-pointer"
+                >
+                  {bulkSubmitting ? "Đang gán..." : "Xác nhận gán kỳ"}
                 </button>
               </div>
             </form>

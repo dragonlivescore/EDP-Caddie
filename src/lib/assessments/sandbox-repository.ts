@@ -1,6 +1,7 @@
 import type { AssessmentRepository } from "./interface";
 import {
   acknowledgeOrAppealAssignmentForUser,
+  bulkAssignEmployeesToCycleForUser,
   calibrateAssignmentForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
@@ -101,6 +102,14 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
     }
   ): Promise<AssessmentCycleView> {
     return createCycleForUser(actor, input);
+  }
+
+  async bulkAssignEmployeesToCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    employeeIds: string[]
+  ): Promise<{ added: number; skipped: number }> {
+    return bulkAssignEmployeesToCycleForUser(actor, cycleId, employeeIds);
   }
 
   async updateCycleStatusForUser(

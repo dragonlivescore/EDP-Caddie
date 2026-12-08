@@ -44,12 +44,20 @@ Mở trình duyệt (hoặc điện thoại) tại `http://localhost:3000`:
    - `supabase/migrations/0005_refinements_v31.sql`
    - `supabase/migrations/0006_idp_and_training.sql`
    - `supabase/migrations/0007_career_9box_succession.sql`
+   - `supabase/migrations/0008_notifications.sql`
+   - `supabase/migrations/0009_phase6_self_service_and_offline.sql`
    - `supabase/seed/01_org_structure_seed.sql`
    - `supabase/seed/02_demo_200_caddies_generator.sql` *(chỉ dùng trên môi trường thử nghiệm)*
 
 ## Kiểm thử & Build
 ```powershell
 npm.cmd run typecheck
+npm.cmd run lint
 npm.cmd run test
 npm.cmd run build
 ```
+
+## Checklist Pilot / Go-Live 1–2 Tổ
+1. Chạy lần lượt migrations `0001` → `0009` trên Supabase PostgreSQL và kiểm tra RLS active.
+2. Cấu hình `.env.local` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `EDP_SESSION_SECRET`).
+3. Khởi tạo tài khoản thật (GOM, Caddie Master, Tổ trưởng 1–4, Assistant, Trainer, ~15–30 CD Pilot) và kiểm tra chức năng Đánh dấu nhanh PWA (kể cả khi ngắt mạng 4G trên sân rồi bật lại).

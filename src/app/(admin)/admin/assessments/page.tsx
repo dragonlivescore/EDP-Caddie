@@ -39,13 +39,13 @@ export default async function AdminAssessmentsPage() {
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-          EDP Core · Phase 3
+          Quản trị Đánh giá Năng lực
         </p>
         <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
           Khung năng lực &amp; Kỳ Đánh giá 11 bước
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự động liên kết dữ liệu Phạt (chính) & Nghỉ/Đổi ca (phụ) vào Nhóm C · CD Master & GOM cùng toàn quyền quản lý và phê duyệt chốt kỳ.
+          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự động liên kết dữ liệu Phạt &amp; Nghỉ/Đổi ca vào nhóm Ý thức &amp; Kỷ luật.
         </p>
       </div>
 

@@ -17,6 +17,7 @@ import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
 import { MyIdpPanel } from "@/components/portal/MyIdpPanel";
+import { MyProfileSelfEditCard } from "@/components/portal/MyProfileSelfEditCard";
 import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import { canAccessAdminPortal, ROLE_META } from "@/lib/rbac/permissions";
 import {
@@ -26,6 +27,7 @@ import {
   getInitials,
 } from "@/lib/utils";
 import { LogoutButton } from "@/components/layout/LogoutButton";
+import { NotificationBell } from "@/components/layout/NotificationBell";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
@@ -53,6 +55,7 @@ export default async function MyProfilePage({
     myCourses,
     myOnboarding,
     careerPath,
+    profileRequests,
   ] = detail
     ? await Promise.all([
         dataRepo.getOpsStatisticsForUser(session, {
@@ -70,8 +73,11 @@ export default async function MyProfilePage({
           employeeId: detail.employee.id,
         }),
         talentRepo.getCareerPathForUser(session, detail.employee.id),
+        dataRepo.listProfileChangeRequestsForUser(session, {
+          employeeId: detail.employee.id,
+        }),
       ])
-    : [null, [], null, null, [], null];
+    : [null, [], null, null, [], null, []];
 
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
@@ -100,6 +106,7 @@ export default async function MyProfilePage({
                 Cổng Quản trị
               </Link>
             )}
+            <NotificationBell surface="light" placement="right" />
             <LogoutButton />
           </div>
         </div>
@@ -108,7 +115,7 @@ export default async function MyProfilePage({
       <main className="max-w-5xl mx-auto px-3.5 sm:px-6 py-5 sm:py-6 space-y-5">
         {params.denied && (
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-            Tài khoản của bạn không có quyền truy cập vào khu vực Quản trị (`/admin`). Hệ thống chỉ cho phép xem hồ sơ và thống kê của chính mình.
+            Tài khoản của bạn không có quyền truy cập vào khu vực Quản trị. Hệ thống chỉ cho phép xem hồ sơ và thống kê của chính mình.
           </div>
         )}
 
@@ -195,7 +202,7 @@ export default async function MyProfilePage({
                 <div className="flex items-center gap-2">
                   <ClipboardCheck className="w-4 h-4 text-[#0f4c3a]" />
                   <h2 className="text-base font-bold text-[#13221d]">
-                    Đánh giá Năng lực Định kỳ (Phase 3)
+                    Đánh giá Năng lực Định kỳ
                   </h2>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -367,7 +374,7 @@ export default async function MyProfilePage({
                   </div>
                   <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
                     <p className="font-semibold text-[#13221d]">
-                      Tự đánh giá &amp; IDP (Phase 3–4)
+                      Tự đánh giá &amp; IDP
                     </p>
                     <p className="mt-0.5">
                       Tự đánh giá định kỳ 6 tháng, đối chiếu chuyên cần &amp; kỷ luật và theo dõi kế hoạch phát triển cá nhân.
@@ -379,11 +386,27 @@ export default async function MyProfilePage({
 
             {careerPath && <CareerPathCard profile={careerPath} />}
 
+            <MyProfileSelfEditCard
+              initialRequests={profileRequests}
+              currentValues={{
+                phone: detail.employee.privateDetails?.phone ?? null,
+                personalEmail:
+                  detail.employee.privateDetails?.personalEmail ?? null,
+                address: detail.employee.privateDetails?.address ?? null,
+                emergencyContactName:
+                  detail.employee.privateDetails?.emergencyContactName ?? null,
+                emergencyContactPhone:
+                  detail.employee.privateDetails?.emergencyContactPhone ?? null,
+                educationLevel: detail.employee.educationLevel ?? null,
+                personalityTags: detail.employee.personalityTags ?? [],
+              }}
+            />
+
             {/* Immutable Work History */}
             <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6">
               <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2 mb-4">
                 <Clock className="w-4 h-4 text-[#0f4c3a]" />
-                Quá trình công tác (Lịch sử bất biến — Không ghi đè)
+                Quá trình công tác (Lịch sử lưu trữ vĩnh viễn)
               </h2>
               <div className="space-y-3 border-l-2 border-[#e3e8e2] pl-4 ml-2">
                 {detail.history.map((ev) => (

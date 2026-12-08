@@ -37,6 +37,8 @@ import type {
   PenaltyRecord,
   PenaltySupplement,
   Position,
+  ProfileChangeRequest,
+  ProfileSelfUpdatePayload,
   RelationshipType,
   ReportingLine,
   RoleCode,
@@ -417,6 +419,9 @@ export function rowToPenaltyRecord(
     voidReason: nullableStr(row.void_reason),
     voidedBy: nullableStr(row.voided_by),
     voidedAt: nullableStr(row.voided_at),
+    ...(nullableStr(row.client_request_id)
+      ? { clientRequestId: nullableStr(row.client_request_id) }
+      : {}),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
   };
@@ -440,6 +445,7 @@ export function penaltyRecordToRow(record: PenaltyRecord): SqlRow {
     void_reason: record.voidReason,
     voided_by: record.voidedBy,
     voided_at: record.voidedAt,
+    client_request_id: record.clientRequestId ?? null,
     created_at: record.createdAt,
     updated_at: record.updatedAt,
   };
@@ -462,6 +468,9 @@ export function rowToAttendanceMark(row: SqlRow): AttendanceMark {
     voidReason: nullableStr(row.void_reason),
     voidedBy: nullableStr(row.voided_by),
     voidedAt: nullableStr(row.voided_at),
+    ...(nullableStr(row.client_request_id)
+      ? { clientRequestId: nullableStr(row.client_request_id) }
+      : {}),
     createdAt: str(row.created_at),
   };
 }
@@ -483,6 +492,7 @@ export function attendanceMarkToRow(mark: AttendanceMark): SqlRow {
     void_reason: mark.voidReason,
     voided_by: mark.voidedBy,
     voided_at: mark.voidedAt,
+    client_request_id: mark.clientRequestId ?? null,
     created_at: mark.createdAt,
   };
 }
@@ -865,5 +875,49 @@ export function cycleUnlockLogToRow(log: CycleUnlockLog): SqlRow {
     unlocked_by_name: log.unlockedByName,
     unlocked_by_role: log.unlockedByRole,
     created_at: log.createdAt,
+  };
+}
+
+function asProfileFields(val: unknown): ProfileSelfUpdatePayload {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return {};
+  return val as ProfileSelfUpdatePayload;
+}
+
+export function rowToProfileChangeRequest(row: SqlRow): ProfileChangeRequest {
+  const statusRaw = str(row.status, "pending");
+  const status: ProfileChangeRequest["status"] =
+    statusRaw === "approved" || statusRaw === "rejected" ? statusRaw : "pending";
+  return {
+    id: str(row.id),
+    employeeId: str(row.employee_id),
+    requestedBy: str(row.requested_by),
+    requestedFields: asProfileFields(row.requested_fields),
+    previousFields: asProfileFields(row.previous_fields),
+    note: nullableStr(row.note),
+    status,
+    reviewedBy: nullableStr(row.reviewed_by),
+    reviewedByName: nullableStr(row.reviewed_by_name),
+    reviewedAt: nullableStr(row.reviewed_at),
+    reviewNote: nullableStr(row.review_note),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+export function profileChangeRequestToRow(req: ProfileChangeRequest): SqlRow {
+  return {
+    id: req.id,
+    employee_id: req.employeeId,
+    requested_by: req.requestedBy,
+    requested_fields: req.requestedFields,
+    previous_fields: req.previousFields,
+    note: req.note,
+    status: req.status,
+    reviewed_by: req.reviewedBy,
+    reviewed_by_name: req.reviewedByName,
+    reviewed_at: req.reviewedAt,
+    review_note: req.reviewNote,
+    created_at: req.createdAt,
+    updated_at: req.updatedAt,
   };
 }

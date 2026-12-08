@@ -33,7 +33,6 @@ export default async function AdminLayout({
             label: "Phạt · Nghỉ · Đổi ca",
             shortLabel: "Phạt/Nghỉ",
             iconKey: "ops" as const,
-            badge: "P2",
           },
         ]
       : []),
@@ -44,14 +43,12 @@ export default async function AdminLayout({
             label: "Đánh giá Năng lực",
             shortLabel: "Đánh giá",
             iconKey: "assessments" as const,
-            badge: "P3",
           },
           {
             href: "/admin/idp",
             label: "IDP & Đào tạo",
             shortLabel: "IDP",
             iconKey: "idp" as const,
-            badge: "P4",
           },
           ...(canViewTalent9Box(session)
             ? [
@@ -60,7 +57,6 @@ export default async function AdminLayout({
                   label: "9-Box & Kế nhiệm",
                   shortLabel: "9-Box",
                   iconKey: "talent" as const,
-                  badge: "P5",
                 },
               ]
             : []),
@@ -70,8 +66,8 @@ export default async function AdminLayout({
       ? [
           {
             href: "/admin/employees",
-            label: "Danh bạ 200 CD",
-            shortLabel: "Danh bạ CD",
+            label: "Danh bạ Caddie",
+            shortLabel: "Danh bạ",
             iconKey: "employees" as const,
           },
         ]
@@ -91,7 +87,7 @@ export default async function AdminLayout({
       ? [
           {
             href: "/admin/users",
-            label: "Tài khoản & 7 Vai trò",
+            label: "Tài khoản & Phân quyền",
             shortLabel: "Tài khoản",
             iconKey: "users" as const,
           },
@@ -101,8 +97,8 @@ export default async function AdminLayout({
       ? [
           {
             href: "/admin/audit-logs",
-            label: "Nhật ký Audit Log",
-            shortLabel: "Audit Log",
+            label: "Nhật ký hệ thống",
+            shortLabel: "Nhật ký",
             iconKey: "audit" as const,
           },
         ]

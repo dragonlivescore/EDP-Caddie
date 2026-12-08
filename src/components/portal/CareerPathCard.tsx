@@ -18,7 +18,7 @@ export function CareerPathCard({ profile }: { profile: CareerPathProfile }) {
           <div className="flex items-center gap-2">
             <Compass className="w-4 h-4 text-[#0f4c3a]" />
             <h2 className="text-base font-bold text-[#13221d]">
-              Lộ trình Nghề nghiệp Cá nhân (Trần: Caddie Master)
+              Lộ trình Nghề nghiệp Cá nhân
             </h2>
           </div>
           <p className="text-xs text-[#54665f] mt-0.5">{profile.ceilingNote}</p>

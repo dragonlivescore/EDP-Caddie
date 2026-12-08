@@ -20,6 +20,7 @@ const RecordPenaltySchema = z.object({
     .optional(),
   customHandling: z.string().max(400).nullable().optional(),
   notes: z.string().max(400).nullable().optional(),
+  clientRequestId: z.string().trim().min(4).max(100).nullable().optional(),
 });
 
 export async function POST(request: Request) {

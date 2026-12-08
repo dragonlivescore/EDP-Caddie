@@ -32,14 +32,16 @@ import type {
   PenaltyRecord,
   Position,
   PotentialAssessment,
+  ProfileChangeRequest,
   ReportingLine,
   SuccessionPlan,
   Team,
   TrainingCourse,
   UserAccount,
+  AppNotification,
 } from "@/types/domain";
 
-export const SANDBOX_SCHEMA_VERSION = 6;
+export const SANDBOX_SCHEMA_VERSION = 8;
 
 export interface SandboxDatabase {
   version: number;
@@ -74,6 +76,8 @@ export interface SandboxDatabase {
   nineBoxPlacements: NineBoxPlacement[];
   nineBoxAuditLogs: NineBoxAuditLog[];
   successionPlans: SuccessionPlan[];
+  notifications: AppNotification[];
+  profileChangeRequests: ProfileChangeRequest[];
 }
 
 export const DEFAULT_ALERT_THRESHOLDS: OpsAlertThresholds = {
@@ -1026,5 +1030,7 @@ export function generateSandboxDatabase(): SandboxDatabase {
     ...phase3,
     ...phase4,
     ...phase5,
+    notifications: [],
+    profileChangeRequests: [],
   };
 }

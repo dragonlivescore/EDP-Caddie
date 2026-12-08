@@ -31,15 +31,14 @@ export default async function AdminIdpPage() {
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-          Phát triển Năng lực &amp; Đào tạo · Phase 4
+          Phát triển Năng lực &amp; Đào tạo
         </p>
         <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
           Kế hoạch IDP, Mentor, Khóa học &amp; Onboarding CD Mới
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự
-          động sinh IDP từ khoảng cách năng lực (≤ 2.5), kèm cặp Mentor, Pre/Post
-          Test tự mở khóa tiêu chí CD mới và checklist hội nhập.
+          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Theo
+          dõi kế hoạch phát triển cá nhân (IDP), ghép Mentor và checklist hội nhập CD mới.
         </p>
       </div>
 

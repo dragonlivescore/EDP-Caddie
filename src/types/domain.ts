@@ -243,6 +243,7 @@ export interface PenaltyRecord {
   voidReason: string | null;
   voidedBy: string | null;
   voidedAt: string | null;
+  clientRequestId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -264,6 +265,7 @@ export interface AttendanceMark {
   voidReason: string | null;
   voidedBy: string | null;
   voidedAt: string | null;
+  clientRequestId?: string | null;
   createdAt: string;
 }
 
@@ -1155,4 +1157,68 @@ export interface CareerPathProfile {
   steps: CareerPathStepView[];
   nextStepRequirements: CareerPathRequirement[];
   deltaView: AssessmentDeltaView;
+}
+
+export type NotificationType =
+  | "assessment_due"
+  | "assessment_published"
+  | "idp_overdue"
+  | "mentor_assigned"
+  | "penalty_supplement_needed"
+  | "system_alert";
+
+export type NotificationSeverity = "info" | "warning" | "urgent";
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  type: NotificationType;
+  severity: NotificationSeverity;
+  title: string;
+  message: string;
+  linkUrl: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  dedupeKey: string | null;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export type ProfileChangeRequestStatus = "pending" | "approved" | "rejected";
+
+export interface ProfileSelfUpdatePayload {
+  phone?: string | null;
+  personalEmail?: string | null;
+  address?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  educationLevel?: string | null;
+  personalityTags?: string[] | null;
+}
+
+export interface ProfileChangeRequest {
+  id: string;
+  employeeId: string;
+  requestedBy: string;
+  requestedFields: ProfileSelfUpdatePayload;
+  previousFields: ProfileSelfUpdatePayload;
+  note: string | null;
+  status: ProfileChangeRequestStatus;
+  reviewedBy: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProfileChangeRequestView extends ProfileChangeRequest {
+  cdCode: string | null;
+  employeeCode: string;
+  employeeName: string;
+  teamId: string | null;
+  teamName: string | null;
+  requestedByName: string;
+  canReview: boolean;
 }

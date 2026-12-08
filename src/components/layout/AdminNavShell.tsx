@@ -10,16 +10,17 @@ import {
   GraduationCap,
   LayoutDashboard,
   Menu,
-  QrCode,
   ScrollText,
+  Search,
   Shield,
-  Target,
   TrendingUp,
   UserCircle,
   Users,
   X,
 } from "lucide-react";
 import { LogoutButton } from "@/components/layout/LogoutButton";
+import { NotificationBell } from "@/components/layout/NotificationBell";
+import { GlobalCommandSearch } from "@/components/layout/GlobalCommandSearch";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { cn } from "@/lib/utils";
 
@@ -52,16 +53,12 @@ const ICONS = {
   audit: ScrollText,
 };
 
-const ROADMAP_ITEMS = [
-  { label: "Công khai & Đánh giá QR", phase: "Phase 7 (Hoãn)", icon: QrCode },
-];
-
 export function AdminNavShell({
   navItems,
   roleLabel,
   roleShortLabel,
   userName,
-  scopeNote,
+  scopeNote: _scopeNote,
   mode,
   hasEmployeeProfile,
   children,
@@ -77,6 +74,7 @@ export function AdminNavShell({
 }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const isActive = (href: string) => {
     if (href === "/admin") return pathname === "/admin";
@@ -102,6 +100,15 @@ export function AdminNavShell({
           </Link>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Tìm kiếm nhanh CD"
+              className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center active:bg-white/20 cursor-pointer"
+            >
+              <Search className="w-4.5 h-4.5" />
+            </button>
+            <NotificationBell surface="dark" placement="right" />
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -144,7 +151,7 @@ export function AdminNavShell({
 
               <div className="p-3 space-y-1">
                 <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/60">
-                  Quản lý Nội bộ (Phase 1–3)
+                  Quản lý Nội bộ
                 </p>
                 {navItems.map((item) => {
                   const Icon = ICONS[item.iconKey];
@@ -180,27 +187,6 @@ export function AdminNavShell({
                     </Link>
                   );
                 })}
-
-                <p className="px-2.5 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/50">
-                  Lộ trình tiếp theo
-                </p>
-                {ROADMAP_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <div
-                      key={item.label}
-                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-emerald-200/45"
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <Icon className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      <span className="text-[10px] font-mono bg-white/5 px-1.5 py-0.5 rounded shrink-0">
-                        {item.phase}
-                      </span>
-                    </div>
-                  );
-                })}
               </div>
             </div>
 
@@ -212,13 +198,17 @@ export function AdminNavShell({
                   className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-medium bg-white/10 text-white"
                 >
                   <UserCircle className="w-4 h-4 text-[#e7cf96]" />
-                  Hồ sơ Cá nhân (`/my-profile`)
+                  Hồ sơ Cá nhân
                 </Link>
               )}
               <div className="flex items-center justify-between pt-1">
-                <span className="text-[11px] font-mono text-emerald-200/70">
-                  {mode === "supabase" ? "LIVE" : "SANDBOX"}
-                </span>
+                {mode === "sandbox" ? (
+                  <span className="text-[11px] font-mono text-emerald-200/70">
+                    Thử nghiệm
+                  </span>
+                ) : (
+                  <span />
+                )}
                 <div className="bg-white rounded-lg">
                   <LogoutButton />
                 </div>
@@ -231,18 +221,35 @@ export function AdminNavShell({
       {/* DESKTOP SIDEBAR (lg+) */}
       <aside className="hidden lg:flex lg:w-72 bg-[#092c22] text-emerald-50 shrink-0 flex-col justify-between sticky top-0 h-screen overflow-y-auto">
         <div>
-          <div className="px-5 py-5 border-b border-white/10">
-            <Link href="/admin" className="flex items-center gap-3">
-              <BrandLogo size="md" surface="dark" />
-              <div className="min-w-0">
-                <p className="font-bold text-sm text-white leading-tight truncate">
-                  Dragon Golf Links
-                </p>
-                <p className="text-[11px] text-emerald-200/75 truncate">
-                  EDP Caddie · Nội bộ ~200 CD
-                </p>
-              </div>
-            </Link>
+          <div className="px-5 py-4 border-b border-white/10 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <Link href="/admin" className="flex items-center gap-3 min-w-0">
+                <BrandLogo size="md" surface="dark" />
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-white leading-tight truncate">
+                    Dragon Golf Links
+                  </p>
+                  <p className="text-[11px] text-emerald-200/75 truncate">
+                    Quản trị Caddie
+                  </p>
+                </div>
+              </Link>
+              <NotificationBell surface="dark" placement="sidebar" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs text-emerald-100/85 transition cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Search className="w-3.5 h-3.5 text-[#e7cf96] shrink-0" />
+                <span className="truncate">Tìm nhanh CD...</span>
+              </span>
+              <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/25 text-[#e7cf96] shrink-0">
+                ⌘K
+              </kbd>
+            </button>
           </div>
 
           {/* Role Banner */}
@@ -251,22 +258,21 @@ export function AdminNavShell({
               <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
                 {roleShortLabel}
               </span>
-              <span className="text-[10px] font-mono text-emerald-200/80">
-                {mode === "supabase" ? "LIVE" : "SANDBOX"}
-              </span>
+              {mode === "sandbox" && (
+                <span className="text-[10px] font-mono text-emerald-200/80">
+                  Thử nghiệm
+                </span>
+              )}
             </div>
             <p className="text-xs font-semibold text-white mt-1.5 leading-snug">
               {userName}
-            </p>
-            <p className="text-[11px] text-emerald-200/75 mt-1 leading-snug">
-              {scopeNote}
             </p>
           </div>
 
           {/* Active Navigation */}
           <nav className="p-3 space-y-1">
             <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/60">
-              Phase 1–3 · Đang hoạt động
+              Đang hoạt động
             </p>
             {navItems.map((item) => {
               const Icon = ICONS[item.iconKey];
@@ -306,27 +312,6 @@ export function AdminNavShell({
                 </Link>
               );
             })}
-
-            <p className="px-2.5 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/50">
-              Lộ trình tiếp theo
-            </p>
-            {ROADMAP_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.label}
-                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs text-emerald-200/45 select-none"
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="text-[10px] font-mono bg-white/5 px-1.5 py-0.5 rounded shrink-0">
-                    {item.phase}
-                  </span>
-                </div>
-              );
-            })}
           </nav>
         </div>
 
@@ -338,13 +323,10 @@ export function AdminNavShell({
               className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-emerald-100/85 hover:bg-white/10 hover:text-white"
             >
               <UserCircle className="w-3.5 h-3.5 text-[#e7cf96]" />
-              Hồ sơ Cá nhân (`/my-profile`)
+              Hồ sơ Cá nhân
             </Link>
           )}
-          <div className="pt-1 flex items-center justify-between px-2">
-            <span className="text-[11px] font-mono text-emerald-200/65 flex items-center gap-1">
-              <Target className="w-3 h-3" /> Trần: CD Master
-            </span>
+          <div className="pt-1 flex items-center justify-end px-2">
             <div className="bg-white/95 rounded-lg">
               <LogoutButton />
             </div>
@@ -392,6 +374,11 @@ export function AdminNavShell({
           </button>
         </div>
       </nav>
+      <GlobalCommandSearch
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        navItems={navItems}
+      />
     </div>
   );
 }

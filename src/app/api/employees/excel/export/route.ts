@@ -18,8 +18,21 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const teamId = searchParams.get("teamId") || undefined;
+  const idsParam = searchParams.get("ids") || "";
+  const selectedIdSet = idsParam
+    ? new Set(
+        idsParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    : null;
+
   const repo = getDataRepository();
-  const employees = await repo.listEmployeesForUser(session, { teamId });
+  const visibleEmployees = await repo.listEmployeesForUser(session, { teamId });
+  const employees = selectedIdSet
+    ? visibleEmployees.filter((e) => selectedIdSet.has(e.id))
+    : visibleEmployees;
 
   const includePii = hasPermission(session, "employee_pii:read");
   const includeTotalScore = hasPermission(
@@ -42,8 +55,11 @@ export async function GET(request: Request) {
       includePii,
       includeTotalScore,
       teamFilter: teamId ?? "all",
+      selectedIdsCount: selectedIdSet ? selectedIdSet.size : null,
     },
-    reason: "Xuất danh sách nhân sự ra file Excel (.xlsx)",
+    reason: selectedIdSet
+      ? `Xuất danh sách ${employees.length} nhân sự đã chọn ra file Excel (.xlsx)`
+      : "Xuất danh sách nhân sự ra file Excel (.xlsx)",
   });
 
   return new NextResponse(new Uint8Array(buffer), {

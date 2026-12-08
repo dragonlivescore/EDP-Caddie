@@ -24,10 +24,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "GOM",
     defaultPath: "/admin",
     badgeColor: "bg-[#7c2d12] text-amber-100",
-    scopeNote:
-      "Trưởng bộ phận Điều hành Golf (Trần Thị Miên) — Theo dõi, giám sát & đồng phê duyệt cùng CD Master",
-    canSeeTotalScoreNote:
-      "Theo dõi & điều chỉnh toàn bộ 200 CD, PII, Phạt/Nghỉ/Đổi ca, điểm tổng & 9-Box cùng CD Master",
+    scopeNote: "Điều hành & phê duyệt cấp bộ phận",
+    canSeeTotalScoreNote: "Toàn bộ phận Caddie",
   },
   caddy_master: {
     code: "caddy_master",
@@ -35,10 +33,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "CD Master",
     defaultPath: "/admin",
     badgeColor: "bg-emerald-900 text-amber-200",
-    scopeNote:
-      "Trưởng bộ phận Caddie (Nguyễn Hoài Nam) — Toàn quyền quản trị toàn bộ phận (ngang GOM), kiêm HR 200 CD & 9-Box",
-    canSeeTotalScoreNote:
-      "Toàn quyền HR, tài khoản, Phạt/Nghỉ/Đổi ca, xem toàn bộ điểm tổng, chốt kỳ & mở khóa kỳ (ngang GOM)",
+    scopeNote: "Quản trị toàn bộ phận Caddie",
+    canSeeTotalScoreNote: "Toàn bộ phận Caddie",
   },
   caddy_supervisor: {
     code: "caddy_supervisor",
@@ -46,10 +42,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "Tổ trưởng",
     defaultPath: "/admin",
     badgeColor: "bg-emerald-700 text-white",
-    scopeNote:
-      "Kiêm tác vụ HR cấp tổ — Phạm vi riêng Tổ phụ trách (Tổ 1 / 2 / 3 / 4) & đánh dấu Phạt/Nghỉ/Đổi ca tổ mình",
-    canSeeTotalScoreNote:
-      "Quản lý hồ sơ, đánh dấu Phạt/Nghỉ/Đổi ca & xem điểm tổng của riêng Tổ mình",
+    scopeNote: "Quản lý & đánh giá Tổ phụ trách",
+    canSeeTotalScoreNote: "Phạm vi Tổ phụ trách",
   },
   caddy_assistant: {
     code: "caddy_assistant",
@@ -57,10 +51,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "Assistant",
     defaultPath: "/admin",
     badgeColor: "bg-amber-700 text-white",
-    scopeNote:
-      "Đội hỗ trợ vận hành — Đánh dấu nhanh Xin nghỉ, Xin đổi ca & Ghi nhận Phạt cho toàn bộ CD",
-    canSeeTotalScoreNote:
-      "Đánh dấu, xem thống kê Phạt/Nghỉ/Đổi ca & xem đầy đủ sao/điểm đánh giá CD (ẩn PII nhạy cảm & 9-Box)",
+    scopeNote: "Hỗ trợ điều phối & ghi nhận vận hành",
+    canSeeTotalScoreNote: "Toàn bộ phận Caddie",
   },
   caddy_trainer: {
     code: "caddy_trainer",
@@ -68,10 +60,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "Trainer",
     defaultPath: "/admin",
     badgeColor: "bg-teal-700 text-white",
-    scopeNote:
-      "Đội đào tạo — Đánh giá chuyên môn, mở khóa tiêu chí CD mới theo đào tạo & xem đầy đủ sao/điểm",
-    canSeeTotalScoreNote:
-      "Chấm chuyên môn, đánh giá CD mới theo tiến độ đào tạo & xem đầy đủ sao/điểm CD (ẩn PII nhạy cảm & 9-Box)",
+    scopeNote: "Đào tạo & đánh giá chuyên môn",
+    canSeeTotalScoreNote: "Toàn bộ phận Caddie",
   },
   system_admin: {
     code: "system_admin",
@@ -79,9 +69,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "Admin",
     defaultPath: "/admin",
     badgeColor: "bg-slate-900 text-white",
-    scopeNote: "Quản trị tài khoản, phân quyền 7 vai trò, cấu hình hệ thống & Audit Log",
-    canSeeTotalScoreNote:
-      "Quản trị kỹ thuật, dữ liệu hệ thống & xem danh sách sao/điểm tổng hợp",
+    scopeNote: "Quản trị tài khoản & hệ thống",
+    canSeeTotalScoreNote: "Quản trị kỹ thuật",
   },
   caddy_employee: {
     code: "caddy_employee",
@@ -89,10 +78,8 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     shortLabel: "CD",
     defaultPath: "/my-profile",
     badgeColor: "bg-stone-700 text-white",
-    scopeNote:
-      "Hồ sơ cá nhân theo Mã số CD — Xem lịch sử công tác, thống kê Phạt/Nghỉ/Đổi ca & kết quả của chính mình",
-    canSeeTotalScoreNote:
-      "Chỉ xem dữ liệu & kết quả công bố của riêng mình tại /my-profile",
+    scopeNote: "Hồ sơ & phát triển cá nhân",
+    canSeeTotalScoreNote: "Phạm vi cá nhân",
   },
 };
 

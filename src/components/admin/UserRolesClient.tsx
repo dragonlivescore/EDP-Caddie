@@ -58,7 +58,7 @@ export function UserRolesClient({
   async function handleResetSandbox() {
     if (
       !confirm(
-        "Khôi phục toàn bộ dữ liệu Sandbox v3.0 về 200 CD mẫu + dữ liệu Phạt/Nghỉ/Đổi ca ban đầu?"
+        "Khôi phục toàn bộ dữ liệu mẫu về 200 CD + dữ liệu Phạt/Nghỉ/Đổi ca ban đầu?"
       )
     ) {
       return;
@@ -69,7 +69,7 @@ export function UserRolesClient({
       if (res.ok) {
         setMsg({
           type: "ok",
-          text: "Đã khôi phục thành công bộ dữ liệu mẫu v3.0.",
+          text: "Đã khôi phục thành công bộ dữ liệu mẫu.",
         });
         router.refresh();
       }
@@ -104,7 +104,7 @@ export function UserRolesClient({
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
             <Shield className="w-4 h-4 text-[#0f4c3a]" />
-            Ma trận 7 Vai trò v3.0 (Hợp nhất HR · Bổ sung GOM)
+            Ma trận Phân quyền 7 Vai trò
           </h2>
           {canManage && isSandboxMode && (
             <button
@@ -114,7 +114,7 @@ export function UserRolesClient({
               className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Khôi phục dữ liệu mẫu v3.0
+              Khôi phục dữ liệu mẫu
             </button>
           )}
         </div>

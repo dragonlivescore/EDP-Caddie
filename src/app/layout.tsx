@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
+import { ServiceWorkerRegistrar } from "@/components/layout/ServiceWorkerRegistrar";
 import "./globals.css";
 
 const beVietnam = Be_Vietnam_Pro({
@@ -42,6 +43,7 @@ export default function RootLayout({
   return (
     <html lang="vi" className={`${beVietnam.variable} ${jetbrainsMono.variable}`}>
       <body className="min-h-screen bg-[#f7f8f5] text-[#13221d] antialiased">
+        <ServiceWorkerRegistrar />
         {children}
       </body>
     </html>

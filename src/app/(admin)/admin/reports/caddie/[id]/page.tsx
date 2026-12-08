@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowLeft, Download, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
+import { formatCompetencyGroupLabel } from "@/lib/assessments/scoring";
 import { getTalentRepository } from "@/lib/talent/provider";
 import { formatDateVi, formatExperienceLabel } from "@/lib/utils";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
@@ -154,7 +155,7 @@ export default async function CaddieReportPrintPage({
                     return (
                       <tr key={g.groupId}>
                         <td className="px-3 py-2 text-[#13221d] font-medium">
-                          {g.groupCode} — {g.groupName}
+                          {formatCompetencyGroupLabel(g.groupCode)} — {g.groupName}
                         </td>
                         <td className="px-3 py-2 text-right font-mono text-[#54665f]">
                           {g.weightPercent}%

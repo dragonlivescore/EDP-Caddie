@@ -165,17 +165,10 @@ export function LoginClient({
 
             <div className="mt-6 pt-5 border-t border-[#e3e8e2] text-xs text-[#54665f] space-y-1.5">
               <p className="font-semibold text-[#13221d]">
-                Cơ cấu phân quyền v3.0 (Hợp nhất HR):
+                Cổng đăng nhập thống nhất Dragon Golf Links
               </p>
               <p>
-                • <strong>GOM (Trần Thị Miên)</strong> &amp;{" "}
-                <strong>CD Master (Nguyễn Hoài Nam)</strong>: Toàn quyền 200 CD, PII, Phạt/Nghỉ/Đổi ca &amp; 9-Box.
-              </p>
-              <p>
-                • <strong>Tổ trưởng Tổ 1–4</strong>: Quản lý hồ sơ &amp; đánh dấu Phạt/Nghỉ/Đổi ca tổ mình.
-              </p>
-              <p>
-                • <strong>Assistant</strong>: Đánh dấu Phạt/Nghỉ/Đổi ca toàn bộ phận (ẩn điểm tổng &amp; PII).
+                Ban điều hành &amp; Tổ trưởng sử dụng tài khoản quản trị; Caddie đăng nhập trực tiếp bằng Mã số CD và mật khẩu cá nhân.
               </p>
             </div>
             </div>
@@ -187,7 +180,9 @@ export function LoginClient({
               <div>
                 <h2 className="text-base font-bold text-[#13221d] flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
-                  Tài khoản Kiểm thử 7 Vai trò (Sandbox v3.0)
+                  {isSupabaseLive
+                    ? "Đăng nhập Tài khoản Nội bộ"
+                    : "Tài khoản Demo theo Vai trò"}
                 </h2>
                 <p className="text-xs text-[#54665f] mt-0.5">
                   {isSupabaseLive
@@ -225,11 +220,7 @@ export function LoginClient({
                         </span>
                         {acc.cdCode ? (
                           <CdCodeBadge code={acc.cdCode} size="sm" />
-                        ) : (
-                          <span className="text-[11px] font-mono text-[#54665f] group-hover:text-[#0f4c3a]">
-                            {meta.defaultPath}
-                          </span>
-                        )}
+                        ) : null}
                       </div>
                       <p className="text-sm font-semibold text-[#13221d] truncate">
                         {acc.fullName}

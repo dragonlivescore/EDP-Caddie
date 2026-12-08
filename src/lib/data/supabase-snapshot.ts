@@ -19,6 +19,7 @@ import {
   rowToPenaltySupplement,
   rowToPosition,
   rowToPrivateDetails,
+  rowToProfileChangeRequest,
   rowToReportingLine,
   rowToTeam,
   rowToUserAccount,
@@ -39,6 +40,7 @@ import {
   rowToPotentialAssessment,
   rowToSuccessionPlan,
 } from "@/lib/talent/supabase-mappers";
+import { rowToNotification } from "@/lib/notifications/supabase-mappers";
 import type { SandboxDatabase } from "./seed-200";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import type { PenaltySupplement } from "@/types/domain";
@@ -56,6 +58,8 @@ export interface CoreSnapshotScope {
   assessments?: boolean;
   idp?: boolean;
   talent?: boolean;
+  notifications?: boolean;
+  profileChangeRequests?: boolean;
 }
 
 export function formatSupabaseError(context: string, err: { message: string; code?: string }): Error {
@@ -171,6 +175,8 @@ export async function loadSnapshotFromSupabase(
     nineBoxRows,
     nineBoxLogRows,
     successionRows,
+    notificationRows,
+    profileChangeRequestRows,
   ] = await Promise.all([
     scope.org
       ? selectAllRows(client, "departments", { orderBy: { column: "code", ascending: true } })
@@ -326,6 +332,16 @@ export async function loadSnapshotFromSupabase(
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
+    scope.notifications
+      ? selectAllRows(client, "notifications", {
+          orderBy: { column: "created_at", ascending: false },
+        })
+      : Promise.resolve([]),
+    scope.profileChangeRequests
+      ? selectAllRows(client, "profile_change_requests", {
+          orderBy: { column: "created_at", ascending: false },
+        })
+      : Promise.resolve([]),
   ]);
 
   db.departments = deptRows.map(rowToDepartment);
@@ -415,6 +431,16 @@ export async function loadSnapshotFromSupabase(
     db.nineBoxPlacements = nineBoxRows.map(rowToNineBoxPlacement);
     db.nineBoxAuditLogs = nineBoxLogRows.map(rowToNineBoxAuditLog);
     db.successionPlans = successionRows.map(rowToSuccessionPlan);
+  }
+
+  if (scope.notifications) {
+    db.notifications = notificationRows.map(rowToNotification);
+  }
+
+  if (scope.profileChangeRequests) {
+    db.profileChangeRequests = profileChangeRequestRows.map(
+      rowToProfileChangeRequest
+    );
   }
 
   return db;

@@ -11,6 +11,7 @@ const RecordAttendanceSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày đánh dấu không hợp lệ (YYYY-MM-DD)"),
   swapPartnerEmployeeId: z.string().nullable().optional(),
   note: z.string().max(300).nullable().optional(),
+  clientRequestId: z.string().trim().min(4).max(100).nullable().optional(),
 });
 
 export async function POST(request: Request) {

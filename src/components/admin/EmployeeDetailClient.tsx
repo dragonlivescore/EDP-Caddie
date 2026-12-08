@@ -262,7 +262,7 @@ export function EmployeeDetailClient({
           { id: "work", label: "Hồ sơ công việc" },
           {
             id: "pii",
-            label: employee.canViewPii ? "Thông tin PII" : "PII (Khóa)",
+            label: employee.canViewPii ? "Thông tin Cá nhân" : "Thông tin Cá nhân (Khóa)",
           },
           { id: "history", label: `Quá trình công tác (${history.length})` },
           { id: "reporting", label: `Tuyến báo cáo (${reportingLines.length})` },
@@ -496,12 +496,10 @@ export function EmployeeDetailClient({
             <div className="py-10 text-center space-y-2">
               <Lock className="w-8 h-8 text-stone-400 mx-auto" />
               <p className="font-semibold text-sm text-[#13221d]">
-                Thông tin PII nhạy cảm được bảo vệ bởi RBAC &amp; PostgreSQL RLS
+                Thông tin cá nhân được bảo mật
               </p>
               <p className="text-xs text-[#54665f] max-w-md mx-auto">
-                Chỉ <strong>GOM (Trần Thị Miên)</strong>,{" "}
-                <strong>Caddie Master (Nguyễn Hoài Nam)</strong> và{" "}
-                <strong>System Admin</strong> mới có quyền xem bảng `employee_private_details` (Ngày sinh, SĐT, CCCD, địa chỉ, ghi chú hành chính).
+                Chỉ GOM, Caddie Master và Quản trị viên hệ thống mới có quyền xem thông tin cá nhân nhạy cảm (Ngày sinh, SĐT, CCCD, địa chỉ).
               </p>
             </div>
           ) : (
@@ -509,7 +507,7 @@ export function EmployeeDetailClient({
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
                 <span>
-                  Dữ liệu PII tách biệt trong bảng `employee_private_details` (chức năng HR đã hợp nhất vào GOM &amp; Caddie Master).
+                  Thông tin liên hệ &amp; giấy tờ cá nhân được phân quyền bảo mật riêng biệt.
                 </span>
               </div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -608,7 +606,7 @@ export function EmployeeDetailClient({
                     className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0f4c3a] text-white font-semibold hover:bg-[#145a44] cursor-pointer"
                   >
                     <Save className="w-4 h-4" />
-                    Lưu thông tin PII
+                    Lưu thông tin cá nhân
                   </button>
                 </div>
               )}

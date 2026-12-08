@@ -1,6 +1,7 @@
 import type { AssessmentRepository } from "./interface";
 import {
   acknowledgeOrAppealAssignmentForUser,
+  bulkAssignEmployeesToCycleForUser,
   calibrateAssignmentForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
@@ -330,6 +331,40 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     return view;
+  }
+
+  async bulkAssignEmployeesToCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    employeeIds: string[]
+  ): Promise<{ added: number; skipped: number }> {
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+
+    const beforeAsgIds = new Set(
+      snapshot.assessmentAssignments.map((a) => a.id)
+    );
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const summary = runWithDbSnapshot(snapshot, () =>
+      bulkAssignEmployeesToCycleForUser(actor, cycleId, employeeIds)
+    );
+
+    const newAssignments = snapshot.assessmentAssignments.filter(
+      (a) => !beforeAsgIds.has(a.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+
+    await insertRows(
+      client,
+      "assessment_assignments",
+      newAssignments.map(assessmentAssignmentToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return summary;
   }
 
   async updateCycleStatusForUser(

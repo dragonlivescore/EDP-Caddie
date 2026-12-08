@@ -1,3 +1,4 @@
+import { formatCompetencyGroupShortCode } from "@/lib/assessments/scoring";
 import type { GroupScoreBreakdown } from "@/types/domain";
 
 export function CompetencyRadarSvg({
@@ -83,7 +84,7 @@ export function CompetencyRadarSvg({
               fontWeight="700"
               fill="#13221d"
             >
-              {g.groupCode} ({score !== null ? score.toFixed(1) : "—"})
+              {formatCompetencyGroupShortCode(g.groupCode)} ({score !== null ? score.toFixed(1) : "—"})
             </text>
           </g>
         );

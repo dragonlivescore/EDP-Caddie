@@ -21,7 +21,7 @@ export default async function AdminOpsPage() {
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-          Vận hành Nội bộ · Phase 2
+          Vận hành Bộ phận Caddie
         </p>
         <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
           Thống kê Phạt, Xin nghỉ &amp; Xin đổi ca

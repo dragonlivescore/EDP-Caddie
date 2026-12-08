@@ -403,3 +403,32 @@ export function scoreToQuarterStars(score: number | null): number | null {
 export function scoreToPublicStars(score: number | null): number | null {
   return scoreToQuarterStars(score);
 }
+
+export const COMPETENCY_GROUP_DISPLAY: Record<
+  string,
+  { shortCode: string; groupLabel: string; name: string }
+> = {
+  A: { shortCode: "N1", groupLabel: "Nhóm 1", name: "Chuyên môn, nghiệp vụ" },
+  B: { shortCode: "N2", groupLabel: "Nhóm 2", name: "Dịch vụ khách hàng" },
+  C: { shortCode: "N3", groupLabel: "Nhóm 3", name: "Ý thức, kỷ luật" },
+  E: { shortCode: "N4", groupLabel: "Nhóm 4", name: "Hỗ trợ & Đào tạo" },
+};
+
+export function formatCompetencyGroupShortCode(code: string | null | undefined): string {
+  if (!code) return "N1";
+  return COMPETENCY_GROUP_DISPLAY[code]?.shortCode ?? code;
+}
+
+export function formatCompetencyGroupLabel(code: string | null | undefined): string {
+  if (!code) return "Nhóm 1";
+  return COMPETENCY_GROUP_DISPLAY[code]?.groupLabel ?? `Nhóm ${code}`;
+}
+
+export function formatCriterionDisplayCode(code: string | null | undefined): string {
+  if (!code) return "";
+  const match = code.trim().match(/^([ABCE])(\d+)$/i);
+  if (!match) return code;
+  const prefixMap: Record<string, string> = { A: "1", B: "2", C: "3", E: "4" };
+  const mapped = prefixMap[match[1]!.toUpperCase()];
+  return mapped ? `${mapped}.${match[2]}` : code;
+}

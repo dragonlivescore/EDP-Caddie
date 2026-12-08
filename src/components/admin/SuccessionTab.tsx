@@ -135,7 +135,7 @@ export function SuccessionTab({
       >
         <p className="font-bold text-[#13221d] flex items-center gap-1.5">
           <UserPlus className="w-4 h-4 text-[#0f4c3a]" />
-          Đề cử ứng viên kế nhiệm (Trần lộ trình: Tổ trưởng → Caddie Master)
+          Đề cử ứng viên kế nhiệm (Tổ trưởng / Caddie Master)
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
           <select
@@ -146,7 +146,7 @@ export function SuccessionTab({
             className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white"
           >
             <option value="TEAM_LEADER">Tổ trưởng (T1–T4)</option>
-            <option value="CADDIE_MASTER">Caddie Master (Trần)</option>
+            <option value="CADDIE_MASTER">Caddie Master</option>
           </select>
 
           {targetPos !== "CADDIE_MASTER" && (

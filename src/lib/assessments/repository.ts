@@ -23,8 +23,6 @@ import {
 } from "@/lib/rbac/permissions";
 import { sortCdCodeAsc } from "@/lib/utils";
 import type {
-  AssessmentAppeal,
-  AssessmentApproval,
   AssessmentAssignment,
   AssessmentAssignmentDetail,
   AssessmentAssignmentListItem,
@@ -38,7 +36,6 @@ import type {
   AssessmentResponderType,
   AssessmentResponse,
   CalibrationOverview,
-  CalibrationRecord,
   CalibrationTeamSummary,
   CompetencyFramework,
   CycleUnlockLog,
@@ -46,6 +43,7 @@ import type {
   GroupScoreBreakdown,
   OpsReferenceSnapshot,
   SessionUser,
+  Team,
   TeamType,
   TrainingMilestoneCode,
 } from "@/types/domain";
@@ -696,67 +694,21 @@ export function createCycleForUser(
       : ["M1_ORIENTATION", "M2_GOLF_BASICS", "M3_CART_SAFETY", "M4_FIELD_PRACTICE"];
 
   for (const emp of targetEmployees) {
-    const team = emp.teamId ? teamMap.get(emp.teamId) : null;
-    const applicableGroups = getApplicableGroups(fw, team?.teamType ?? null);
-    let evaluatorEmployeeId: string | null = primaryLineMap.get(emp.id) ?? "emp-cm-1";
-    let evaluatorRoleType: AssessmentAssignment["evaluatorRoleType"] = "direct_supervisor";
-    if (cycleType === "new_caddie_onboarding") {
-      evaluatorEmployeeId =
-        trainerLineMap.get(emp.id) ?? primaryLineMap.get(emp.id) ?? "emp-tr-1";
-    } else if (primaryRelMap.get(emp.id) === "caddie_master") {
-      evaluatorEmployeeId = "emp-cm-1";
-      evaluatorRoleType = "caddie_master";
-    }
-
-    const emptyGroupScores = applicableGroups.map((g) => ({
-      groupId: g.id,
-      groupCode: g.code,
-      groupName: g.name,
-      weightPercent: g.weightPercent,
-      selfScore: null,
-      managerScore: null,
-      trainerScore: null,
-      scoredCriteriaCount: 0,
-      naCriteriaCount: 0,
-      totalCriteriaCount: g.criteria.filter((c) =>
-        isCriterionUnlocked(c, cycleType, initialMilestones)
-      ).length,
-    }));
-
-    db.assessmentAssignments.push({
-      id: crypto.randomUUID(),
-      cycleId,
-      employeeId: emp.id,
-      evaluatorEmployeeId,
-      trainerEmployeeId: trainerLineMap.get(emp.id) ?? null,
-      evaluatorRoleType,
-      status: "not_started",
-      selfTotalScore: null,
-      managerTotalScore: null,
-      calibratedTotalScore: null,
-      finalTotalScore: null,
-      groupScoresJson: emptyGroupScores,
-      opsSnapshotJson: null,
-      unlockedMilestones: [...initialMilestones],
-      milestoneHistory:
-        cycleType === "new_caddie_onboarding"
-          ? [
-              {
-                milestone: "M1_ORIENTATION",
-                unlockedAt: now,
-                unlockedBy: actor.id,
-                unlockedByName: actor.fullName,
-                note: "Mở khóa mặc định Chặng 1 khi bắt đầu đánh giá CD mới.",
-              },
-            ]
-          : [],
-      revisionNote: null,
-      selfSubmittedAt: null,
-      managerSubmittedAt: null,
-      acknowledgedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    db.assessmentAssignments.push(
+      buildAssignmentForEmployee({
+        actor,
+        cycleId,
+        cycleType,
+        fw,
+        emp,
+        teamMap,
+        primaryLineMap,
+        primaryRelMap,
+        trainerLineMap,
+        initialMilestones,
+        now,
+      })
+    );
   }
 
   db.assessmentCycles.unshift(cycle);
@@ -777,6 +729,214 @@ export function createCycleForUser(
   });
 
   return listCyclesForUser(actor).find((c) => c.id === cycleId)!;
+}
+
+function buildAssignmentForEmployee(params: {
+  actor: SessionUser;
+  cycleId: string;
+  cycleType: AssessmentCycleType;
+  fw: CompetencyFramework;
+  emp: Employee;
+  teamMap: Map<string, Team>;
+  primaryLineMap: Map<string, string>;
+  primaryRelMap: Map<string, string>;
+  trainerLineMap: Map<string, string>;
+  initialMilestones: TrainingMilestoneCode[];
+  now: string;
+}): AssessmentAssignment {
+  const {
+    actor,
+    cycleId,
+    cycleType,
+    fw,
+    emp,
+    teamMap,
+    primaryLineMap,
+    primaryRelMap,
+    trainerLineMap,
+    initialMilestones,
+    now,
+  } = params;
+  const team = emp.teamId ? teamMap.get(emp.teamId) : null;
+  const applicableGroups = getApplicableGroups(fw, team?.teamType ?? null);
+  let evaluatorEmployeeId: string | null = primaryLineMap.get(emp.id) ?? "emp-cm-1";
+  let evaluatorRoleType: AssessmentAssignment["evaluatorRoleType"] = "direct_supervisor";
+  if (cycleType === "new_caddie_onboarding") {
+    evaluatorEmployeeId =
+      trainerLineMap.get(emp.id) ?? primaryLineMap.get(emp.id) ?? "emp-tr-1";
+  } else if (primaryRelMap.get(emp.id) === "caddie_master") {
+    evaluatorEmployeeId = "emp-cm-1";
+    evaluatorRoleType = "caddie_master";
+  }
+
+  const emptyGroupScores = applicableGroups.map((g) => ({
+    groupId: g.id,
+    groupCode: g.code,
+    groupName: g.name,
+    weightPercent: g.weightPercent,
+    selfScore: null,
+    managerScore: null,
+    trainerScore: null,
+    scoredCriteriaCount: 0,
+    naCriteriaCount: 0,
+    totalCriteriaCount: g.criteria.filter((c) =>
+      isCriterionUnlocked(c, cycleType, initialMilestones)
+    ).length,
+  }));
+
+  return {
+    id: crypto.randomUUID(),
+    cycleId,
+    employeeId: emp.id,
+    evaluatorEmployeeId,
+    trainerEmployeeId: trainerLineMap.get(emp.id) ?? null,
+    evaluatorRoleType,
+    status: "not_started",
+    selfTotalScore: null,
+    managerTotalScore: null,
+    calibratedTotalScore: null,
+    finalTotalScore: null,
+    groupScoresJson: emptyGroupScores,
+    opsSnapshotJson: null,
+    unlockedMilestones: [...initialMilestones],
+    milestoneHistory:
+      cycleType === "new_caddie_onboarding"
+        ? [
+            {
+              milestone: "M1_ORIENTATION",
+              unlockedAt: now,
+              unlockedBy: actor.id,
+              unlockedByName: actor.fullName,
+              note: "Mở khóa mặc định Chặng 1 khi bắt đầu đánh giá CD mới.",
+            },
+          ]
+        : [],
+    revisionNote: null,
+    selfSubmittedAt: null,
+    managerSubmittedAt: null,
+    acknowledgedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function bulkAssignEmployeesToCycleForUser(
+  actor: SessionUser,
+  cycleId: string,
+  employeeIds: string[]
+): { added: number; skipped: number } {
+  const db = loadSandboxDb();
+  const cycle = db.assessmentCycles.find((c) => c.id === cycleId);
+  if (!cycle) {
+    throw new AssessmentValidationError("Không tìm thấy kỳ đánh giá.");
+  }
+  if (cycle.status === "locked") {
+    throw new AssessmentValidationError(
+      "Kỳ đánh giá đã khóa, không thể gán thêm nhân sự."
+    );
+  }
+
+  if (cycle.cycleType === "new_caddie_onboarding") {
+    if (!canManageNewCaddieAssessments(actor)) {
+      throw new Error("FORBIDDEN");
+    }
+  } else if (!canManageAssessmentCycles(actor)) {
+    throw new Error("FORBIDDEN");
+  }
+
+  const fw =
+    db.competencyFrameworks.find((f) => f.id === cycle.frameworkId) ??
+    db.competencyFrameworks[0];
+  if (!fw) {
+    throw new AssessmentValidationError("Không tìm thấy khung năng lực của kỳ.");
+  }
+
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const primaryLineMap = new Map<string, string>();
+  const primaryRelMap = new Map<string, string>();
+  const trainerLineMap = new Map<string, string>();
+
+  for (const rl of db.reportingLines) {
+    if (rl.effectiveTo !== null) continue;
+    if (rl.relationshipType === "assigned_trainer") {
+      trainerLineMap.set(rl.employeeId, rl.managerEmployeeId);
+    } else if (rl.isPrimary) {
+      primaryLineMap.set(rl.employeeId, rl.managerEmployeeId);
+      primaryRelMap.set(rl.employeeId, rl.relationshipType);
+    }
+  }
+
+  const existingEmployeeIds = new Set(
+    db.assessmentAssignments
+      .filter((a) => a.cycleId === cycleId)
+      .map((a) => a.employeeId)
+  );
+  const initialMilestones: TrainingMilestoneCode[] =
+    cycle.cycleType === "new_caddie_onboarding"
+      ? ["M1_ORIENTATION"]
+      : ["M1_ORIENTATION", "M2_GOLF_BASICS", "M3_CART_SAFETY", "M4_FIELD_PRACTICE"];
+  const now = new Date().toISOString();
+  const uniqueIds = Array.from(new Set(employeeIds.filter(Boolean)));
+
+  let added = 0;
+  let skipped = 0;
+
+  for (const empId of uniqueIds) {
+    const emp = db.employees.find((e) => e.id === empId);
+    if (
+      !emp ||
+      emp.employmentStatus === "resigned" ||
+      emp.positionId === "pos-gom" ||
+      emp.positionId === "pos-master" ||
+      existingEmployeeIds.has(empId)
+    ) {
+      skipped += 1;
+      continue;
+    }
+    if (
+      actor.primaryRole === "caddy_supervisor" &&
+      actor.roles.length === 1 &&
+      !isInUserTeamScope(actor, emp)
+    ) {
+      skipped += 1;
+      continue;
+    }
+
+    db.assessmentAssignments.push(
+      buildAssignmentForEmployee({
+        actor,
+        cycleId,
+        cycleType: cycle.cycleType,
+        fw,
+        emp,
+        teamMap,
+        primaryLineMap,
+        primaryRelMap,
+        trainerLineMap,
+        initialMilestones,
+        now,
+      })
+    );
+    existingEmployeeIds.add(empId);
+    added += 1;
+  }
+
+  if (added > 0) {
+    saveSandboxDb(db);
+    appendAuditLog({
+      actor,
+      action: "BULK_ASSIGN_CYCLE_EMPLOYEES",
+      entityType: "assessment_cycle",
+      entityId: cycleId,
+      newData: {
+        cycleCode: cycle.code,
+        added,
+        skipped,
+      },
+    });
+  }
+
+  return { added, skipped };
 }
 
 export function updateCycleStatusForUser(

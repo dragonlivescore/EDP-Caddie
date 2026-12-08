@@ -23,22 +23,20 @@ export default async function AdminAuditLogsPage({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#0f4c3a]">
-            Kiểm toán &amp; Truy vết Bất biến
+            Kiểm soát Hệ thống
           </p>
           <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5 flex items-center gap-2">
             <ScrollText className="w-6 h-6 text-[#0f4c3a]" />
-            Nhật ký Thao tác Hệ thống (Audit Log)
+            Nhật ký Thao tác Hệ thống
           </h1>
           <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-            Chỉ <strong>GOM (Trần Thị Miên)</strong>,{" "}
-            <strong>Caddie Master (Nguyễn Hoài Nam)</strong> và{" "}
-            <strong>System Admin</strong> được xem; bảng `audit_logs` khóa append-only (cấm sửa/xóa).
+            Lịch sử thao tác được lưu tự động và không thể chỉnh sửa hoặc xóa, phục vụ đối chiếu khi cần.
           </p>
         </div>
 
         <span className="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-50 text-emerald-900 border border-emerald-200 px-3 py-1.5 rounded-full self-start sm:self-center">
           <ShieldCheck className="w-3.5 h-3.5" />
-          Append-only · {logs.length} bản ghi
+          Đã lưu {logs.length} bản ghi
         </span>
       </div>
 
@@ -113,7 +111,7 @@ export default async function AdminAuditLogsPage({
                 <th className="px-4 py-3">Người thực hiện</th>
                 <th className="px-4 py-3">Hành động</th>
                 <th className="px-4 py-3">Đối tượng</th>
-                <th className="px-4 py-3">Lý do &amp; Thay đổi (JSON)</th>
+                <th className="px-4 py-3">Chi tiết &amp; Lý do</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#eef1ed]">

@@ -3,7 +3,7 @@
 
 > **Mục đích tài liệu:** Tập hợp (1) các hạng mục nền tảng bắt buộc trước khi mở rộng, (2) các đề xuất tính năng mới cho Phase 4–5, (3) lộ trình cập nhật cho 2–3 phase còn lại. Dùng làm đầu vào cho vòng phát triển kế tiếp (dự kiến giao cho Antigravity).
 
-**Trạng thái hiện tại:** Phase 0–3 ✅ · Phase 4 (IDP & Đào tạo) ⏳ · Phase 5 (Career Path, 9-Box, Báo cáo) ⏳ · Phase 6 (Kiểm thử & Pilot) ⏳ · Phase 7 (Cổng công khai & QR) ⏸️ tạm hoãn
+**Trạng thái hiện tại:** Phase 0–3 ✅ · Phase 4.0 ✅ · Phase 4 (IDP & Đào tạo) ✅ · Phase 5 (Career Path, 9-Box, Báo cáo) ✅ · Phase 5.5 (Trải nghiệm điều hành, Notifications, `⌘K`, Bulk Actions & Refactor) ✅ · Phase 6 (Kiểm thử & Pilot) ⏳ · Phase 7 (Cổng công khai & QR) ⏸️ tạm hoãn
 **Kiểm chứng kỹ thuật tại thời điểm đánh giá:** `typecheck` pass · 12/12 unit tests pass · chưa có CI · `npm audit` 4 lỗ hổng (3 high, 1 moderate).
 
 ---
@@ -87,11 +87,11 @@
 
 | Giai đoạn | Trạng thái | Phạm vi |
 |---|---|---|
-| **Phase 4.0 — Nền tảng Production (MỚI, chèn trước IDP)** | ⏳ Kế tiếp | P4.0-1 Cầu nối Supabase data layer · P4.0-2 GitHub Actions CI · P4.0-3 Vá bảo mật (zod, xlsx, secret guard, rate-limit) · P4.0-4 Gate API public · P4.0-5 README + backup sandbox |
-| **Phase 4 — IDP & Đào tạo** | ⏳ | A1 IDP tự sinh từ gap · A2 Mentor assignment · A3 Cảnh báo quá hạn mobile · A4 Kho khóa học + Pre/Post test · A5 Kéo kết quả đào tạo vào kỳ đánh giá · C6 Onboarding checklist |
-| **Phase 5 — Career Path, 9-Box & Báo cáo** | ⏳ | B1 9-Box tương tác · B2 Career Path cá nhân hóa · B3 Succession Planning · B4 Báo cáo PDF · B5 Delta View |
-| **Phase 5.5 — Trải nghiệm điều hành (tuỳ chọn)** | 💡 Đề xuất mới | C1 Dashboard điều hành · C2 Notification Center · C3 Tìm kiếm toàn cục · C4 Bulk actions |
-| **Phase 6 — Kiểm thử & Pilot Nội bộ** | ⏳ | Mở rộng test theo đúng Master Test Plan (RLS matrix 7 vai trò, mobile 390×844, Excel round-trip) · C5 Offline Quick Mark · C7 Self-service CD · Pilot 1–2 tổ (15–30 CD) |
+| **Phase 4.0 — Nền tảng Production (MỚI, chèn trước IDP)** | ✅ Hoàn tất | P4.0-1 Cầu nối Supabase data layer · P4.0-2 GitHub Actions CI · P4.0-3 Vá bảo mật (zod, xlsx, secret guard, rate-limit) · P4.0-4 Gate API public · P4.0-5 README + backup sandbox |
+| **Phase 4 — IDP & Đào tạo** | ✅ Hoàn tất | A1 IDP tự sinh từ gap · A2 Mentor assignment · A3 Cảnh báo quá hạn mobile · A4 Kho khóa học + Pre/Post test · A5 Kéo kết quả đào tạo vào kỳ đánh giá · C6 Onboarding checklist |
+| **Phase 5 — Career Path, 9-Box & Báo cáo** | ✅ Hoàn tất | B1 9-Box tương tác · B2 Career Path cá nhân hóa · B3 Succession Planning · B4 Báo cáo PDF · B5 Delta View |
+| **Phase 5.5 — Trải nghiệm điều hành & Tối ưu UI** | ✅ Hoàn tất | C1 Dashboard điều hành · C2 Notification Center (`0008_notifications.sql`) · C3 Tìm kiếm toàn cục `⌘K` · C4 Bulk actions · Tách nhỏ 3 client component lớn |
+| **Phase 6 — Kiểm thử, Self-Service CD & Offline PWA** | ✅ Hoàn tất | Phủ test Master Test Plan (RLS/RBAC 7 vai trò, Self-Service SoD, Offline idempotency) · `C5` Service Worker & Offline Quick Mark · `C7` Self-service cập nhật hồ sơ (`0009_phase6_self_service_and_offline.sql`) · Chuẩn hóa giao diện & ký hiệu `Nhóm 1–4` (`N1–N4`) |
 | **Phase 7 — Cổng Công khai & QR** | ⏸️ Giữ nguyên hoãn | D1, D2 chỉ giữ architecture sẵn |
 
 ### Trình tự khuyến nghị khi thực hiện Phase 4.0

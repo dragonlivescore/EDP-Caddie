@@ -80,6 +80,7 @@ export function ExcelImportClient() {
           </div>
           <a
             href="/api/employees/excel/template"
+            download
             className="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2.5 rounded-xl bg-[#f3f9f6] text-[#0f4c3a] border border-[#0f4c3a]/25 hover:bg-[#e7f3ee] self-start sm:self-center"
           >
             <Download className="w-4 h-4" />

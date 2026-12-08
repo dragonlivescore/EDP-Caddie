@@ -73,10 +73,10 @@ export function createDefaultFrameworkV1(): CompetencyFramework {
   return {
     id: fwId,
     code: "CD_FRAMEWORK_V2",
-    name: "Khung Năng lực Dragon Golf Links (A/B/C + E Hỗ trợ & Trainer)",
+    name: "Khung Năng lực Dragon Golf Links",
     versionLabel: "v2.0",
     description:
-      "Nhóm A (Chuyên môn, nghiệp vụ 40%), Nhóm B (Dịch vụ khách hàng 35%), Nhóm C (Ý thức, kỷ luật 25% — Nghỉ/Đổi ca là tiêu chí phụ). Nhóm E (20%) chỉ áp dụng cho Đội Assistant & Đội Trainer.",
+      "Nhóm 1 (Chuyên môn, nghiệp vụ 40%), Nhóm 2 (Dịch vụ khách hàng 35%), Nhóm 3 (Ý thức, kỷ luật 25%). Nhóm 4 (20%) áp dụng bổ sung cho Đội Assistant & Đội Trainer.",
     isActive: true,
     isLocked: false,
     createdBy: "usr-master",

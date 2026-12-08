@@ -12,6 +12,7 @@ import {
   canViewTotalScore,
   canVoidOpsRecord,
   canWriteOpsForEmployee,
+  getPermissionScope,
   hasPermission,
   sanitizePrivateDetailsForUser,
 } from "@/lib/rbac/permissions";
@@ -36,7 +37,6 @@ import type {
   Employee,
   EmployeeHistoryEvent,
   EmployeeOpsQuickSnapshot,
-  EmployeePrivateDetails,
   EmployeeViewModel,
   EmploymentStatus,
   HistoryEventType,
@@ -52,6 +52,10 @@ import type {
   PenaltyRecordView,
   PenaltySupplement,
   Position,
+  ProfileChangeRequest,
+  ProfileChangeRequestStatus,
+  ProfileChangeRequestView,
+  ProfileSelfUpdatePayload,
   PublicCaddieCard,
   ReportingLine,
   RoleCode,
@@ -59,6 +63,7 @@ import type {
   Team,
   UserAccount,
 } from "@/types/domain";
+import { createNotificationInDb } from "@/lib/notifications/repository";
 import {
   DEFAULT_ALERT_THRESHOLDS,
   DEMO_PASSWORD,
@@ -111,6 +116,8 @@ export function createEmptySandboxDatabase(): SandboxDatabase {
     nineBoxPlacements: [],
     nineBoxAuditLogs: [],
     successionPlans: [],
+    notifications: [],
+    profileChangeRequests: [],
   };
 }
 
@@ -149,7 +156,9 @@ function loadDb(): SandboxDatabase {
         Array.isArray(parsed.onboardingChecklists) &&
         Array.isArray(parsed.potentialAssessments) &&
         Array.isArray(parsed.nineBoxPlacements) &&
-        Array.isArray(parsed.successionPlans)
+        Array.isArray(parsed.successionPlans) &&
+        Array.isArray(parsed.notifications) &&
+        Array.isArray(parsed.profileChangeRequests)
       ) {
         globalStore.__edpSandboxDb = parsed;
         return parsed;
@@ -1180,6 +1189,7 @@ export function recordPenaltyForUser(
     penaltyDays?: number;
     customHandling?: string | null;
     notes?: string | null;
+    clientRequestId?: string | null;
   }
 ): PenaltyRecordView {
   const db = loadDb();
@@ -1190,6 +1200,19 @@ export function recordPenaltyForUser(
       "Bạn không có quyền ghi nhận phạt cho CD này (chỉ Tổ trưởng đúng tổ, Caddie Assistant, CD Master hoặc GOM)."
     );
   }
+
+  const normalizedClientRequestId = input.clientRequestId?.trim() || null;
+  if (normalizedClientRequestId) {
+    const existing = db.penaltyRecords.find(
+      (p) =>
+        p.clientRequestId === normalizedClientRequestId &&
+        p.employeeId === emp.id
+    );
+    if (existing) {
+      return toPenaltyView(db, user, existing);
+    }
+  }
+
   const content = input.violationContent.trim();
   if (content.length < 3) {
     throw new Error("Nội dung lỗi tối thiểu 3 ký tự.");
@@ -1225,6 +1248,7 @@ export function recordPenaltyForUser(
     voidReason: null,
     voidedBy: null,
     voidedAt: null,
+    clientRequestId: normalizedClientRequestId,
     createdAt: now,
     updatedAt: now,
   };
@@ -1340,6 +1364,7 @@ export function recordAttendanceMarkForUser(
     markDate: string;
     swapPartnerEmployeeId?: string | null;
     note?: string | null;
+    clientRequestId?: string | null;
   }
 ): AttendanceMarkView {
   const db = loadDb();
@@ -1349,6 +1374,18 @@ export function recordAttendanceMarkForUser(
     throw new Error(
       "Bạn không có quyền đánh dấu xin nghỉ / đổi ca cho CD này."
     );
+  }
+
+  const normalizedClientRequestId = input.clientRequestId?.trim() || null;
+  if (normalizedClientRequestId) {
+    const existing = db.attendanceMarks.find(
+      (m) =>
+        m.clientRequestId === normalizedClientRequestId &&
+        m.employeeId === emp.id
+    );
+    if (existing) {
+      return toAttendanceMarkView(db, user, existing);
+    }
   }
 
   let partnerEmp: Employee | null = null;
@@ -1382,6 +1419,7 @@ export function recordAttendanceMarkForUser(
     voidReason: null,
     voidedBy: null,
     voidedAt: null,
+    clientRequestId: normalizedClientRequestId,
     createdAt: now,
   };
 
@@ -1864,6 +1902,58 @@ export function bulkImportEmployeesForUser(
   return { inserted, updated };
 }
 
+export function bulkTransferEmployeesForUser(
+  user: SessionUser,
+  input: { employeeIds: string[]; targetTeamId: string; reason: string }
+): { transferred: number; skipped: number } {
+  if (getPermissionScope(user, "employees:write") !== "all") {
+    throw new Error("Bạn không có quyền chuyển tổ hàng loạt.");
+  }
+
+  const reason = input.reason.trim();
+  if (reason.length < 3) {
+    throw new Error("Vui lòng nhập lý do chuyển tổ tối thiểu 3 ký tự.");
+  }
+
+  const db = loadDb();
+  const targetTeam = db.teams.find((t) => t.id === input.targetTeamId);
+  if (!targetTeam) {
+    throw new Error("Tổ / Đội đích không tồn tại.");
+  }
+
+  const uniqueIds = Array.from(new Set(input.employeeIds.filter(Boolean)));
+  let transferred = 0;
+  let skipped = 0;
+
+  for (const empId of uniqueIds) {
+    const emp = db.employees.find((e) => e.id === empId);
+    if (!emp || emp.teamId === targetTeam.id) {
+      skipped += 1;
+      continue;
+    }
+    updateEmployeeForUser(user, empId, { teamId: targetTeam.id }, reason);
+    transferred += 1;
+  }
+
+  appendAuditLog({
+    actor: user,
+    action: "BULK_TRANSFER_EMPLOYEES",
+    entityType: "employee",
+    entityId: "bulk",
+    oldData: null,
+    newData: {
+      targetTeamId: targetTeam.id,
+      targetTeamName: targetTeam.name,
+      transferred,
+      skipped,
+      employeeIds: uniqueIds,
+    },
+    reason,
+  });
+
+  return { transferred, skipped };
+}
+
 // =============================================================================
 // User & Role Management + Audit Logs
 // =============================================================================
@@ -2022,6 +2112,14 @@ export function getAdminDashboardStats(user: SessionUser) {
     .slice(0, 6);
 
   const db = loadDb();
+  const pendingPenaltySupplementsCount = db.penaltyRecords.filter((p) => {
+    if (p.isVoided || p.penaltyMode !== "custom" || (p.supplements?.length ?? 0) > 0) {
+      return false;
+    }
+    const emp = db.employees.find((e) => e.id === p.employeeId);
+    return emp ? canViewEmployee(user, emp) : false;
+  }).length;
+
   return {
     totalVisibleEmployees: employees.length,
     totalVisibleCaddies: caddies.length,
@@ -2039,6 +2137,8 @@ export function getAdminDashboardStats(user: SessionUser) {
       todayLeaves,
       todaySwaps,
     },
+    opsMonthlyTrend: opsStats.monthlyTrend,
+    pendingPenaltySupplementsCount,
     topAlertCaddies,
     recentAuditCount: hasPermission(user, "audit_logs:read") ? db.auditLogs.length : null,
   };
@@ -2046,4 +2146,405 @@ export function getAdminDashboardStats(user: SessionUser) {
 
 export function getRawEmployeesSnapshotForValidation(): Employee[] {
   return loadDb().employees;
+}
+
+// =============================================================================
+// C7: Self-Service Yêu cầu Cập nhật Thông tin Cá nhân
+// =============================================================================
+
+export function canReviewProfileChangeRequest(
+  user: SessionUser,
+  employee: Pick<Employee, "id" | "teamId">,
+  requestedBy: string
+): boolean {
+  if (requestedBy === user.id) return false;
+  if (user.employeeId && user.employeeId === employee.id) return false;
+  return canEditEmployee(user, employee);
+}
+
+function toProfileChangeRequestView(
+  db: SandboxDatabase,
+  user: SessionUser,
+  req: ProfileChangeRequest
+): ProfileChangeRequestView {
+  const emp = db.employees.find((e) => e.id === req.employeeId) ?? null;
+  const team = emp?.teamId
+    ? db.teams.find((t) => t.id === emp.teamId) ?? null
+    : null;
+  const requester = db.users.find((u) => u.id === req.requestedBy) ?? null;
+  return {
+    ...req,
+    cdCode: emp?.cdCode ?? null,
+    employeeCode: emp?.employeeCode ?? "",
+    employeeName: emp?.fullName ?? "Nhân viên",
+    teamId: emp?.teamId ?? null,
+    teamName: team?.name ?? null,
+    requestedByName: requester?.fullName ?? emp?.fullName ?? "Nhân viên",
+    canReview:
+      req.status === "pending" &&
+      Boolean(emp) &&
+      canReviewProfileChangeRequest(
+        user,
+        emp ?? { id: req.employeeId, teamId: null },
+        req.requestedBy
+      ),
+  };
+}
+
+function sanitizeSelfUpdateFields(
+  input: ProfileSelfUpdatePayload
+): ProfileSelfUpdatePayload {
+  const cleaned: ProfileSelfUpdatePayload = {};
+  if (input.phone !== undefined) {
+    cleaned.phone = input.phone?.trim() || null;
+  }
+  if (input.personalEmail !== undefined) {
+    cleaned.personalEmail = input.personalEmail?.trim() || null;
+  }
+  if (input.address !== undefined) {
+    cleaned.address = input.address?.trim() || null;
+  }
+  if (input.emergencyContactName !== undefined) {
+    cleaned.emergencyContactName = input.emergencyContactName?.trim() || null;
+  }
+  if (input.emergencyContactPhone !== undefined) {
+    cleaned.emergencyContactPhone = input.emergencyContactPhone?.trim() || null;
+  }
+  if (input.educationLevel !== undefined) {
+    cleaned.educationLevel = input.educationLevel?.trim() || null;
+  }
+  if (input.personalityTags !== undefined) {
+    const tags = Array.isArray(input.personalityTags)
+      ? input.personalityTags
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+    cleaned.personalityTags = tags;
+  }
+  return cleaned;
+}
+
+export function listProfileChangeRequestsForUser(
+  user: SessionUser,
+  filters?: { status?: ProfileChangeRequestStatus | "all"; employeeId?: string }
+): ProfileChangeRequestView[] {
+  const db = loadDb();
+  const requests = Array.isArray(db.profileChangeRequests)
+    ? db.profileChangeRequests
+    : [];
+
+  return requests
+    .filter((req) => {
+      if (filters?.status && filters.status !== "all" && req.status !== filters.status) {
+        return false;
+      }
+      if (filters?.employeeId && req.employeeId !== filters.employeeId) {
+        return false;
+      }
+      if (
+        req.requestedBy === user.id ||
+        (user.employeeId && req.employeeId === user.employeeId)
+      ) {
+        return true;
+      }
+      const emp = db.employees.find((e) => e.id === req.employeeId);
+      if (!emp) return false;
+      return canEditEmployee(user, emp);
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((req) => toProfileChangeRequestView(db, user, req));
+}
+
+export function submitProfileChangeRequestForUser(
+  user: SessionUser,
+  input: {
+    requestedFields: ProfileSelfUpdatePayload;
+    note?: string | null;
+  }
+): ProfileChangeRequestView {
+  if (!user.employeeId) {
+    throw new Error("Tài khoản chưa liên kết với hồ sơ nhân viên CD.");
+  }
+  const db = loadDb();
+  if (!Array.isArray(db.profileChangeRequests)) {
+    db.profileChangeRequests = [];
+  }
+
+  const emp = db.employees.find((e) => e.id === user.employeeId);
+  if (!emp) throw new Error("Không tìm thấy hồ sơ nhân viên của bạn.");
+
+  const pendingForEmp = db.profileChangeRequests.filter(
+    (r) => r.employeeId === emp.id && r.status === "pending"
+  );
+  if (pendingForEmp.length >= 3) {
+    throw new Error(
+      "Bạn đang có 3 yêu cầu chờ duyệt. Vui lòng đợi quản lý xử lý trước khi gửi thêm."
+    );
+  }
+
+  const sanitized = sanitizeSelfUpdateFields(input.requestedFields);
+  const keys = Object.keys(sanitized) as Array<keyof ProfileSelfUpdatePayload>;
+  if (keys.length === 0) {
+    throw new Error("Vui lòng nhập ít nhất 1 thông tin cần cập nhật.");
+  }
+
+  const pii = db.privateDetails.find((p) => p.employeeId === emp.id) ?? null;
+  const previousFields: ProfileSelfUpdatePayload = {};
+  const changedFields: ProfileSelfUpdatePayload = {};
+
+  for (const key of keys) {
+    if (key === "phone") {
+      const prev = pii?.phone ?? null;
+      if ((sanitized.phone ?? null) !== prev) {
+        previousFields.phone = prev;
+        changedFields.phone = sanitized.phone ?? null;
+      }
+    } else if (key === "personalEmail") {
+      const prev = pii?.personalEmail ?? null;
+      if ((sanitized.personalEmail ?? null) !== prev) {
+        previousFields.personalEmail = prev;
+        changedFields.personalEmail = sanitized.personalEmail ?? null;
+      }
+    } else if (key === "address") {
+      const prev = pii?.address ?? null;
+      if ((sanitized.address ?? null) !== prev) {
+        previousFields.address = prev;
+        changedFields.address = sanitized.address ?? null;
+      }
+    } else if (key === "emergencyContactName") {
+      const prev = pii?.emergencyContactName ?? null;
+      if ((sanitized.emergencyContactName ?? null) !== prev) {
+        previousFields.emergencyContactName = prev;
+        changedFields.emergencyContactName = sanitized.emergencyContactName ?? null;
+      }
+    } else if (key === "emergencyContactPhone") {
+      const prev = pii?.emergencyContactPhone ?? null;
+      if ((sanitized.emergencyContactPhone ?? null) !== prev) {
+        previousFields.emergencyContactPhone = prev;
+        changedFields.emergencyContactPhone = sanitized.emergencyContactPhone ?? null;
+      }
+    } else if (key === "educationLevel") {
+      const prev = emp.educationLevel ?? null;
+      if ((sanitized.educationLevel ?? null) !== prev) {
+        previousFields.educationLevel = prev;
+        changedFields.educationLevel = sanitized.educationLevel ?? null;
+      }
+    } else if (key === "personalityTags") {
+      const prev = emp.personalityTags ?? [];
+      const next = sanitized.personalityTags ?? [];
+      if (JSON.stringify(prev) !== JSON.stringify(next)) {
+        previousFields.personalityTags = [...prev];
+        changedFields.personalityTags = [...next];
+      }
+    }
+  }
+
+  if (Object.keys(changedFields).length === 0) {
+    throw new Error("Không phát hiện thông tin thay đổi so với hồ sơ hiện tại.");
+  }
+
+  const now = new Date().toISOString();
+  const req: ProfileChangeRequest = {
+    id: crypto.randomUUID(),
+    employeeId: emp.id,
+    requestedBy: user.id,
+    requestedFields: changedFields,
+    previousFields,
+    note: input.note?.trim() || null,
+    status: "pending",
+    reviewedBy: null,
+    reviewedByName: null,
+    reviewedAt: null,
+    reviewNote: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.profileChangeRequests.unshift(req);
+
+  const cdLabel = emp.cdCode ? `CD ${emp.cdCode}` : emp.employeeCode;
+  for (const recipient of db.users) {
+    if (!recipient.isActive || recipient.id === user.id) continue;
+    const isTopAdmin =
+      recipient.roles.includes("gom") ||
+      recipient.roles.includes("caddy_master");
+    const isScopedSupervisor =
+      recipient.roles.includes("caddy_supervisor") &&
+      Boolean(emp.teamId && recipient.scopedTeamIds.includes(emp.teamId)) &&
+      recipient.employeeId !== emp.id;
+    if (!isTopAdmin && !isScopedSupervisor) continue;
+
+    createNotificationInDb(db, {
+      userId: recipient.id,
+      type: "system_alert",
+      severity: "info",
+      title: `Yêu cầu cập nhật hồ sơ: ${cdLabel}`,
+      message: `${emp.fullName} gửi đề nghị cập nhật thông tin cá nhân cần rà soát.`,
+      linkUrl: "/admin/employees",
+      entityType: "profile_change_request",
+      entityId: req.id,
+      dedupeKey: `profile_req_submit:${req.id}:${recipient.id}`,
+    });
+  }
+
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action: "SUBMIT_PROFILE_CHANGE_REQUEST",
+    entityType: "profile_change_request",
+    entityId: req.id,
+    oldData: previousFields as Record<string, unknown>,
+    newData: changedFields as Record<string, unknown>,
+    reason: req.note || `${cdLabel} đề nghị cập nhật thông tin cá nhân`,
+  });
+
+  return toProfileChangeRequestView(db, user, req);
+}
+
+export function reviewProfileChangeRequestForUser(
+  user: SessionUser,
+  requestId: string,
+  input: {
+    action: "approve" | "reject";
+    reviewNote?: string | null;
+  }
+): ProfileChangeRequestView {
+  const db = loadDb();
+  if (!Array.isArray(db.profileChangeRequests)) {
+    db.profileChangeRequests = [];
+  }
+
+  const req = db.profileChangeRequests.find((r) => r.id === requestId);
+  if (!req) {
+    throw new Error("Không tìm thấy yêu cầu cập nhật hồ sơ.");
+  }
+  if (req.status !== "pending") {
+    throw new Error("Yêu cầu này đã được xử lý trước đó.");
+  }
+
+  const emp = db.employees.find((e) => e.id === req.employeeId);
+  if (!emp) {
+    throw new Error("Không tìm thấy hồ sơ nhân viên của yêu cầu này.");
+  }
+
+  if (!canReviewProfileChangeRequest(user, emp, req.requestedBy)) {
+    throw new Error(
+      "Bạn không có quyền duyệt yêu cầu này (hoặc vi phạm nguyên tắc không tự duyệt hồ sơ bản thân)."
+    );
+  }
+
+  const reviewNote = input.reviewNote?.trim() || null;
+  if (input.action === "reject" && (!reviewNote || reviewNote.length < 3)) {
+    throw new Error("Vui lòng nhập lý do từ chối (tối thiểu 3 ký tự).");
+  }
+
+  const now = new Date().toISOString();
+  req.status = input.action === "approve" ? "approved" : "rejected";
+  req.reviewedBy = user.id;
+  req.reviewedByName = user.fullName;
+  req.reviewedAt = now;
+  req.reviewNote = reviewNote;
+  req.updatedAt = now;
+
+  if (input.action === "approve") {
+    const f = req.requestedFields;
+    const hasPiiChange =
+      f.phone !== undefined ||
+      f.personalEmail !== undefined ||
+      f.address !== undefined ||
+      f.emergencyContactName !== undefined ||
+      f.emergencyContactPhone !== undefined;
+
+    if (hasPiiChange) {
+      let pii = db.privateDetails.find((p) => p.employeeId === emp.id);
+      if (!pii) {
+        pii = {
+          employeeId: emp.id,
+          dateOfBirth: null,
+          gender: null,
+          phone: null,
+          personalEmail: null,
+          nationalIdMasked: null,
+          address: null,
+          emergencyContactName: null,
+          emergencyContactPhone: null,
+          adminNotes: null,
+          updatedBy: user.id,
+          updatedAt: now,
+        };
+        db.privateDetails.push(pii);
+      }
+      if (f.phone !== undefined) pii.phone = f.phone ?? null;
+      if (f.personalEmail !== undefined) {
+        pii.personalEmail = f.personalEmail ?? null;
+      }
+      if (f.address !== undefined) pii.address = f.address ?? null;
+      if (f.emergencyContactName !== undefined) {
+        pii.emergencyContactName = f.emergencyContactName ?? null;
+      }
+      if (f.emergencyContactPhone !== undefined) {
+        pii.emergencyContactPhone = f.emergencyContactPhone ?? null;
+      }
+      pii.updatedBy = user.id;
+      pii.updatedAt = now;
+    }
+
+    let empChanged = false;
+    if (f.educationLevel !== undefined) {
+      emp.educationLevel = f.educationLevel ?? null;
+      empChanged = true;
+    }
+    if (f.personalityTags !== undefined && Array.isArray(f.personalityTags)) {
+      emp.personalityTags = [...f.personalityTags];
+      empChanged = true;
+    }
+    if (empChanged) {
+      emp.updatedAt = now;
+    }
+  }
+
+  const cdLabel = emp.cdCode ? `CD ${emp.cdCode}` : emp.employeeCode;
+  createNotificationInDb(db, {
+    userId: req.requestedBy,
+    type: "system_alert",
+    severity: input.action === "approve" ? "info" : "warning",
+    title:
+      input.action === "approve"
+        ? "Yêu cầu cập nhật hồ sơ đã được duyệt"
+        : "Yêu cầu cập nhật hồ sơ bị từ chối",
+    message:
+      input.action === "approve"
+        ? `${user.fullName} đã phê duyệt cập nhật thông tin cá nhân cho ${cdLabel}.`
+        : `${user.fullName} đã từ chối yêu cầu: ${reviewNote ?? "Chưa đạt yêu cầu"}.`,
+    linkUrl: "/my-profile",
+    entityType: "profile_change_request",
+    entityId: req.id,
+    dedupeKey: `profile_req_review:${req.id}`,
+  });
+
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action:
+      input.action === "approve"
+        ? "APPROVE_PROFILE_CHANGE_REQUEST"
+        : "REJECT_PROFILE_CHANGE_REQUEST",
+    entityType: "profile_change_request",
+    entityId: req.id,
+    oldData: req.previousFields as Record<string, unknown>,
+    newData: {
+      status: req.status,
+      requestedFields: req.requestedFields,
+    },
+    reason:
+      reviewNote ||
+      (input.action === "approve"
+        ? `Phê duyệt yêu cầu tự cập nhật hồ sơ của ${cdLabel}`
+        : `Từ chối yêu cầu tự cập nhật hồ sơ của ${cdLabel}`),
+  });
+
+  return toProfileChangeRequestView(db, user, req);
 }

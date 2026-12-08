@@ -116,6 +116,8 @@ export interface AdminDashboardStats {
     todayLeaves: number;
     todaySwaps: number;
   };
+  opsMonthlyTrend: OpsStatisticsResult["monthlyTrend"];
+  pendingPenaltySupplementsCount: number;
   topAlertCaddies: OpsStatisticsResult["byCaddie"];
   recentAuditCount: number | null;
 }

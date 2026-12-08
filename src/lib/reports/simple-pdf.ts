@@ -2,6 +2,7 @@ import type {
   CaddieProfileReportData,
   ExecutiveReportData,
 } from "@/lib/talent/interface";
+import { formatCompetencyGroupShortCode } from "@/lib/assessments/scoring";
 import { NINE_BOX_DEFINITIONS } from "@/lib/talent/constants";
 
 function toPdfSafeAscii(input: string): string {
@@ -162,7 +163,7 @@ export function buildCaddieProfilePdfBuffer(
         data.groupScores.length > 0
           ? data.groupScores.map(
               (g) =>
-                `- Nhom ${g.groupCode} (${g.groupName}, ${g.weightPercent}%): Quan ly=${g.managerScore ?? "-"} | Tu cham=${g.selfScore ?? "-"} | Trainer=${g.trainerScore ?? "-"}`
+                `- ${formatCompetencyGroupShortCode(g.groupCode)} (${g.groupName}, ${g.weightPercent}%): Quan ly=${g.managerScore ?? "-"} | Tu cham=${g.selfScore ?? "-"} | Trainer=${g.trainerScore ?? "-"}`
             )
           : ["- Chua co du lieu chi tiet nhom nang lực hoac bi han che quyen xem."],
     },

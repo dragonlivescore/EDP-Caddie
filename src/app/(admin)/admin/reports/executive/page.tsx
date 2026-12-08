@@ -20,7 +20,7 @@ export default async function ExecutiveReportPrintPage() {
           Không có quyền truy cập Báo cáo Điều hành
         </h1>
         <p className="text-xs text-[#54665f]">
-          Chỉ GOM &amp; Caddie Master mới được phép xem Báo cáo Điều hành 9-Box &amp; Kế nhiệm ([Q8]).
+          Chỉ GOM &amp; Caddie Master mới được phép xem Báo cáo Điều hành 9-Box &amp; Kế nhiệm.
         </p>
         <Link
           href="/admin"
@@ -221,7 +221,7 @@ export default async function ExecutiveReportPrintPage() {
         {/* Succession Slots */}
         <section className="space-y-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#13221d]">
-            Hiện trạng Kế hoạch Kế nhiệm (Trần: Caddie Master)
+            Hiện trạng Kế hoạch Kế nhiệm
           </h2>
           <table className="w-full text-xs border border-[#e3e8e2] rounded-xl overflow-hidden">
             <thead className="bg-[#f7f8f5] text-[#54665f]">
