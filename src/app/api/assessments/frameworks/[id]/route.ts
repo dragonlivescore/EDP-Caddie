@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import { updateFrameworkForUser } from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const UpdateFrameworkSchema = z.object({
   name: z.string().min(3).max(180).optional(),
@@ -49,7 +49,11 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    const updated = updateFrameworkForUser(session, id, parsed.data);
+    const updated = await getAssessmentRepository().updateFrameworkForUser(
+      session,
+      id,
+      parsed.data
+    );
     return NextResponse.json({ data: updated });
   } catch (err) {
     return handleAssessmentApiError(err);

@@ -1,9 +1,5 @@
 import { requirePermissionSession } from "@/lib/auth/session";
-import {
-  getOpsStatisticsForUser,
-  getOrgMetadata,
-  listEmployeesForUser,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { hasPermission, ROLE_META } from "@/lib/rbac/permissions";
 import { getCurrentMonthKey } from "@/lib/utils";
 import { OpsTrackerClient } from "@/components/admin/OpsTrackerClient";
@@ -13,9 +9,12 @@ export const dynamic = "force-dynamic";
 export default async function AdminOpsPage() {
   const session = await requirePermissionSession("ops_records:read");
   const currentMonth = getCurrentMonthKey();
-  const initialStats = getOpsStatisticsForUser(session, { month: currentMonth });
-  const caddies = listEmployeesForUser(session, { onlyCaddies: true });
-  const { teams } = getOrgMetadata();
+  const repo = getDataRepository();
+  const [initialStats, caddies, { teams }] = await Promise.all([
+    repo.getOpsStatisticsForUser(session, { month: currentMonth }),
+    repo.listEmployeesForUser(session, { onlyCaddies: true }),
+    repo.getOrgMetadata(),
+  ]);
   const canWrite = hasPermission(session, "ops_records:write");
 
   return (

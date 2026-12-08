@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSession } from "@/lib/auth/session";
-import { getAssignmentDetailForUser } from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { AssessmentEvaluateClient } from "@/components/admin/AssessmentEvaluateClient";
@@ -18,7 +18,10 @@ export default async function MyProfileAssessmentPage({
 
   let detail;
   try {
-    detail = getAssignmentDetailForUser(session, id);
+    detail = await getAssessmentRepository().getAssignmentDetailForUser(
+      session,
+      id
+    );
   } catch {
     notFound();
   }

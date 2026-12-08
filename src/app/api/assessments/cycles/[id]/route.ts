@@ -2,11 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import {
-  listAssignmentsForCycle,
-  listCyclesForUser,
-  updateCycleStatusForUser,
-} from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const UpdateCycleStatusSchema = z.object({
   status: z.enum([
@@ -33,11 +29,13 @@ export async function GET(
   try {
     const { id } = await context.params;
     const { searchParams } = new URL(request.url);
-    const cycle = listCyclesForUser(session).find((c) => c.id === id);
+    const repo = getAssessmentRepository();
+    const cycles = await repo.listCyclesForUser(session);
+    const cycle = cycles.find((c) => c.id === id);
     if (!cycle) {
       return NextResponse.json({ error: "Không tìm thấy kỳ đánh giá" }, { status: 404 });
     }
-    const assignments = listAssignmentsForCycle(session, id, {
+    const assignments = await repo.listAssignmentsForCycle(session, id, {
       teamId: searchParams.get("teamId") || undefined,
       status: searchParams.get("status") || undefined,
       search: searchParams.get("search") || undefined,
@@ -67,7 +65,7 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    const updated = updateCycleStatusForUser(
+    const updated = await getAssessmentRepository().updateCycleStatusForUser(
       session,
       id,
       parsed.data.status,

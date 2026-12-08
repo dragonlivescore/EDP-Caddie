@@ -1,5 +1,7 @@
 import { normalizeCdCode, normalizeVietnamese } from "@/lib/utils";
 import { createInitialPhase3Data } from "@/lib/assessments/seed-phase3";
+import { createInitialPhase4Data } from "@/lib/idp/seed-phase4";
+import { createInitialPhase5Data } from "@/lib/talent/seed-phase5";
 import type {
   AssessmentApproval,
   AssessmentAppeal,
@@ -13,21 +15,31 @@ import type {
   CalibrationRecord,
   CompetencyFramework,
   ContractType,
+  CourseEnrollment,
   CycleUnlockLog,
   Department,
   Employee,
   EmployeeHistoryEvent,
   EmployeePrivateDetails,
+  IdpGoal,
+  IdpPlan,
+  IdpProgressLog,
   LanguageSkill,
+  NineBoxAuditLog,
+  NineBoxPlacement,
+  OnboardingChecklistItem,
   OpsAlertThresholds,
   PenaltyRecord,
   Position,
+  PotentialAssessment,
   ReportingLine,
+  SuccessionPlan,
   Team,
+  TrainingCourse,
   UserAccount,
 } from "@/types/domain";
 
-export const SANDBOX_SCHEMA_VERSION = 4;
+export const SANDBOX_SCHEMA_VERSION = 6;
 
 export interface SandboxDatabase {
   version: number;
@@ -52,6 +64,16 @@ export interface SandboxDatabase {
   assessmentApprovals: AssessmentApproval[];
   assessmentAppeals: AssessmentAppeal[];
   cycleUnlockLogs: CycleUnlockLog[];
+  idpPlans: IdpPlan[];
+  idpGoals: IdpGoal[];
+  idpProgressLogs: IdpProgressLog[];
+  trainingCourses: TrainingCourse[];
+  courseEnrollments: CourseEnrollment[];
+  onboardingChecklists: OnboardingChecklistItem[];
+  potentialAssessments: PotentialAssessment[];
+  nineBoxPlacements: NineBoxPlacement[];
+  nineBoxAuditLogs: NineBoxAuditLog[];
+  successionPlans: SuccessionPlan[];
 }
 
 export const DEFAULT_ALERT_THRESHOLDS: OpsAlertThresholds = {
@@ -972,6 +994,21 @@ export function generateSandboxDatabase(): SandboxDatabase {
     teams,
   });
 
+  const phase4 = createInitialPhase4Data({
+    employees,
+    teams,
+    cycles: phase3.assessmentCycles,
+    assignments: phase3.assessmentAssignments,
+    responses: phase3.assessmentResponses,
+    frameworks: phase3.competencyFrameworks,
+  });
+
+  const phase5 = createInitialPhase5Data({
+    employees,
+    cycles: phase3.assessmentCycles,
+    assignments: phase3.assessmentAssignments,
+  });
+
   return {
     version: SANDBOX_SCHEMA_VERSION,
     departments,
@@ -987,5 +1024,7 @@ export function generateSandboxDatabase(): SandboxDatabase {
     alertThresholds: { ...DEFAULT_ALERT_THRESHOLDS },
     auditLogs,
     ...phase3,
+    ...phase4,
+    ...phase5,
   };
 }

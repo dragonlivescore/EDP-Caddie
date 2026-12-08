@@ -743,6 +743,7 @@ export interface AssessmentAssignmentDetail {
   evidence: AssessmentEvidence[];
   calibrationRecords: CalibrationRecord[];
   appeals: AssessmentAppeal[];
+  trainingEvidence?: TrainingEvidenceItem[];
   permissions: {
     canEditSelf: boolean;
     canEditManager: boolean;
@@ -782,4 +783,376 @@ export interface CalibrationOverview {
     percent: number;
   }>;
   flaggedAssignments: AssessmentAssignmentListItem[];
+}
+
+// =============================================================================
+// Phase 4: IDP tự động theo Gap, Mentor Assignment, Đào tạo & Onboarding
+// =============================================================================
+export type IdpPlanStatus = "draft" | "active" | "completed" | "cancelled";
+export type IdpGoalStatus = "draft" | "in_progress" | "completed" | "cancelled";
+export type IdpLogActionType =
+  | "status_change"
+  | "mentor_checkin"
+  | "approved"
+  | "mentor_assigned";
+
+export interface IdpPlan {
+  id: string;
+  employeeId: string;
+  sourceCycleId: string | null;
+  title: string;
+  status: IdpPlanStatus;
+  thresholdScore: number;
+  createdBy: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IdpGoal {
+  id: string;
+  planId: string;
+  employeeId: string;
+  criteriaId: string | null;
+  criteriaCode: string | null;
+  criteriaName: string | null;
+  groupCode: string | null;
+  currentScore: number | null;
+  targetScore: number;
+  title: string;
+  actionPlan: string;
+  mentorEmployeeId: string | null;
+  dueDate: string; // YYYY-MM-DD
+  status: IdpGoalStatus;
+  progressPercent: number;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IdpProgressLog {
+  id: string;
+  goalId: string;
+  actorUserId: string | null;
+  actorName: string;
+  actorRole: RoleCode | "system";
+  actionType: IdpLogActionType;
+  previousStatus: IdpGoalStatus | null;
+  newStatus: IdpGoalStatus;
+  progressPercent: number;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface IdpGoalView extends IdpGoal {
+  planTitle: string;
+  planStatus: IdpPlanStatus;
+  employeeCdCode: string | null;
+  employeeCode: string;
+  employeeName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  mentorCdCode: string | null;
+  mentorName: string | null;
+  isOverdue: boolean;
+  daysOverdue: number;
+  logs: IdpProgressLog[];
+  canEdit: boolean;
+  canApprove: boolean;
+  canMentorCheckin: boolean;
+}
+
+export interface TrainingCourse {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  competencyGroupCode: string;
+  linkedMilestone: TrainingMilestoneCode | null;
+  durationHours: number;
+  passScore: number;
+  isMandatoryOnboarding: boolean;
+  isActive: boolean;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CourseEnrollmentStatus =
+  | "enrolled"
+  | "in_progress"
+  | "completed"
+  | "failed";
+
+export interface CourseEnrollment {
+  id: string;
+  courseId: string;
+  employeeId: string;
+  status: CourseEnrollmentStatus;
+  preTestScore: number | null;
+  postTestScore: number | null;
+  completedAt: string | null;
+  instructorUserId: string | null;
+  instructorName: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CourseEnrollmentView extends CourseEnrollment {
+  courseCode: string;
+  courseTitle: string;
+  competencyGroupCode: string;
+  linkedMilestone: TrainingMilestoneCode | null;
+  passScore: number;
+  employeeCdCode: string | null;
+  employeeName: string;
+  teamCode: string | null;
+  deltaScore: number | null;
+}
+
+export type OnboardingCategory =
+  | "safety"
+  | "uniform"
+  | "mentor"
+  | "cd_code"
+  | "assessment_30d"
+  | "course";
+
+export type OnboardingItemStatus = "pending" | "in_progress" | "completed";
+
+export interface OnboardingChecklistItem {
+  id: string;
+  employeeId: string;
+  itemKey: string;
+  title: string;
+  category: OnboardingCategory;
+  linkedCourseId: string | null;
+  linkedMilestone: TrainingMilestoneCode | null;
+  dueDate: string;
+  status: OnboardingItemStatus;
+  completedBy: string | null;
+  completedByName: string | null;
+  completedAt: string | null;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OnboardingEmployeeSummary {
+  employeeId: string;
+  cdCode: string | null;
+  employeeCode: string;
+  fullName: string;
+  teamCode: string | null;
+  teamName: string | null;
+  hireDate: string;
+  employmentStatus: EmploymentStatus;
+  completedCount: number;
+  totalCount: number;
+  items: OnboardingChecklistItem[];
+}
+
+export interface TrainingEvidenceItem {
+  sourceType: "course" | "idp_mentor";
+  title: string;
+  competencyGroupCode: string | null;
+  criteriaId: string | null;
+  criteriaCode: string | null;
+  summary: string;
+  completedAt: string | null;
+  preTestScore: number | null;
+  postTestScore: number | null;
+  mentorName: string | null;
+}
+
+// =============================================================================
+// Phase 5: Career Path (trần Caddie Master), 9-Box, Succession & Delta View
+// =============================================================================
+export type TalentBand = "low" | "medium" | "high";
+
+export type NineBoxCode =
+  | "B1"
+  | "B2"
+  | "B3"
+  | "B4"
+  | "B5"
+  | "B6"
+  | "B7"
+  | "B8"
+  | "B9";
+
+export type PotentialCriterionCode =
+  | "POT1"
+  | "POT2"
+  | "POT3"
+  | "POT4"
+  | "POT5"
+  | "POT6"
+  | "POT7"
+  | "POT8";
+
+export interface PotentialAssessment {
+  id: string;
+  employeeId: string;
+  cycleId: string | null;
+  criteriaScores: Record<PotentialCriterionCode, 1 | 2 | 3 | 4 | 5>;
+  potentialScore: number;
+  potentialBand: TalentBand;
+  notes: string | null;
+  assessedBy: string | null;
+  assessedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NineBoxPlacement {
+  id: string;
+  employeeId: string;
+  cycleId: string | null;
+  performanceBand: TalentBand;
+  potentialBand: TalentBand;
+  boxCode: NineBoxCode;
+  performanceScore: number | null;
+  potentialScore: number;
+  isManualOverride: boolean;
+  overrideReason: string | null;
+  updatedBy: string | null;
+  updatedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NineBoxAuditLog {
+  id: string;
+  placementId: string;
+  employeeId: string;
+  fromBoxCode: NineBoxCode | null;
+  toBoxCode: NineBoxCode;
+  reason: string;
+  actorUserId: string | null;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface AssessmentDeltaView {
+  latestCycleId: string | null;
+  latestCycleName: string | null;
+  latestScore: number | null;
+  previousCycleId: string | null;
+  previousCycleName: string | null;
+  previousScore: number | null;
+  delta: number | null;
+  direction: "up" | "down" | "flat" | "none";
+  groupDeltas: Array<{
+    groupCode: string;
+    groupName: string;
+    latestScore: number | null;
+    previousScore: number | null;
+    delta: number | null;
+    direction: "up" | "down" | "flat" | "none";
+  }>;
+}
+
+export interface NineBoxCardView extends NineBoxPlacement {
+  cdCode: string | null;
+  employeeCode: string;
+  fullName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  positionCode: string;
+  positionName: string;
+  caddieGrade: CaddieGrade | null;
+  deltaView: AssessmentDeltaView | null;
+}
+
+export type SuccessionTargetPositionCode =
+  | "TEAM_LEADER"
+  | "CADDIE_SUPERVISOR"
+  | "CADDIE_MASTER";
+
+export type SuccessionReadiness =
+  | "ready_now"
+  | "ready_1_2_years"
+  | "developing";
+
+export type SuccessionPlanStatus = "nominated" | "approved" | "rejected";
+
+export interface SuccessionPlan {
+  id: string;
+  targetPositionCode: SuccessionTargetPositionCode;
+  targetTeamId: string | null;
+  candidateEmployeeId: string;
+  readiness: SuccessionReadiness;
+  status: SuccessionPlanStatus;
+  notes: string | null;
+  nominatedBy: string | null;
+  nominatedByName: string;
+  approvedBy: string | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SuccessionPlanView extends SuccessionPlan {
+  targetPositionLabel: string;
+  targetTeamName: string | null;
+  candidateCdCode: string | null;
+  candidateEmployeeCode: string;
+  candidateName: string;
+  candidatePositionName: string;
+  candidateGrade: CaddieGrade | null;
+  candidateTeamName: string | null;
+  candidateEdpScore: number | null;
+}
+
+export interface SuccessionSlotOverview {
+  slotKey: string;
+  targetPositionCode: SuccessionTargetPositionCode;
+  targetTeamId: string | null;
+  slotLabel: string;
+  incumbentName: string | null;
+  candidates: SuccessionPlanView[];
+  approvedCount: number;
+  zeroCandidateAlert: boolean;
+}
+
+export interface CareerPathRequirement {
+  key: string;
+  label: string;
+  met: boolean;
+  currentText: string;
+  requiredText: string;
+}
+
+export interface CareerPathStepView {
+  stepOrder: number;
+  positionCode: string;
+  label: string;
+  isCurrent: boolean;
+  isReached: boolean;
+  isNextTarget: boolean;
+  requirementsForStep: CareerPathRequirement[];
+}
+
+export interface CareerPathProfile {
+  employeeId: string;
+  cdCode: string | null;
+  fullName: string;
+  currentPositionCode: string;
+  currentPositionName: string;
+  caddieGrade: CaddieGrade | null;
+  isOutsideLadder: boolean;
+  ceilingNote: string;
+  tenureMonths: number;
+  latestEdpScore: number | null;
+  penaltyDaysLast6Months: number;
+  completedCourseCodes: string[];
+  steps: CareerPathStepView[];
+  nextStepRequirements: CareerPathRequirement[];
+  deltaView: AssessmentDeltaView;
 }

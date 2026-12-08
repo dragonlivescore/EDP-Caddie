@@ -1,5 +1,9 @@
 import { requireAdminSession } from "@/lib/auth/session";
-import { hasPermission, ROLE_META } from "@/lib/rbac/permissions";
+import {
+  canViewTalent9Box,
+  hasPermission,
+  ROLE_META,
+} from "@/lib/rbac/permissions";
 import {
   AdminNavShell,
   type AdminNavItem,
@@ -42,6 +46,24 @@ export default async function AdminLayout({
             iconKey: "assessments" as const,
             badge: "P3",
           },
+          {
+            href: "/admin/idp",
+            label: "IDP & Đào tạo",
+            shortLabel: "IDP",
+            iconKey: "idp" as const,
+            badge: "P4",
+          },
+          ...(canViewTalent9Box(session)
+            ? [
+                {
+                  href: "/admin/talent",
+                  label: "9-Box & Kế nhiệm",
+                  shortLabel: "9-Box",
+                  iconKey: "talent" as const,
+                  badge: "P5",
+                },
+              ]
+            : []),
         ]
       : []),
     ...(hasPermission(session, "employees:read")

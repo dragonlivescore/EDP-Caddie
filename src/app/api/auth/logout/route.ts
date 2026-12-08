@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, SANDBOX_SESSION_COOKIE } from "@/lib/auth/session";
-import { appendAuditLog } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -11,7 +11,7 @@ export async function POST() {
     const supabase = await createSupabaseServerClient();
     if (supabase) await supabase.auth.signOut();
   } else if (session) {
-    appendAuditLog({
+    await getDataRepository().appendAuditLog({
       actor: session,
       action: "LOGOUT",
       entityType: "auth",

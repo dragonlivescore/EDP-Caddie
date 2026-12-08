@@ -30,12 +30,20 @@ Mở trình duyệt (hoặc điện thoại) tại `http://localhost:3000`:
 - Vào `/login` để chọn đăng nhập nhanh 1 trong **7 vai trò** (hoặc gõ thẳng Mã số CD `01`, `02`, `03` + mật khẩu `Demo@123`).
 - Vào `/admin/ops` để trải nghiệm đánh dấu 3 chạm & thống kê **Phạt – Xin nghỉ – Xin đổi ca**.
 
+> **Lưu ý Sandbox & Cổng công khai:**
+> - Khi lưu dữ liệu ở Sandbox Mode, hệ thống tự động tạo bản sao lưu xoay vòng của `.edp-sandbox-data/store.json` trong `.edp-sandbox-data/backups/` (mặc định giữ 5 bản gần nhất, có thể chỉnh qua `EDP_SANDBOX_MAX_BACKUPS`).
+> - API công khai `/api/public/caddies` mặc định được khóa qua `NEXT_PUBLIC_ENABLE_PUBLIC_PORTAL=false` cho đến khi triển khai Phase 7.
+
 ## Kết nối Supabase Production / Cloud
 1. Sao chép `.env.example` thành `.env.local` và điền biến môi trường Supabase.
 2. Chạy lần lượt các tệp SQL:
    - `supabase/migrations/0001_auth_rbac_audit.sql`
    - `supabase/migrations/0002_hr_employees_history.sql`
    - `supabase/migrations/0003_ops_penalties_attendance.sql`
+   - `supabase/migrations/0004_competency_and_assessments.sql`
+   - `supabase/migrations/0005_refinements_v31.sql`
+   - `supabase/migrations/0006_idp_and_training.sql`
+   - `supabase/migrations/0007_career_9box_succession.sql`
    - `supabase/seed/01_org_structure_seed.sql`
    - `supabase/seed/02_demo_200_caddies_generator.sql` *(chỉ dùng trên môi trường thử nghiệm)*
 

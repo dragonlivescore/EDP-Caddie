@@ -1,11 +1,6 @@
 import { requirePermissionSession } from "@/lib/auth/session";
-import {
-  getCalibrationOverviewForUser,
-  listAssignmentsForCycle,
-  listCyclesForUser,
-  listFrameworksForUser,
-} from "@/lib/assessments/repository";
-import { getOrgMetadata } from "@/lib/data/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
+import { getDataRepository } from "@/lib/data/provider";
 import {
   canApproveFinalAssessment,
   canCalibrateAssessments,
@@ -22,18 +17,23 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminAssessmentsPage() {
   const session = await requirePermissionSession("assessments:read");
-  const cycles = listCyclesForUser(session);
+  const assessmentRepo = getAssessmentRepository();
+  const dataRepo = getDataRepository();
+  const [cycles, frameworks, { teams }] = await Promise.all([
+    assessmentRepo.listCyclesForUser(session),
+    assessmentRepo.listFrameworksForUser(session),
+    dataRepo.getOrgMetadata(),
+  ]);
   const selectedCycleId = cycles[0]?.id || "";
-  const assignments = selectedCycleId
-    ? listAssignmentsForCycle(session, selectedCycleId)
-    : [];
   const canCalibrate = canCalibrateAssessments(session);
-  const calibration =
-    selectedCycleId && canCalibrate
-      ? getCalibrationOverviewForUser(session, selectedCycleId)
-      : null;
-  const frameworks = listFrameworksForUser(session);
-  const { teams } = getOrgMetadata();
+  const [assignments, calibration] = selectedCycleId
+    ? await Promise.all([
+        assessmentRepo.listAssignmentsForCycle(session, selectedCycleId),
+        canCalibrate
+          ? assessmentRepo.getCalibrationOverviewForUser(session, selectedCycleId)
+          : Promise.resolve(null),
+      ])
+    : [[], null];
 
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">

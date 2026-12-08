@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import { updateAssignmentMilestonesForUser } from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const UpdateMilestonesSchema = z.object({
   unlockedMilestones: z
@@ -36,7 +36,11 @@ export async function POST(
         { status: 400 }
       );
     }
-    const updated = updateAssignmentMilestonesForUser(session, id, parsed.data);
+    const updated = await getAssessmentRepository().updateAssignmentMilestonesForUser(
+      session,
+      id,
+      parsed.data
+    );
     return NextResponse.json({ data: updated });
   } catch (err) {
     return handleAssessmentApiError(err);

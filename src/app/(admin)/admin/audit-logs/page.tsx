@@ -1,6 +1,6 @@
 import { ScrollText, ShieldCheck } from "lucide-react";
 import { requirePermissionSession } from "@/lib/auth/session";
-import { listAuditLogsForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { formatDateTimeVi } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export default async function AdminAuditLogsPage({
 }) {
   const session = await requirePermissionSession("audit_logs:read");
   const params = await searchParams;
-  const logs = listAuditLogsForUser(session, {
+  const logs = await getDataRepository().listAuditLogsForUser(session, {
     search: params.q,
     action: params.action,
     limit: 150,

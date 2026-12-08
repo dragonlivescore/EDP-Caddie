@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  checkLoginRateLimit,
+  clearLoginFailureOnSuccess,
+  extractClientIp,
+  recordLoginFailure,
+} from "@/lib/auth/login-rate-limit";
+import { validateProductionAuthConfig } from "@/lib/auth/runtime-guard";
+import {
   SANDBOX_SESSION_COOKIE,
   signSessionToken,
 } from "@/lib/auth/session";
-import {
-  appendAuditLog,
-  authenticateSandboxUser,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
+import { authenticateSandboxUser } from "@/lib/data/repository";
 import { getPrimaryRole, ROLE_META } from "@/lib/rbac/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -21,6 +26,19 @@ const LoginSchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const prodGuard = validateProductionAuthConfig();
+    if (!prodGuard.ok) {
+      return NextResponse.json(
+        {
+          error:
+            "Cấu hình bảo mật production chưa đầy đủ. Đã chặn đăng nhập chế độ Sandbox.",
+          code: "PRODUCTION_CONFIG_INVALID",
+          details: prodGuard.reasons,
+        },
+        { status: 503 }
+      );
+    }
+
     const body = await request.json();
     const parsed = LoginSchema.safeParse(body);
     if (!parsed.success) {
@@ -43,6 +61,22 @@ export async function POST(request: Request) {
       );
     }
 
+    const clientIp = extractClientIp(request);
+    const rate = checkLoginRateLimit({ clientIp, identifier });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          error: `Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau ${rate.retryAfterSec} giây.`,
+          code: "RATE_LIMITED",
+          retryAfterSec: rate.retryAfterSec,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rate.retryAfterSec) },
+        }
+      );
+    }
+
     if (isSupabaseConfigured()) {
       const supabase = await createSupabaseServerClient();
       if (!supabase) {
@@ -56,16 +90,19 @@ export async function POST(request: Request) {
         password,
       });
       if (error || !data.user) {
+        recordLoginFailure({ clientIp, identifier });
         return NextResponse.json(
           { error: "Thông tin đăng nhập hoặc mật khẩu không chính xác." },
           { status: 401 }
         );
       }
+      clearLoginFailureOnSuccess({ clientIp, identifier });
       return NextResponse.json({ ok: true, redirectTo: "/admin" });
     }
 
     const account = authenticateSandboxUser(identifier, password);
     if (!account) {
+      recordLoginFailure({ clientIp, identifier });
       return NextResponse.json(
         {
           error:
@@ -75,10 +112,12 @@ export async function POST(request: Request) {
       );
     }
 
+    clearLoginFailureOnSuccess({ clientIp, identifier });
+
     const primaryRole = getPrimaryRole(account.roles);
     const redirectTo = ROLE_META[primaryRole].defaultPath;
 
-    appendAuditLog({
+    await getDataRepository().appendAuditLog({
       actor: {
         id: account.id,
         email: account.email,

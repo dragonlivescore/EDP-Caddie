@@ -1,0 +1,792 @@
+import type { AppendAuditLogInput, DataRepository } from "./interface";
+import {
+  addEmployeeHistoryEventForUser,
+  addPenaltySupplementForUser,
+  appendAuditLog,
+  bulkImportEmployeesForUser,
+  createEmptySandboxDatabase,
+  createEmployeeForUser,
+  getAdminDashboardStats,
+  getEmployeeDetailForUser,
+  getOpsStatisticsForUser,
+  getOrgMetadata,
+  getRawEmployeesSnapshotForValidation,
+  listAuditLogsForUser,
+  listEmployeesForUser,
+  listPublicCaddies,
+  listUsersForAdmin,
+  recordAttendanceMarkForUser,
+  recordPenaltyForUser,
+  runWithDbSnapshot,
+  updateEmployeeForUser,
+  updateUserAccountForAdmin,
+  voidOpsRecordForUser,
+} from "./repository";
+import type {
+  AdminDashboardStats,
+  EmployeeDetailResult,
+  EmployeeFilterParams,
+  OpsStatsFilterParams,
+  UpsertEmployeeInput,
+  ValidatedExcelEmployeeRow,
+} from "./repository-types";
+import {
+  attendanceMarkToRow,
+  auditLogToRow,
+  employeeHistoryEventToRow,
+  employeeToRow,
+  penaltyRecordToRow,
+  penaltySupplementToRow,
+  privateDetailsToRow,
+  reportingLineToRow,
+  type SqlRow,
+} from "./supabase-mappers";
+import {
+  formatSupabaseError,
+  insertRows,
+  loadSnapshotFromSupabase,
+  selectAllRows,
+  updateRowById,
+  upsertRows,
+} from "./supabase-snapshot";
+import { onboardingItemToRow } from "@/lib/idp/supabase-mappers";
+import { hasPermission } from "@/lib/rbac/permissions";
+import {
+  createSupabasePublicClient,
+  type SupabaseLikeClient,
+} from "@/lib/supabase/query-client";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type {
+  AttendanceMarkType,
+  AttendanceMarkView,
+  AuditLogEntry,
+  CaddieGrade,
+  Employee,
+  EmployeeHistoryEvent,
+  EmployeeViewModel,
+  HistoryEventType,
+  LanguageSkill,
+  OpsStatisticsResult,
+  PenaltyMode,
+  PenaltyRecordView,
+  Position,
+  PublicCaddieCard,
+  RoleCode,
+  SessionUser,
+  Team,
+  UserAccount,
+} from "@/types/domain";
+
+export type SupabaseClientFactory = () => Promise<SupabaseLikeClient | null>;
+
+function publicViewRowToCard(row: SqlRow): PublicCaddieCard {
+  return {
+    id: String(row.id ?? ""),
+    cdCode: String(row.cd_code ?? ""),
+    fullName: String(row.full_name ?? ""),
+    fullNameNormalized: String(row.full_name_normalized ?? ""),
+    avatarUrl: typeof row.avatar_url === "string" ? row.avatar_url : null,
+    experienceYears:
+      typeof row.experience_years === "number"
+        ? row.experience_years
+        : Number(row.experience_years ?? 0),
+    teamCode: typeof row.team_code === "string" ? row.team_code : null,
+    teamName: typeof row.team_name === "string" ? row.team_name : null,
+    positionName: String(row.position_name ?? "CD"),
+    caddieGrade:
+      typeof row.caddie_grade === "string"
+        ? (row.caddie_grade as CaddieGrade)
+        : null,
+    languages: Array.isArray(row.languages)
+      ? (row.languages as LanguageSkill[])
+      : [],
+    personalityTags: Array.isArray(row.personality_tags)
+      ? row.personality_tags.map((item) => String(item))
+      : [],
+    publicSkillStars:
+      row.public_skill_stars == null ? null : Number(row.public_skill_stars),
+  };
+}
+
+export class SupabaseDataRepository implements DataRepository {
+  readonly mode = "supabase" as const;
+
+  constructor(private readonly customClientFactory?: SupabaseClientFactory) {}
+
+  private async getClient(): Promise<SupabaseLikeClient> {
+    const client = this.customClientFactory
+      ? await this.customClientFactory()
+      : ((await createSupabaseServerClient()) as unknown as SupabaseLikeClient | null);
+    if (!client) {
+      throw new Error(
+        "Chưa xác thực phiên Supabase hoặc thiếu cấu hình kết nối."
+      );
+    }
+    return client;
+  }
+
+  private async getPublicClient(): Promise<SupabaseLikeClient> {
+    const client = this.customClientFactory
+      ? await this.customClientFactory()
+      : createSupabasePublicClient();
+    if (!client) {
+      throw new Error("Thiếu cấu hình Supabase cho truy vấn công khai.");
+    }
+    return client;
+  }
+
+  async resetSandboxDatabase(_actor: SessionUser): Promise<void> {
+    void _actor;
+    throw new Error(
+      "Khôi phục dữ liệu mẫu chỉ khả dụng ở chế độ Local Sandbox."
+    );
+  }
+
+  async appendAuditLog(params: AppendAuditLogInput): Promise<AuditLogEntry> {
+    const entry = runWithDbSnapshot(createEmptySandboxDatabase(), () =>
+      appendAuditLog(params)
+    );
+    const client = this.customClientFactory
+      ? await this.customClientFactory()
+      : ((await createSupabaseServerClient()) as unknown as SupabaseLikeClient | null);
+    if (client && params.actor) {
+      await insertRows(client, "audit_logs", [auditLogToRow(entry)]);
+    }
+    return entry;
+  }
+
+  async getOrgMetadata(): Promise<{
+    teams: Team[];
+    positions: Position[];
+    careerPathPositions: Position[];
+  }> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, { org: true });
+    return runWithDbSnapshot(snapshot, () => getOrgMetadata());
+  }
+
+  async listPublicCaddies(): Promise<PublicCaddieCard[]> {
+    const client = await this.getPublicClient();
+    if (!this.customClientFactory) {
+      const { data, error } = await client.from("public_caddies_v").select("*");
+      if (error) {
+        throw formatSupabaseError("Lỗi đọc danh bạ công khai", error);
+      }
+      return ((data ?? []) as SqlRow[]).map(publicViewRowToCard);
+    }
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+    });
+    return runWithDbSnapshot(snapshot, () => listPublicCaddies());
+  }
+
+  async listEmployeesForUser(
+    user: SessionUser,
+    filters?: EmployeeFilterParams
+  ): Promise<EmployeeViewModel[]> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      privateDetails: true,
+      reportingLines: true,
+      ops: true,
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      listEmployeesForUser(user, filters)
+    );
+  }
+
+  async getEmployeeDetailForUser(
+    user: SessionUser,
+    employeeId: string
+  ): Promise<EmployeeDetailResult | null> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      privateDetails: true,
+      reportingLines: true,
+      history: true,
+      ops: true,
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      getEmployeeDetailForUser(user, employeeId)
+    );
+  }
+
+  async createEmployeeForUser(
+    user: SessionUser,
+    input: UpsertEmployeeInput
+  ): Promise<EmployeeViewModel> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      privateDetails: true,
+      reportingLines: true,
+    });
+
+    const beforeEmpIds = new Set(snapshot.employees.map((e) => e.id));
+    const beforeLineIds = new Set(snapshot.reportingLines.map((r) => r.id));
+    const beforeHistIds = new Set(snapshot.history.map((h) => h.id));
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const beforeObIds = new Set(snapshot.onboardingChecklists.map((o) => o.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      createEmployeeForUser(user, input)
+    );
+
+    const newEmployees = snapshot.employees.filter(
+      (e) => !beforeEmpIds.has(e.id)
+    );
+    const newEmpIds = new Set(newEmployees.map((e) => e.id));
+    const newPii = snapshot.privateDetails.filter((p) =>
+      newEmpIds.has(p.employeeId)
+    );
+    const newLines = snapshot.reportingLines.filter(
+      (r) => !beforeLineIds.has(r.id)
+    );
+    const newHistory = snapshot.history.filter(
+      (h) => !beforeHistIds.has(h.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    const newObs = snapshot.onboardingChecklists.filter(
+      (o) => !beforeObIds.has(o.id)
+    );
+
+    await insertRows(client, "employees", newEmployees.map(employeeToRow));
+    await upsertRows(
+      client,
+      "employee_private_details",
+      newPii.map(privateDetailsToRow),
+      "employee_id"
+    );
+    await insertRows(
+      client,
+      "reporting_lines",
+      newLines.map(reportingLineToRow)
+    );
+    await insertRows(
+      client,
+      "employee_history",
+      newHistory.map(employeeHistoryEventToRow)
+    );
+    await insertRows(
+      client,
+      "onboarding_checklists",
+      newObs.map(onboardingItemToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return result;
+  }
+
+  async updateEmployeeForUser(
+    user: SessionUser,
+    employeeId: string,
+    input: Partial<UpsertEmployeeInput>,
+    changeReason?: string
+  ): Promise<EmployeeViewModel> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      privateDetails: true,
+      reportingLines: true,
+    });
+
+    const prevEmp = snapshot.employees.find((e) => e.id === employeeId);
+    const prevEmpJson = prevEmp ? JSON.stringify(prevEmp) : "";
+    const prevPii = snapshot.privateDetails.find(
+      (p) => p.employeeId === employeeId
+    );
+    const prevPiiJson = prevPii ? JSON.stringify(prevPii) : "";
+    const prevLineById = new Map(
+      snapshot.reportingLines.map((r) => [r.id, JSON.stringify(r)])
+    );
+    const beforeHistIds = new Set(snapshot.history.map((h) => h.id));
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      updateEmployeeForUser(user, employeeId, input, changeReason)
+    );
+
+    const afterEmp = snapshot.employees.find((e) => e.id === employeeId);
+    if (afterEmp && JSON.stringify(afterEmp) !== prevEmpJson) {
+      await updateRowById(client, "employees", employeeId, employeeToRow(afterEmp));
+    }
+
+    const afterPii = snapshot.privateDetails.find(
+      (p) => p.employeeId === employeeId
+    );
+    if (afterPii && JSON.stringify(afterPii) !== prevPiiJson) {
+      await upsertRows(
+        client,
+        "employee_private_details",
+        [privateDetailsToRow(afterPii)],
+        "employee_id"
+      );
+    }
+
+    for (const line of snapshot.reportingLines) {
+      const prev = prevLineById.get(line.id);
+      if (prev && prev !== JSON.stringify(line)) {
+        await updateRowById(
+          client,
+          "reporting_lines",
+          line.id,
+          reportingLineToRow(line)
+        );
+      }
+    }
+    const newLines = snapshot.reportingLines.filter(
+      (r) => !prevLineById.has(r.id)
+    );
+    await insertRows(
+      client,
+      "reporting_lines",
+      newLines.map(reportingLineToRow)
+    );
+
+    const newHistory = snapshot.history.filter(
+      (h) => !beforeHistIds.has(h.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(
+      client,
+      "employee_history",
+      newHistory.map(employeeHistoryEventToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return result;
+  }
+
+  async addEmployeeHistoryEventForUser(
+    user: SessionUser,
+    employeeId: string,
+    payload: {
+      eventType: HistoryEventType;
+      eventDate: string;
+      title: string;
+      description?: string;
+    }
+  ): Promise<EmployeeHistoryEvent> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+    });
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const event = runWithDbSnapshot(snapshot, () =>
+      addEmployeeHistoryEventForUser(user, employeeId, payload)
+    );
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "employee_history", [
+      employeeHistoryEventToRow(event),
+    ]);
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return event;
+  }
+
+  async recordPenaltyForUser(
+    user: SessionUser,
+    input: {
+      employeeId: string;
+      incidentDate: string;
+      violationContent: string;
+      penaltyMode?: PenaltyMode;
+      penaltyDays?: number;
+      customHandling?: string | null;
+      notes?: string | null;
+    }
+  ): Promise<PenaltyRecordView> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+    });
+    const beforePenaltyIds = new Set(snapshot.penaltyRecords.map((p) => p.id));
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const view = runWithDbSnapshot(snapshot, () =>
+      recordPenaltyForUser(user, input)
+    );
+
+    const newPenalties = snapshot.penaltyRecords.filter(
+      (p) => !beforePenaltyIds.has(p.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+
+    await insertRows(
+      client,
+      "penalty_records",
+      newPenalties.map(penaltyRecordToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return view;
+  }
+
+  async addPenaltySupplementForUser(
+    user: SessionUser,
+    penaltyId: string,
+    input: {
+      supplementMode: PenaltyMode;
+      additionalPenaltyDays?: number;
+      customHandling?: string | null;
+      reason: string;
+    }
+  ): Promise<PenaltyRecordView> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      ops: true,
+    });
+
+    const targetBefore = snapshot.penaltyRecords.find(
+      (p) => p.id === penaltyId
+    );
+    const beforeSupIds = new Set(
+      (targetBefore?.supplements ?? []).map((s) => s.id)
+    );
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const view = runWithDbSnapshot(snapshot, () =>
+      addPenaltySupplementForUser(user, penaltyId, input)
+    );
+
+    const targetAfter = snapshot.penaltyRecords.find((p) => p.id === penaltyId);
+    const newSups = (targetAfter?.supplements ?? []).filter(
+      (s) => !beforeSupIds.has(s.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+
+    await insertRows(
+      client,
+      "penalty_supplements",
+      newSups.map(penaltySupplementToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return view;
+  }
+
+  async recordAttendanceMarkForUser(
+    user: SessionUser,
+    input: {
+      employeeId: string;
+      markType: AttendanceMarkType;
+      markDate: string;
+      swapPartnerEmployeeId?: string | null;
+      note?: string | null;
+    }
+  ): Promise<AttendanceMarkView> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+    });
+    const beforeMarkIds = new Set(snapshot.attendanceMarks.map((m) => m.id));
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const view = runWithDbSnapshot(snapshot, () =>
+      recordAttendanceMarkForUser(user, input)
+    );
+
+    const newMarks = snapshot.attendanceMarks.filter(
+      (m) => !beforeMarkIds.has(m.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+
+    await insertRows(
+      client,
+      "attendance_marks",
+      newMarks.map(attendanceMarkToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return view;
+  }
+
+  async voidOpsRecordForUser(
+    user: SessionUser,
+    input: {
+      kind: "penalty" | "attendance";
+      recordId: string;
+      reason: string;
+    }
+  ): Promise<void> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      ops: true,
+    });
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    runWithDbSnapshot(snapshot, () => voidOpsRecordForUser(user, input));
+
+    if (input.kind === "penalty") {
+      const updated = snapshot.penaltyRecords.find(
+        (p) => p.id === input.recordId
+      );
+      if (updated) {
+        await updateRowById(client, "penalty_records", updated.id, {
+          is_voided: updated.isVoided,
+          void_reason: updated.voidReason,
+          voided_by: updated.voidedBy,
+          voided_at: updated.voidedAt,
+          updated_at: updated.updatedAt,
+        });
+      }
+    } else {
+      const updated = snapshot.attendanceMarks.find(
+        (m) => m.id === input.recordId
+      );
+      if (updated) {
+        await updateRowById(client, "attendance_marks", updated.id, {
+          is_voided: updated.isVoided,
+          void_reason: updated.voidReason,
+          voided_by: updated.voidedBy,
+          voided_at: updated.voidedAt,
+        });
+      }
+    }
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+  }
+
+  async getOpsStatisticsForUser(
+    user: SessionUser,
+    filters?: OpsStatsFilterParams
+  ): Promise<OpsStatisticsResult> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      ops: true,
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      getOpsStatisticsForUser(user, filters)
+    );
+  }
+
+  async bulkImportEmployeesForUser(
+    user: SessionUser,
+    rows: ValidatedExcelEmployeeRow[],
+    mode: "insert_only" | "upsert"
+  ): Promise<{ inserted: number; updated: number }> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      privateDetails: true,
+      reportingLines: true,
+    });
+
+    const prevEmpById = new Map(
+      snapshot.employees.map((e) => [e.id, JSON.stringify(e)])
+    );
+    const prevPiiById = new Map(
+      snapshot.privateDetails.map((p) => [p.employeeId, JSON.stringify(p)])
+    );
+    const prevLineIds = new Set(snapshot.reportingLines.map((r) => r.id));
+    const prevHistIds = new Set(snapshot.history.map((h) => h.id));
+    const prevAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const summary = runWithDbSnapshot(snapshot, () =>
+      bulkImportEmployeesForUser(user, rows, mode)
+    );
+
+    const insertedEmps = snapshot.employees.filter(
+      (e) => !prevEmpById.has(e.id)
+    );
+    const updatedEmps = snapshot.employees.filter(
+      (e) => prevEmpById.has(e.id) && prevEmpById.get(e.id) !== JSON.stringify(e)
+    );
+    const changedPii = snapshot.privateDetails.filter(
+      (p) =>
+        !prevPiiById.has(p.employeeId) ||
+        prevPiiById.get(p.employeeId) !== JSON.stringify(p)
+    );
+    const newLines = snapshot.reportingLines.filter(
+      (r) => !prevLineIds.has(r.id)
+    );
+    const newHistory = snapshot.history.filter((h) => !prevHistIds.has(h.id));
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !prevAuditIds.has(a.id)
+    );
+
+    await insertRows(client, "employees", insertedEmps.map(employeeToRow));
+    for (const emp of updatedEmps) {
+      await updateRowById(client, "employees", emp.id, employeeToRow(emp));
+    }
+    await upsertRows(
+      client,
+      "employee_private_details",
+      changedPii.map(privateDetailsToRow),
+      "employee_id"
+    );
+    await insertRows(
+      client,
+      "reporting_lines",
+      newLines.map(reportingLineToRow)
+    );
+    await insertRows(
+      client,
+      "employee_history",
+      newHistory.map(employeeHistoryEventToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return summary;
+  }
+
+  async listUsersForAdmin(
+    user: SessionUser
+  ): Promise<Array<Omit<UserAccount, "passwordPlainDemo">>> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      users: true,
+      employees: true,
+    });
+    return runWithDbSnapshot(snapshot, () => listUsersForAdmin(user));
+  }
+
+  async updateUserAccountForAdmin(
+    actor: SessionUser,
+    targetUserId: string,
+    payload: {
+      roles?: RoleCode[];
+      scopedTeamIds?: string[];
+      isActive?: boolean;
+    },
+    reason?: string
+  ): Promise<Omit<UserAccount, "passwordPlainDemo">> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      users: true,
+      employees: true,
+    });
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const updated = runWithDbSnapshot(snapshot, () =>
+      updateUserAccountForAdmin(actor, targetUserId, payload, reason)
+    );
+
+    if (payload.isActive !== undefined) {
+      await updateRowById(client, "users", targetUserId, {
+        is_active: updated.isActive,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    if (payload.roles !== undefined || payload.scopedTeamIds !== undefined) {
+      const roleRows = await selectAllRows(client, "roles", {
+        select: "id, code",
+      });
+      const roleIdByCode = new Map<string, string>();
+      for (const r of roleRows) {
+        if (typeof r.code === "string" && typeof r.id === "string") {
+          roleIdByCode.set(r.code, r.id);
+        }
+      }
+
+      const { error: delErr } = await client
+        .from("user_roles")
+        .delete()
+        .eq("user_id", targetUserId);
+      if (delErr) {
+        throw formatSupabaseError("Lỗi cập nhật vai trò người dùng", delErr);
+      }
+
+      const inserts: SqlRow[] = [];
+      for (const roleCode of updated.roles) {
+        const roleId = roleIdByCode.get(roleCode);
+        if (!roleId) continue;
+        if (roleCode === "caddy_supervisor" && updated.scopedTeamIds.length > 0) {
+          for (const teamId of updated.scopedTeamIds) {
+            inserts.push({
+              user_id: targetUserId,
+              role_id: roleId,
+              scope_team_id: teamId,
+              assigned_by: actor.id,
+            });
+          }
+        } else {
+          inserts.push({
+            user_id: targetUserId,
+            role_id: roleId,
+            scope_team_id: null,
+            assigned_by: actor.id,
+          });
+        }
+      }
+      await insertRows(client, "user_roles", inserts);
+    }
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return updated;
+  }
+
+  async listAuditLogsForUser(
+    user: SessionUser,
+    filters?: { action?: string; search?: string; limit?: number }
+  ): Promise<AuditLogEntry[]> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      auditLogs: true,
+      auditLogsLimit: filters?.limit ?? 200,
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      listAuditLogsForUser(user, filters)
+    );
+  }
+
+  async getAdminDashboardStats(
+    user: SessionUser
+  ): Promise<AdminDashboardStats> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      privateDetails: true,
+      reportingLines: true,
+      ops: true,
+      auditLogs: hasPermission(user, "audit_logs:read"),
+    });
+    return runWithDbSnapshot(snapshot, () => getAdminDashboardStats(user));
+  }
+
+  async getRawEmployeesSnapshotForValidation(): Promise<Employee[]> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      employees: true,
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      getRawEmployeesSnapshotForValidation()
+    );
+  }
+}

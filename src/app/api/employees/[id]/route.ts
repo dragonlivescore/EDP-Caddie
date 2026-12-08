@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import {
-  getEmployeeDetailForUser,
-  updateEmployeeForUser,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const UpdateEmployeeSchema = z.object({
   employeeCode: z.string().min(2).max(32).optional(),
@@ -52,7 +49,7 @@ export async function GET(
     return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
   const { id } = await context.params;
-  const detail = getEmployeeDetailForUser(session, id);
+  const detail = await getDataRepository().getEmployeeDetailForUser(session, id);
   if (!detail) {
     return NextResponse.json(
       { error: "Không tìm thấy hồ sơ hoặc bạn không có quyền xem nhân sự này." },
@@ -84,7 +81,12 @@ export async function PATCH(
       );
     }
     const { changeReason, ...rest } = parsed.data;
-    const updated = updateEmployeeForUser(session, id, rest, changeReason);
+    const updated = await getDataRepository().updateEmployeeForUser(
+      session,
+      id,
+      rest,
+      changeReason
+    );
     return NextResponse.json({ data: updated });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Cập nhật thất bại";

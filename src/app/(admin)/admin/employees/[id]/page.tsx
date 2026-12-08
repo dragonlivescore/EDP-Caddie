@@ -1,11 +1,9 @@
 import Link from "next/link";
-import { ArrowLeft, Lock } from "lucide-react";
+import { ArrowLeft, Download, FileText, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
-import {
-  getEmployeeDetailForUser,
-  getOpsStatisticsForUser,
-  getOrgMetadata,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
+import { getTalentRepository } from "@/lib/talent/provider";
+import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import {
   canEditPii,
   canReadOpsForEmployee,
@@ -23,8 +21,11 @@ export default async function AdminEmployeeDetailPage({
 }) {
   const session = await requireAdminSession();
   const { id } = await params;
-  const detail = getEmployeeDetailForUser(session, id);
-  const { teams, positions } = getOrgMetadata();
+  const repo = getDataRepository();
+  const [detail, { teams, positions }] = await Promise.all([
+    repo.getEmployeeDetailForUser(session, id),
+    repo.getOrgMetadata(),
+  ]);
 
   if (!detail) {
     return (
@@ -48,22 +49,44 @@ export default async function AdminEmployeeDetailPage({
   }
 
   const currentMonth = getCurrentMonthKey();
-  const initialOpsStats = canReadOpsForEmployee(session, detail.employee)
-    ? getOpsStatisticsForUser(session, {
-        month: currentMonth,
-        employeeId: detail.employee.id,
-      })
-    : null;
+  const talentRepo = getTalentRepository();
+  const [initialOpsStats, careerPath] = await Promise.all([
+    canReadOpsForEmployee(session, detail.employee)
+      ? repo.getOpsStatisticsForUser(session, {
+          month: currentMonth,
+          employeeId: detail.employee.id,
+        })
+      : Promise.resolve(null),
+    talentRepo.getCareerPathForUser(session, detail.employee.id),
+  ]);
 
   return (
     <div className="max-w-5xl mx-auto space-y-4">
-      <Link
-        href="/admin/employees"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#54665f] hover:text-[#0f4c3a]"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        Quay lại Danh bạ CD
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          href="/admin/employees"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#54665f] hover:text-[#0f4c3a]"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Quay lại Danh bạ CD
+        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href={`/admin/reports/caddie/${detail.employee.id}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#e3e8e2] text-xs font-semibold text-[#13221d] hover:bg-stone-50"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#0f4c3a]" />
+            Xem / In Báo cáo A4
+          </Link>
+          <a
+            href={`/api/reports/caddie/${detail.employee.id}/pdf`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44]"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Tải PDF
+          </a>
+        </div>
+      </div>
 
       <EmployeeDetailClient
         employee={detail.employee}
@@ -77,6 +100,8 @@ export default async function AdminEmployeeDetailPage({
         initialOpsStats={initialOpsStats}
         initialOpsMonth={currentMonth}
       />
+
+      <CareerPathCard profile={careerPath} />
     </div>
   );
 }

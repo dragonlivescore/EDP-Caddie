@@ -6,6 +6,10 @@ import {
   getPrimaryRole,
   hasPermission,
 } from "@/lib/rbac/permissions";
+import {
+  isProductionRuntime,
+  resolveSessionSecret,
+} from "@/lib/auth/runtime-guard";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { PermissionCode, RoleCode, SessionUser } from "@/types/domain";
@@ -14,10 +18,7 @@ import { SANDBOX_SESSION_COOKIE } from "@/lib/auth/constants";
 export { SANDBOX_SESSION_COOKIE };
 
 function getSecret(): string {
-  return (
-    process.env.EDP_SESSION_SECRET ||
-    "edp-caddie-local-dev-secret-change-me"
-  );
+  return resolveSessionSecret();
 }
 
 export function signSessionToken(userId: string): string {
@@ -109,6 +110,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   }
 
   // Local Sandbox Mode (instant dev & verification before Supabase credentials)
+  if (isProductionRuntime()) return null;
   const cookieStore = await cookies();
   const token = cookieStore.get(SANDBOX_SESSION_COOKIE)?.value;
   if (!token) return null;

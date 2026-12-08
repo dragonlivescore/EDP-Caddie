@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import { voidOpsRecordForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const VoidOpsSchema = z.object({
   kind: z.enum(["penalty", "attendance"]),
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       );
     }
 
-    voidOpsRecordForUser(session, parsed.data);
+    await getDataRepository().voidOpsRecordForUser(session, parsed.data);
     return NextResponse.json({ ok: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể hủy bản ghi";

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,6 +41,7 @@ import type {
   EmploymentStatus,
   HistoryEventType,
   LanguageSkill,
+  OnboardingChecklistItem,
   OpsAlertThresholds,
   OpsCaddieSummary,
   OpsMonthlyTrendPoint,
@@ -64,6 +66,7 @@ import {
   SANDBOX_SCHEMA_VERSION,
   type SandboxDatabase,
 } from "./seed-200";
+import { writeJsonWithRotatingBackup } from "./sandbox-backup";
 
 const STORE_DIR = path.join(process.cwd(), ".edp-sandbox-data");
 const STORE_FILE = path.join(STORE_DIR, "store.json");
@@ -72,7 +75,54 @@ const globalStore = globalThis as unknown as {
   __edpSandboxDb?: SandboxDatabase;
 };
 
+const dbSnapshotStorage = new AsyncLocalStorage<SandboxDatabase>();
+
+export function createEmptySandboxDatabase(): SandboxDatabase {
+  return {
+    version: SANDBOX_SCHEMA_VERSION,
+    departments: [],
+    teams: [],
+    positions: [],
+    users: [],
+    employees: [],
+    privateDetails: [],
+    reportingLines: [],
+    history: [],
+    penaltyRecords: [],
+    attendanceMarks: [],
+    alertThresholds: { ...DEFAULT_ALERT_THRESHOLDS },
+    auditLogs: [],
+    competencyFrameworks: [],
+    assessmentCycles: [],
+    assessmentAssignments: [],
+    assessmentResponses: [],
+    assessmentEvidence: [],
+    calibrationRecords: [],
+    assessmentApprovals: [],
+    assessmentAppeals: [],
+    cycleUnlockLogs: [],
+    idpPlans: [],
+    idpGoals: [],
+    idpProgressLogs: [],
+    trainingCourses: [],
+    courseEnrollments: [],
+    onboardingChecklists: [],
+    potentialAssessments: [],
+    nineBoxPlacements: [],
+    nineBoxAuditLogs: [],
+    successionPlans: [],
+  };
+}
+
+export function runWithDbSnapshot<T>(snapshot: SandboxDatabase, fn: () => T): T {
+  return dbSnapshotStorage.run(snapshot, fn);
+}
+
 function loadDb(): SandboxDatabase {
+  const scoped = dbSnapshotStorage.getStore();
+  if (scoped) {
+    return scoped;
+  }
   if (
     globalStore.__edpSandboxDb &&
     globalStore.__edpSandboxDb.version === SANDBOX_SCHEMA_VERSION
@@ -92,7 +142,14 @@ function loadDb(): SandboxDatabase {
         Array.isArray(parsed.attendanceMarks) &&
         Array.isArray(parsed.competencyFrameworks) &&
         Array.isArray(parsed.assessmentCycles) &&
-        Array.isArray(parsed.assessmentAssignments)
+        Array.isArray(parsed.assessmentAssignments) &&
+        Array.isArray(parsed.idpPlans) &&
+        Array.isArray(parsed.idpGoals) &&
+        Array.isArray(parsed.trainingCourses) &&
+        Array.isArray(parsed.onboardingChecklists) &&
+        Array.isArray(parsed.potentialAssessments) &&
+        Array.isArray(parsed.nineBoxPlacements) &&
+        Array.isArray(parsed.successionPlans)
       ) {
         globalStore.__edpSandboxDb = parsed;
         return parsed;
@@ -107,10 +164,12 @@ function loadDb(): SandboxDatabase {
 }
 
 function saveDb(db: SandboxDatabase): void {
+  if (dbSnapshotStorage.getStore()) {
+    return;
+  }
   globalStore.__edpSandboxDb = db;
   try {
-    fs.mkdirSync(STORE_DIR, { recursive: true });
-    fs.writeFileSync(STORE_FILE, JSON.stringify(db, null, 2), "utf8");
+    writeJsonWithRotatingBackup(STORE_FILE, JSON.stringify(db, null, 2));
   } catch {
     // In read-only environments, keep in memory
   }
@@ -670,7 +729,117 @@ export function createEmployeeForUser(
     reason: "Tạo mới hồ sơ nhân sự CD",
   });
 
+  if (emp.cdCode || emp.employmentStatus === "probation") {
+    ensureDefaultOnboardingItemsInDb(db, emp, user, now);
+    saveDb(db);
+  }
+
   return toViewModel(db, user, emp);
+}
+
+export function ensureDefaultOnboardingItemsInDb(
+  db: SandboxDatabase,
+  emp: Employee,
+  actor: SessionUser,
+  now = new Date().toISOString()
+): OnboardingChecklistItem[] {
+  const dueBase = new Date(`${emp.hireDate}T00:00:00.000Z`);
+  const plusDays = (days: number) =>
+    new Date(dueBase.getTime() + days * 86400000).toISOString().slice(0, 10);
+
+  const templates: Array<{
+    itemKey: string;
+    title: string;
+    category: OnboardingChecklistItem["category"];
+    linkedCourseId: string | null;
+    linkedMilestone: OnboardingChecklistItem["linkedMilestone"];
+    dueDays: number;
+    completed: boolean;
+    note: string | null;
+  }> = [
+    {
+      itemKey: "cd_code",
+      title: `Đăng ký & cấp phát Mã số CD (${emp.cdCode ?? "Chờ cấp"})`,
+      category: "cd_code",
+      linkedCourseId: null,
+      linkedMilestone: "M1_ORIENTATION",
+      dueDays: 3,
+      completed: Boolean(emp.cdCode),
+      note: emp.cdCode ? `Đã cấp Mã số CD ${emp.cdCode}` : null,
+    },
+    {
+      itemKey: "uniform",
+      title: "Cấp phát đồng phục, thẻ tên & bộ dụng cụ cơ bản",
+      category: "uniform",
+      linkedCourseId: null,
+      linkedMilestone: "M1_ORIENTATION",
+      dueDays: 5,
+      completed: false,
+      note: null,
+    },
+    {
+      itemKey: "safety",
+      title: "Hoàn thành khóa Hội nhập & An toàn xe điện",
+      category: "safety",
+      linkedCourseId: "crs-m3-cart",
+      linkedMilestone: "M3_CART_SAFETY",
+      dueDays: 14,
+      completed: false,
+      note: null,
+    },
+    {
+      itemKey: "mentor",
+      title: "Gán Trainer / CD Hạng A kèm cặp thực địa",
+      category: "mentor",
+      linkedCourseId: null,
+      linkedMilestone: "M2_GOLF_BASICS",
+      dueDays: 7,
+      completed: false,
+      note: null,
+    },
+    {
+      itemKey: "assessment_30d",
+      title: "Đánh giá nhập môn 30 ngày & Thực địa 18 hố",
+      category: "assessment_30d",
+      linkedCourseId: "crs-m4-field",
+      linkedMilestone: "M4_FIELD_PRACTICE",
+      dueDays: 30,
+      completed: false,
+      note: null,
+    },
+  ];
+
+  const created: OnboardingChecklistItem[] = [];
+  for (const tpl of templates) {
+    if (
+      db.onboardingChecklists.some(
+        (existing) =>
+          existing.employeeId === emp.id && existing.itemKey === tpl.itemKey
+      )
+    ) {
+      continue;
+    }
+    const item: OnboardingChecklistItem = {
+      id: crypto.randomUUID(),
+      employeeId: emp.id,
+      itemKey: tpl.itemKey,
+      title: tpl.title,
+      category: tpl.category,
+      linkedCourseId: tpl.linkedCourseId,
+      linkedMilestone: tpl.linkedMilestone,
+      dueDate: plusDays(tpl.dueDays),
+      status: tpl.completed ? "completed" : "pending",
+      completedBy: tpl.completed ? actor.id : null,
+      completedByName: tpl.completed ? actor.fullName : null,
+      completedAt: tpl.completed ? now : null,
+      note: tpl.note,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.onboardingChecklists.push(item);
+    created.push(item);
+  }
+  return created;
 }
 
 export function updateEmployeeForUser(

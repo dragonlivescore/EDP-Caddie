@@ -32,6 +32,8 @@ export interface AdminNavItem {
     | "employees"
     | "ops"
     | "assessments"
+    | "idp"
+    | "talent"
     | "import"
     | "users"
     | "audit";
@@ -43,14 +45,14 @@ const ICONS = {
   employees: Users,
   ops: CalendarClock,
   assessments: ClipboardCheck,
+  idp: GraduationCap,
+  talent: TrendingUp,
   import: FileSpreadsheet,
   users: Shield,
   audit: ScrollText,
 };
 
 const ROADMAP_ITEMS = [
-  { label: "Kế hoạch IDP & Đào tạo", phase: "Phase 4", icon: GraduationCap },
-  { label: "Career Path (đến CD Master) & 9-Box", phase: "Phase 5", icon: TrendingUp },
   { label: "Công khai & Đánh giá QR", phase: "Phase 7 (Hoãn)", icon: QrCode },
 ];
 

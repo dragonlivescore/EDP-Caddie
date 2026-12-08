@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import { addEmployeeHistoryEventForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const HistorySchema = z.object({
   eventType: z.enum([
@@ -40,7 +40,11 @@ export async function POST(
         { status: 400 }
       );
     }
-    const created = addEmployeeHistoryEventForUser(session, id, parsed.data);
+    const created = await getDataRepository().addEmployeeHistoryEventForUser(
+      session,
+      id,
+      parsed.data
+    );
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể thêm lịch sử";

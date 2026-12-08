@@ -12,11 +12,12 @@ import {
   UserCheck,
 } from "lucide-react";
 import { requireSession } from "@/lib/auth/session";
-import {
-  getEmployeeDetailForUser,
-  getOpsStatisticsForUser,
-} from "@/lib/data/repository";
-import { listMyAssessmentsForUser } from "@/lib/assessments/repository";
+import { getDataRepository } from "@/lib/data/provider";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
+import { getIdpRepository } from "@/lib/idp/provider";
+import { getTalentRepository } from "@/lib/talent/provider";
+import { MyIdpPanel } from "@/components/portal/MyIdpPanel";
+import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import { canAccessAdminPortal, ROLE_META } from "@/lib/rbac/permissions";
 import {
   formatDateVi,
@@ -38,17 +39,39 @@ export default async function MyProfilePage({
 }) {
   const session = await requireSession();
   const params = await searchParams;
+  const dataRepo = getDataRepository();
   const detail = session.employeeId
-    ? getEmployeeDetailForUser(session, session.employeeId)
+    ? await dataRepo.getEmployeeDetailForUser(session, session.employeeId)
     : null;
   const currentMonth = getCurrentMonthKey();
-  const personalOpsStats = detail
-    ? getOpsStatisticsForUser(session, {
-        month: currentMonth,
-        employeeId: detail.employee.id,
-      })
-    : null;
-  const myAssessments = detail ? listMyAssessmentsForUser(session) : [];
+  const idpRepo = getIdpRepository();
+  const talentRepo = getTalentRepository();
+  const [
+    personalOpsStats,
+    myAssessments,
+    myIdpHub,
+    myCourses,
+    myOnboarding,
+    careerPath,
+  ] = detail
+    ? await Promise.all([
+        dataRepo.getOpsStatisticsForUser(session, {
+          month: currentMonth,
+          employeeId: detail.employee.id,
+        }),
+        getAssessmentRepository().listMyAssessmentsForUser(session),
+        idpRepo.listIdpHubForUser(session, {
+          employeeId: detail.employee.id,
+        }),
+        idpRepo.listCoursesAndEnrollmentsForUser(session, {
+          employeeId: detail.employee.id,
+        }),
+        idpRepo.listOnboardingChecklistsForUser(session, {
+          employeeId: detail.employee.id,
+        }),
+        talentRepo.getCareerPathForUser(session, detail.employee.id),
+      ])
+    : [null, [], null, null, [], null];
 
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
@@ -354,6 +377,8 @@ export default async function MyProfilePage({
               </div>
             </div>
 
+            {careerPath && <CareerPathCard profile={careerPath} />}
+
             {/* Immutable Work History */}
             <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6">
               <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2 mb-4">
@@ -387,6 +412,14 @@ export default async function MyProfilePage({
             </div>
 
             {/* Cuối hồ sơ: Tách riêng 2 mục Phạt / Vi phạm và Xin nghỉ & Đổi ca (Tiêu chí phụ) */}
+            {myIdpHub && (
+              <MyIdpPanel
+                initialGoals={myIdpHub.goals}
+                enrollments={myCourses?.enrollments ?? []}
+                onboarding={myOnboarding[0] ?? null}
+              />
+            )}
+
             {personalOpsStats && (
               <div className="space-y-5 pt-2">
                 <section className="space-y-2.5">

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import { getCalibrationOverviewForUser } from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 export async function GET(
   _request: Request,
@@ -13,7 +13,10 @@ export async function GET(
   }
   try {
     const { id } = await context.params;
-    const data = getCalibrationOverviewForUser(session, id);
+    const data = await getAssessmentRepository().getCalibrationOverviewForUser(
+      session,
+      id
+    );
     return NextResponse.json({ data });
   } catch (err) {
     return handleAssessmentApiError(err);

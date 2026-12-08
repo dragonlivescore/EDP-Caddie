@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
-import { appendAuditLog, listEmployeesForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { buildEmployeeExportWorkbook } from "@/lib/excel/employees-excel";
 import { hasPermission } from "@/lib/rbac/permissions";
 
@@ -18,7 +18,8 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const teamId = searchParams.get("teamId") || undefined;
-  const employees = listEmployeesForUser(session, { teamId });
+  const repo = getDataRepository();
+  const employees = await repo.listEmployeesForUser(session, { teamId });
 
   const includePii = hasPermission(session, "employee_pii:read");
   const includeTotalScore = hasPermission(
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
     includeTotalScore,
   });
 
-  appendAuditLog({
+  await repo.appendAuditLog({
     actor: session,
     action: "EXPORT_EXCEL_EMPLOYEES",
     entityType: "employee",

@@ -448,6 +448,51 @@ export function canManageNewCaddieAssessments(user: SessionUser | null): boolean
   );
 }
 
+export function canApproveIdp(user: SessionUser | null): boolean {
+  if (!user) return false;
+  return (
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("system_admin")
+  );
+}
+
+export function canManageIdpForEmployee(
+  user: SessionUser | null,
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  if (
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("system_admin") ||
+    user.roles.includes("caddy_trainer")
+  ) {
+    return true;
+  }
+  if (user.roles.includes("caddy_supervisor")) {
+    return Boolean(employee.teamId && user.scopedTeamIds.includes(employee.teamId));
+  }
+  return false;
+}
+
+export function canManageCourses(user: SessionUser | null): boolean {
+  if (!user) return false;
+  return (
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("caddy_trainer") ||
+    user.roles.includes("system_admin")
+  );
+}
+
+export function canManageOnboardingForEmployee(
+  user: SessionUser | null,
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  return canManageIdpForEmployee(user, employee);
+}
+
 /**
  * Trừ Tổ trưởng, CD Master & GOM ra, toàn bộ caddie (A/B/C), Assistant & Trainer đều hiển thị sao & điểm.
  */

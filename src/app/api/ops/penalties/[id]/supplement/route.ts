@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import { addPenaltySupplementForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const SupplementSchema = z.object({
   supplementMode: z.enum(["days", "custom"]),
@@ -33,7 +33,11 @@ export async function POST(
       );
     }
 
-    const updated = addPenaltySupplementForUser(session, id, parsed.data);
+    const updated = await getDataRepository().addPenaltySupplementForUser(
+      session,
+      id,
+      parsed.data
+    );
     return NextResponse.json({ data: updated }, { status: 201 });
   } catch (err) {
     const msg =

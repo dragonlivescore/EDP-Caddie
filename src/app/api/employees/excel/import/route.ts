@@ -1,10 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
-import {
-  bulkImportEmployeesForUser,
-  getOrgMetadata,
-  getRawEmployeesSnapshotForValidation,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { parseAndValidateEmployeeExcel } from "@/lib/excel/employees-excel";
 import { hasPermission } from "@/lib/rbac/permissions";
 
@@ -38,8 +34,11 @@ export async function POST(request: Request) {
 
     const arrayBuf = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuf);
-    const existing = getRawEmployeesSnapshotForValidation();
-    const { teams, positions } = getOrgMetadata();
+    const repo = getDataRepository();
+    const [existing, { teams, positions }] = await Promise.all([
+      repo.getRawEmployeesSnapshotForValidation(),
+      repo.getOrgMetadata(),
+    ]);
 
     const preview = parseAndValidateEmployeeExcel(
       buffer,
@@ -82,7 +81,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const summary = bulkImportEmployeesForUser(session, rowsToCommit, mode);
+    const summary = await repo.bulkImportEmployeesForUser(
+      session,
+      rowsToCommit,
+      mode
+    );
     return NextResponse.json({
       ok: true,
       summary,

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import { recordPenaltyForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const RecordPenaltySchema = z.object({
   employeeId: z.string().min(1, "Vui lòng chọn CD"),
@@ -38,7 +38,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const created = recordPenaltyForUser(session, parsed.data);
+    const created = await getDataRepository().recordPenaltyForUser(
+      session,
+      parsed.data
+    );
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể ghi nhận phạt";

@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import {
-  createCycleForUser,
-  listCyclesForUser,
-} from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const CreateCycleSchema = z.object({
   code: z.string().min(3, "Vui lòng nhập mã kỳ đánh giá").max(40),
@@ -36,7 +33,7 @@ export async function GET() {
     return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
   try {
-    const data = listCyclesForUser(session);
+    const data = await getAssessmentRepository().listCyclesForUser(session);
     return NextResponse.json({ data });
   } catch (err) {
     return handleAssessmentApiError(err);
@@ -57,7 +54,10 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const created = createCycleForUser(session, parsed.data);
+    const created = await getAssessmentRepository().createCycleForUser(
+      session,
+      parsed.data
+    );
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     return handleAssessmentApiError(err);

@@ -704,6 +704,37 @@ export function AssessmentEvaluateClient({
         })}
       </div>
 
+      {/* A5: Automatic Training & IDP Evidence Pull for Active Competency Group */}
+      {(() => {
+        const groupEvidence = (detail.trainingEvidence ?? []).filter(
+          (ev) =>
+            !ev.competencyGroupCode ||
+            ev.competencyGroupCode === activeGroup.code
+        );
+        if (groupEvidence.length === 0) return null;
+        return (
+          <div className="bg-teal-50/70 border border-teal-200 rounded-2xl p-3.5 sm:p-4 space-y-2">
+            <p className="text-xs font-bold text-teal-950">
+              Minh chứng Đào tạo &amp; IDP tự động (Nhóm {activeGroup.code}) ·{" "}
+              {groupEvidence.length} mục
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {groupEvidence.map((ev, idx) => (
+                <div
+                  key={`${ev.sourceType}-${idx}`}
+                  className="bg-white/90 border border-teal-200/80 rounded-xl px-3 py-2 text-xs"
+                >
+                  <p className="font-semibold text-[#13221d]">{ev.title}</p>
+                  <p className="text-[11px] text-[#54665f] mt-0.5">
+                    {ev.summary}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Criteria List for Active Group */}
       <div className="space-y-3">
         {activeGroup.criteria.map((crit) => {

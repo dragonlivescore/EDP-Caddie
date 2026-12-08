@@ -14,8 +14,9 @@ import {
   Users,
 } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
-import { getAdminDashboardStats } from "@/lib/data/repository";
-import { getActiveCycleDashboardSnippet } from "@/lib/assessments/repository";
+import { getDataRepository } from "@/lib/data/provider";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
+import { getIdpRepository } from "@/lib/idp/provider";
 import {
   canViewTalent9Box,
   hasPermission,
@@ -33,8 +34,12 @@ export default async function AdminDashboardPage({
 }) {
   const session = await requireAdminSession();
   const params = await searchParams;
-  const stats = getAdminDashboardStats(session);
-  const activeCycleSnippet = getActiveCycleDashboardSnippet(session).cycle;
+  const [stats, activeCycleRes, idpHub] = await Promise.all([
+    getDataRepository().getAdminDashboardStats(session),
+    getAssessmentRepository().getActiveCycleDashboardSnippet(session),
+    getIdpRepository().listIdpHubForUser(session),
+  ]);
+  const activeCycleSnippet = activeCycleRes.cycle;
   const roleMeta = ROLE_META[session.primaryRole];
   const canSeeAnyTotalScore = hasPermission(
     session,
@@ -49,6 +54,21 @@ export default async function AdminDashboardPage({
           <Lock className="w-4 h-4 shrink-0" />
           Vai trò <strong>{roleMeta.label}</strong> không có quyền truy cập chức năng bạn vừa chọn.
         </div>
+      )}
+
+      {idpHub.summary.overdueCount > 0 && (
+        <Link
+          href="/admin/idp"
+          className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs hover:bg-red-100/70 transition"
+        >
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            Có <strong>{idpHub.summary.overdueCount}</strong> mục tiêu IDP quá hạn cần xử lý (tổng {idpHub.summary.totalGoals} mục tiêu đang theo dõi).
+          </span>
+          <span className="inline-flex items-center gap-1 font-bold text-red-800">
+            Mở IDP &amp; Đào tạo <ArrowRight className="w-3.5 h-3.5" />
+          </span>
+        </Link>
       )}
 
       {/* Header */}

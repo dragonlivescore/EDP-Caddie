@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import {
-  listUsersForAdmin,
-  updateUserAccountForAdmin,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const UpdateUserSchema = z.object({
   userId: z.string().min(1),
@@ -33,7 +30,7 @@ export async function GET() {
     return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
   try {
-    const users = listUsersForAdmin(session);
+    const users = await getDataRepository().listUsersForAdmin(session);
     return NextResponse.json({ data: users });
   } catch {
     return NextResponse.json(
@@ -58,7 +55,12 @@ export async function PATCH(request: Request) {
       );
     }
     const { userId, reason, ...rest } = parsed.data;
-    const updated = updateUserAccountForAdmin(session, userId, rest, reason);
+    const updated = await getDataRepository().updateUserAccountForAdmin(
+      session,
+      userId,
+      rest,
+      reason
+    );
     return NextResponse.json({ data: updated });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Cập nhật thất bại";

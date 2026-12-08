@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import {
-  cloneFrameworkVersionForUser,
-  listFrameworksForUser,
-} from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const CloneFrameworkSchema = z.object({
   sourceFrameworkId: z.string().min(1),
@@ -19,7 +16,7 @@ export async function GET() {
     return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
   try {
-    const data = listFrameworksForUser(session);
+    const data = await getAssessmentRepository().listFrameworksForUser(session);
     return NextResponse.json({ data });
   } catch (err) {
     return handleAssessmentApiError(err);
@@ -40,7 +37,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const created = cloneFrameworkVersionForUser(
+    const created = await getAssessmentRepository().cloneFrameworkVersionForUser(
       session,
       parsed.data.sourceFrameworkId,
       {

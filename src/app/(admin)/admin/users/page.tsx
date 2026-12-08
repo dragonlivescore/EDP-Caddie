@@ -1,5 +1,5 @@
 import { requireAdminSession } from "@/lib/auth/session";
-import { getOrgMetadata, listUsersForAdmin } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { hasPermission } from "@/lib/rbac/permissions";
 import { UserRolesClient } from "@/components/admin/UserRolesClient";
 import { redirect } from "next/navigation";
@@ -14,8 +14,11 @@ export default async function AdminUsersPage() {
     redirect("/admin?denied=users");
   }
 
-  const users = listUsersForAdmin(session);
-  const { teams } = getOrgMetadata();
+  const repo = getDataRepository();
+  const [users, { teams }] = await Promise.all([
+    repo.listUsersForAdmin(session),
+    repo.getOrgMetadata(),
+  ]);
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">

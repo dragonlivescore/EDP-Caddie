@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import { unlockCycleForUser } from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const UnlockCycleSchema = z.object({
   reason: z
@@ -30,7 +30,11 @@ export async function POST(
         { status: 400 }
       );
     }
-    const updated = unlockCycleForUser(session, id, parsed.data);
+    const updated = await getAssessmentRepository().unlockCycleForUser(
+      session,
+      id,
+      parsed.data
+    );
     return NextResponse.json({ data: updated });
   } catch (err) {
     return handleAssessmentApiError(err);

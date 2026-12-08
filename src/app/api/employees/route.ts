@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import {
-  createEmployeeForUser,
-  listEmployeesForUser,
-} from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import type { CaddieGrade, ContractType, EmploymentStatus } from "@/types/domain";
 
 const CreateEmployeeSchema = z.object({
@@ -46,7 +43,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
   const { searchParams } = new URL(request.url);
-  const data = listEmployeesForUser(session, {
+  const data = await getDataRepository().listEmployeesForUser(session, {
     search: searchParams.get("search") || undefined,
     teamId: searchParams.get("teamId") || undefined,
     contractType:
@@ -79,7 +76,10 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const created = createEmployeeForUser(session, parsed.data);
+    const created = await getDataRepository().createEmployeeForUser(
+      session,
+      parsed.data
+    );
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể tạo hồ sơ";

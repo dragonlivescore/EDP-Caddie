@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
-import { recordAttendanceMarkForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 const RecordAttendanceSchema = z.object({
   employeeId: z.string().min(1, "Vui lòng chọn CD"),
@@ -29,7 +29,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const created = recordAttendanceMarkForUser(session, parsed.data);
+    const created = await getDataRepository().recordAttendanceMarkForUser(
+      session,
+      parsed.data
+    );
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể đánh dấu";

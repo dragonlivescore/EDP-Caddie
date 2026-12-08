@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import {
-  getAssignmentDetailForUser,
-  saveAssignmentEvaluationForUser,
-} from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const SaveEvaluationSchema = z.object({
   responderType: z.enum(["self", "manager", "trainer"]),
@@ -55,7 +52,10 @@ export async function GET(
   }
   try {
     const { id } = await context.params;
-    const data = getAssignmentDetailForUser(session, id);
+    const data = await getAssessmentRepository().getAssignmentDetailForUser(
+      session,
+      id
+    );
     return NextResponse.json({ data });
   } catch (err) {
     return handleAssessmentApiError(err);
@@ -80,7 +80,11 @@ export async function PUT(
         { status: 400 }
       );
     }
-    const updated = saveAssignmentEvaluationForUser(session, id, parsed.data);
+    const updated = await getAssessmentRepository().saveAssignmentEvaluationForUser(
+      session,
+      id,
+      parsed.data
+    );
     return NextResponse.json({ data: updated });
   } catch (err) {
     return handleAssessmentApiError(err);

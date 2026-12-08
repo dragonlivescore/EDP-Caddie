@@ -1,0 +1,121 @@
+import type {
+  CaddieGrade,
+  ContractType,
+  EmployeeHistoryEvent,
+  EmployeeViewModel,
+  EmploymentStatus,
+  LanguageSkill,
+  OpsStatisticsResult,
+  ReportingLine,
+} from "@/types/domain";
+
+export interface EmployeeFilterParams {
+  search?: string;
+  teamId?: string;
+  contractType?: ContractType | "all";
+  caddieGrade?: CaddieGrade | "all";
+  status?: EmploymentStatus | "all";
+  onlyCaddies?: boolean;
+}
+
+export interface UpsertEmployeeInput {
+  employeeCode?: string;
+  cdCode?: string | null;
+  fullName: string;
+  hireDate: string;
+  teamId: string | null;
+  positionId: string;
+  contractType: ContractType;
+  caddieGrade: CaddieGrade | null;
+  employmentStatus: EmploymentStatus;
+  educationLevel?: string | null;
+  languages?: LanguageSkill[];
+  personalityTags?: string[];
+  isPublicListed?: boolean;
+  privateDetails?: {
+    dateOfBirth?: string | null;
+    gender?: string | null;
+    phone?: string | null;
+    personalEmail?: string | null;
+    nationalIdMasked?: string | null;
+    address?: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactPhone?: string | null;
+    adminNotes?: string | null;
+  };
+}
+
+export interface OpsStatsFilterParams {
+  month?: string;
+  fromDate?: string;
+  toDate?: string;
+  teamId?: string;
+  employeeId?: string;
+  search?: string;
+  includeVoided?: boolean;
+}
+
+export interface ValidatedExcelEmployeeRow {
+  rowNumber: number;
+  employeeCode: string;
+  cdCode: string | null;
+  fullName: string;
+  hireDate: string;
+  teamId: string | null;
+  positionId: string;
+  contractType: ContractType;
+  caddieGrade: CaddieGrade | null;
+  employmentStatus: EmploymentStatus;
+  languages: LanguageSkill[];
+  personalityTags: string[];
+  phone: string | null;
+  dateOfBirth: string | null;
+  gender: string | null;
+  isPublicListed: boolean;
+}
+
+export interface EmployeeDetailResult {
+  employee: EmployeeViewModel;
+  history: EmployeeHistoryEvent[];
+  reportingLines: Array<
+    ReportingLine & { managerName: string; managerCode: string }
+  >;
+  directReportsCount: number;
+}
+
+export interface AdminDashboardStats {
+  totalVisibleEmployees: number;
+  totalVisibleCaddies: number;
+  activeCaddies: number;
+  probationCaddies: number;
+  fullTime: number;
+  partTime: number;
+  byTeam: Array<{
+    code: string;
+    name: string;
+    total: number;
+    gradeA: number;
+    gradeB: number;
+    gradeC: number;
+    fullTime: number;
+    partTime: number;
+    avgScore: number | null;
+    penaltyCount: number;
+    totalPenaltyDays: number;
+    leaveCount: number;
+    shiftSwapCount: number;
+  }>;
+  byGrade: Array<{
+    grade: CaddieGrade;
+    count: number;
+  }>;
+  opsCurrentMonth: OpsStatisticsResult["totals"] & {
+    monthKey: string;
+    monthLabel: string;
+    todayPenalties: number;
+    todayLeaves: number;
+    todaySwaps: number;
+  };
+  topAlertCaddies: OpsStatisticsResult["byCaddie"];
+  recentAuditCount: number | null;
+}

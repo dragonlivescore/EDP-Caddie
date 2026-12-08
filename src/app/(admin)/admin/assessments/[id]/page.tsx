@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { requirePermissionSession } from "@/lib/auth/session";
-import { getAssignmentDetailForUser } from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { AssessmentEvaluateClient } from "@/components/admin/AssessmentEvaluateClient";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,10 @@ export default async function AdminAssessmentEvaluatePage({
 
   let detail;
   try {
-    detail = getAssignmentDetailForUser(session, id);
+    detail = await getAssessmentRepository().getAssignmentDetailForUser(
+      session,
+      id
+    );
   } catch {
     notFound();
   }

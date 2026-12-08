@@ -1,5 +1,5 @@
 import { requireAdminSession } from "@/lib/auth/session";
-import { getOrgMetadata, listEmployeesForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import {
   canCreateEmployee,
   hasPermission,
@@ -11,8 +11,11 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminEmployeesPage() {
   const session = await requireAdminSession();
-  const employees = listEmployeesForUser(session);
-  const { teams, positions } = getOrgMetadata();
+  const repo = getDataRepository();
+  const [employees, { teams, positions }] = await Promise.all([
+    repo.listEmployeesForUser(session),
+    repo.getOrgMetadata(),
+  ]);
 
   const canCreate = canCreateEmployee(session);
   const canImportExport = hasPermission(session, "employees:import_export");

@@ -2,12 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
-import {
-  acknowledgeOrAppealAssignmentForUser,
-  calibrateAssignmentForUser,
-  requestAssignmentRevisionForUser,
-  resolveAppealForUser,
-} from "@/lib/assessments/repository";
+import { getAssessmentRepository } from "@/lib/assessments/provider";
 
 const ActionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -54,26 +49,35 @@ export async function POST(
       );
     }
 
+    const repo = getAssessmentRepository();
     const payload = parsed.data;
     if (payload.action === "revision_request") {
-      const data = requestAssignmentRevisionForUser(session, id, payload.note);
+      const data = await repo.requestAssignmentRevisionForUser(
+        session,
+        id,
+        payload.note
+      );
       return NextResponse.json({ data });
     }
     if (payload.action === "calibrate") {
-      const data = calibrateAssignmentForUser(session, id, {
+      const data = await repo.calibrateAssignmentForUser(session, id, {
         calibratedScore: payload.calibratedScore,
         rationale: payload.rationale,
       });
       return NextResponse.json({ data });
     }
     if (payload.action === "acknowledge" || payload.action === "appeal") {
-      const data = acknowledgeOrAppealAssignmentForUser(session, id, {
-        action: payload.action,
-        reason: payload.action === "appeal" ? payload.reason : undefined,
-      });
+      const data = await repo.acknowledgeOrAppealAssignmentForUser(
+        session,
+        id,
+        {
+          action: payload.action,
+          reason: payload.action === "appeal" ? payload.reason : undefined,
+        }
+      );
       return NextResponse.json({ data });
     }
-    const data = resolveAppealForUser(session, payload.appealId, {
+    const data = await repo.resolveAppealForUser(session, payload.appealId, {
       decision: payload.decision,
       resolutionNote: payload.resolutionNote,
       adjustedFinalScore: payload.adjustedFinalScore,

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
-import { resetSandboxDatabase } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 
 export async function POST() {
   const session = await getSessionUser();
@@ -8,7 +8,7 @@ export async function POST() {
     return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   }
   try {
-    resetSandboxDatabase(session);
+    await getDataRepository().resetSandboxDatabase(session);
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json(

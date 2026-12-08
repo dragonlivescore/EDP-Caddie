@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
-import { getOpsStatisticsForUser } from "@/lib/data/repository";
+import { getDataRepository } from "@/lib/data/provider";
 import { hasPermission } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const data = getOpsStatisticsForUser(session, {
+  const data = await getDataRepository().getOpsStatisticsForUser(session, {
     month: searchParams.get("month") || undefined,
     fromDate: searchParams.get("fromDate") || undefined,
     toDate: searchParams.get("toDate") || undefined,

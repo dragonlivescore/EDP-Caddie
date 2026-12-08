@@ -1,0 +1,230 @@
+import type { AssessmentRepository } from "./interface";
+import {
+  acknowledgeOrAppealAssignmentForUser,
+  calibrateAssignmentForUser,
+  cloneFrameworkVersionForUser,
+  createCycleForUser,
+  getActiveCycleDashboardSnippet,
+  getAssignmentDetailForUser,
+  getCalibrationOverviewForUser,
+  listAssignmentsForCycle,
+  listCyclesForUser,
+  listFrameworksForUser,
+  listMyAssessmentsForUser,
+  requestAssignmentRevisionForUser,
+  resolveAppealForUser,
+  saveAssignmentEvaluationForUser,
+  unlockCycleForUser,
+  updateAssignmentMilestonesForUser,
+  updateCycleStatusForUser,
+  updateFrameworkForUser,
+} from "./repository";
+import type { ResponseInputItem } from "./scoring";
+import type {
+  AssessmentAssignmentDetail,
+  AssessmentAssignmentListItem,
+  AssessmentCycle,
+  AssessmentCycleStatus,
+  AssessmentCycleType,
+  AssessmentCycleView,
+  AssessmentEvidenceType,
+  AssessmentPeriodType,
+  AssessmentResponderType,
+  CalibrationOverview,
+  CompetencyFramework,
+  SessionUser,
+  TrainingMilestoneCode,
+} from "@/types/domain";
+
+export class SandboxAssessmentRepository implements AssessmentRepository {
+  readonly mode = "sandbox" as const;
+
+  async listFrameworksForUser(
+    actor: SessionUser
+  ): Promise<CompetencyFramework[]> {
+    return listFrameworksForUser(actor);
+  }
+
+  async updateFrameworkForUser(
+    actor: SessionUser,
+    frameworkId: string,
+    input: {
+      name?: string;
+      description?: string;
+      isActive?: boolean;
+      groups?: Array<{
+        id: string;
+        name?: string;
+        weightPercent: number;
+        criteria?: Array<{
+          id: string;
+          name?: string;
+          weightInGroup?: number;
+          isRequired?: boolean;
+          allowNa?: boolean;
+          evaluatedByTrainer?: boolean;
+        }>;
+      }>;
+    }
+  ): Promise<CompetencyFramework> {
+    return updateFrameworkForUser(actor, frameworkId, input);
+  }
+
+  async cloneFrameworkVersionForUser(
+    actor: SessionUser,
+    frameworkId: string,
+    input: { versionLabel: string; name?: string }
+  ): Promise<CompetencyFramework> {
+    return cloneFrameworkVersionForUser(actor, frameworkId, input);
+  }
+
+  async listCyclesForUser(actor: SessionUser): Promise<AssessmentCycleView[]> {
+    return listCyclesForUser(actor);
+  }
+
+  async createCycleForUser(
+    actor: SessionUser,
+    input: {
+      code: string;
+      name: string;
+      cycleType?: AssessmentCycleType;
+      periodType: AssessmentPeriodType;
+      startDate: string;
+      endDate: string;
+      selfReviewDeadline?: string | null;
+      managerReviewDeadline?: string | null;
+      frameworkId?: string;
+      initialStatus?: "draft" | "open" | "self_review" | "manager_review";
+      teamIds?: string[];
+      employeeIds?: string[];
+      penaltyDeductionMode?: "reference_only" | "formula_active";
+    }
+  ): Promise<AssessmentCycleView> {
+    return createCycleForUser(actor, input);
+  }
+
+  async updateCycleStatusForUser(
+    actor: SessionUser,
+    cycleId: string,
+    nextStatus: AssessmentCycleStatus,
+    note?: string
+  ): Promise<AssessmentCycleView> {
+    return updateCycleStatusForUser(actor, cycleId, nextStatus, note);
+  }
+
+  async unlockCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: { reason: string; targetStatus?: "published" | "calibration" }
+  ): Promise<AssessmentCycleView> {
+    return unlockCycleForUser(actor, cycleId, input);
+  }
+
+  async listAssignmentsForCycle(
+    actor: SessionUser,
+    cycleId: string,
+    filters?: {
+      teamId?: string;
+      status?: string;
+      search?: string;
+      onlyDiscrepancy?: boolean;
+    }
+  ): Promise<AssessmentAssignmentListItem[]> {
+    return listAssignmentsForCycle(actor, cycleId, filters);
+  }
+
+  async getAssignmentDetailForUser(
+    actor: SessionUser,
+    assignmentId: string
+  ): Promise<AssessmentAssignmentDetail> {
+    return getAssignmentDetailForUser(actor, assignmentId);
+  }
+
+  async saveAssignmentEvaluationForUser(
+    actor: SessionUser,
+    assignmentId: string,
+    input: {
+      responderType: AssessmentResponderType;
+      responses: ResponseInputItem[];
+      evidence?: Array<{
+        criteriaId: string;
+        evidenceType: AssessmentEvidenceType;
+        title: string;
+        description?: string | null;
+        referenceUrl?: string | null;
+      }>;
+      submit: boolean;
+    }
+  ): Promise<AssessmentAssignmentDetail> {
+    return saveAssignmentEvaluationForUser(actor, assignmentId, input);
+  }
+
+  async updateAssignmentMilestonesForUser(
+    actor: SessionUser,
+    assignmentId: string,
+    input: {
+      unlockedMilestones: TrainingMilestoneCode[];
+      note?: string | null;
+    }
+  ): Promise<AssessmentAssignmentDetail> {
+    return updateAssignmentMilestonesForUser(actor, assignmentId, input);
+  }
+
+  async requestAssignmentRevisionForUser(
+    actor: SessionUser,
+    assignmentId: string,
+    note: string
+  ): Promise<AssessmentAssignmentDetail> {
+    return requestAssignmentRevisionForUser(actor, assignmentId, note);
+  }
+
+  async calibrateAssignmentForUser(
+    actor: SessionUser,
+    assignmentId: string,
+    input: { calibratedScore: number; rationale: string }
+  ): Promise<AssessmentAssignmentDetail> {
+    return calibrateAssignmentForUser(actor, assignmentId, input);
+  }
+
+  async getCalibrationOverviewForUser(
+    actor: SessionUser,
+    cycleId: string
+  ): Promise<CalibrationOverview> {
+    return getCalibrationOverviewForUser(actor, cycleId);
+  }
+
+  async acknowledgeOrAppealAssignmentForUser(
+    actor: SessionUser,
+    assignmentId: string,
+    input: { action: "acknowledge" | "appeal"; reason?: string }
+  ): Promise<AssessmentAssignmentDetail> {
+    return acknowledgeOrAppealAssignmentForUser(actor, assignmentId, input);
+  }
+
+  async resolveAppealForUser(
+    actor: SessionUser,
+    appealId: string,
+    input: {
+      decision: "accepted" | "rejected";
+      resolutionNote: string;
+      adjustedFinalScore?: number;
+    }
+  ): Promise<AssessmentAssignmentDetail> {
+    return resolveAppealForUser(actor, appealId, input);
+  }
+
+  async listMyAssessmentsForUser(actor: SessionUser): Promise<
+    Array<{
+      cycle: AssessmentCycle;
+      assignment: AssessmentAssignmentListItem;
+    }>
+  > {
+    return listMyAssessmentsForUser(actor);
+  }
+
+  async getActiveCycleDashboardSnippet(actor: SessionUser): Promise<{
+    cycle: AssessmentCycleView | null;
+  }> {
+    return getActiveCycleDashboardSnippet(actor);
+  }
+}
