@@ -234,9 +234,9 @@ describe("Phase 4.0 Chặng 1 — Production Guards, Rate Limit & Excel/Zod", ()
     expect(templatePreview.errorCount).toBe(0);
     expect(templatePreview.validInsertCount).toBe(3);
     expect(templatePreview.rows.map((r) => r.cdCode)).toEqual([
-      "201",
-      "202",
+      "211",
       "212",
+      "213",
     ]);
     expect(templatePreview.rows[0].parsed?.hireDate).toBe("2024-03-15");
     expect(templatePreview.rows[0].parsed?.contractType).toBe("full_time");

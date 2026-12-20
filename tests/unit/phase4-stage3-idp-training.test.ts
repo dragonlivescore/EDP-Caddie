@@ -37,6 +37,7 @@ import {
   idpPlanToRow,
   idpProgressLogToRow,
   onboardingItemToRow,
+  rowToTrainingCourse,
   trainingCourseToRow,
 } from "@/lib/idp/supabase-mappers";
 import { SupabaseIdpRepository } from "@/lib/idp/supabase-repository";
@@ -434,14 +435,36 @@ describe("Phase 4 Chặng 3 — IDP tự động, Mentor, Khóa học Pre/Post T
 
     const course = await repo.createCourseForUser(TRAINER_USER, {
       code: "CRS-SUPA-01",
-      title: "Khóa đào tạo Supabase",
-      competencyGroupCode: "B",
+      title: "Khóa đào tạo Supabase đa nhóm",
+      competencyGroupCode: "A",
+      deliveryMethod: "on_field",
+      targetAudiences: ["CD Hạng C", "CD Hạng B"],
+      trainingContentItems: [
+        { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt" },
+        { code: "B1", groupCode: "B", label: "Chào hỏi & giao tiếp lịch sự, chuyên nghiệp" },
+      ],
       durationHours: 3,
       passScore: 75,
     });
-    expect(
-      (tables.get("training_courses") ?? []).some((r) => r.id === course.id)
-    ).toBe(true);
+    expect(course.description).toContain("A4");
+    expect(course.trainingContentItems).toHaveLength(2);
+    expect(course.deliveryMethod).toBe("on_field");
+    expect(course.targetAudiences).toEqual(["CD Hạng C", "CD Hạng B"]);
+
+    const storedRow = (tables.get("training_courses") ?? []).find(
+      (r) => r.id === course.id
+    );
+    expect(storedRow).toBeTruthy();
+    const roundTripped = rowToTrainingCourse(storedRow!);
+    expect(roundTripped.trainingContentItems).toEqual(course.trainingContentItems);
+    expect(roundTripped.targetAudiences).toEqual(["CD Hạng C", "CD Hạng B"]);
+    expect(roundTripped.deliveryMethod).toBe("on_field");
+
+    // Cross-group filter finds course via secondary content item group (B)
+    const groupBList = await repo.listCoursesAndEnrollmentsForUser(TRAINER_USER, {
+      groupCode: "B",
+    });
+    expect(groupBList.courses.some((c) => c.id === course.id)).toBe(true);
 
     const enrRes = await repo.recordCourseEnrollmentForUser(TRAINER_USER, {
       courseId: course.id,

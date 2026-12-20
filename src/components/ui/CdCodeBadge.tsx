@@ -21,7 +21,7 @@ export function CdCodeBadge({
     return (
       <span
         className={cn(
-          "inline-flex items-center justify-center rounded-lg font-mono font-bold tracking-tight shrink-0 bg-stone-200/80 text-stone-700",
+          "inline-flex items-center justify-center rounded-lg font-cd-number font-bold tracking-normal shrink-0 bg-stone-200/80 text-stone-700",
           size === "sm" && "px-2 py-0.5 text-[11px] min-w-[38px]",
           size === "md" && "px-2.5 py-1 text-xs min-w-[46px]",
           size === "lg" && "px-3 py-1.5 text-sm min-w-[56px]",
@@ -36,7 +36,7 @@ export function CdCodeBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center justify-center gap-1 rounded-xl font-mono font-bold tracking-tight shrink-0 shadow-xs",
+        "inline-flex items-center justify-center gap-1 rounded-xl font-cd-number font-bold tracking-normal shrink-0 shadow-xs",
         variant === "primary" && "bg-[#0f4c3a] text-[#f6e2b3] ring-1 ring-[#092c22]/20",
         variant === "gold" && "bg-[#e7cf96] text-[#092c22] ring-1 ring-[#c59b43]/40",
         variant === "soft" && "bg-[#e7f3ee] text-[#0f4c3a] ring-1 ring-[#0f4c3a]/20",

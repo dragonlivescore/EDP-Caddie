@@ -842,12 +842,13 @@ export function listCoursesAndEnrollmentsForUser(
   const db = loadSandboxDb();
   const courses = db.trainingCourses
     .filter((c) => {
-      if (
-        filters?.groupCode &&
-        filters.groupCode !== "all" &&
-        c.competencyGroupCode !== filters.groupCode
-      ) {
-        return false;
+      if (filters?.groupCode && filters.groupCode !== "all") {
+        const hasGroupInItems = (c.trainingContentItems ?? []).some(
+          (item) => item.groupCode === filters.groupCode
+        );
+        if (c.competencyGroupCode !== filters.groupCode && !hasGroupInItems) {
+          return false;
+        }
       }
       return true;
     })
@@ -862,7 +863,13 @@ export function listCoursesAndEnrollmentsForUser(
       }
       if (filters?.groupCode && filters.groupCode !== "all") {
         const course = db.trainingCourses.find((c) => c.id === enr.courseId);
-        if (!course || course.competencyGroupCode !== filters.groupCode) {
+        const hasGroupInItems = (course?.trainingContentItems ?? []).some(
+          (item) => item.groupCode === filters.groupCode
+        );
+        if (
+          !course ||
+          (course.competencyGroupCode !== filters.groupCode && !hasGroupInItems)
+        ) {
           return false;
         }
       }
@@ -885,6 +892,13 @@ export function createCourseForUser(
     description?: string;
     competencyGroupCode: string;
     linkedMilestone?: TrainingMilestoneCode | null;
+    trainingContentItems?: Array<{
+      code: string;
+      groupCode: string;
+      label: string;
+    }>;
+    targetAudiences?: string[];
+    deliveryMethod?: "classroom" | "on_field" | "blended";
     durationHours: number;
     passScore?: number;
     isMandatoryOnboarding?: boolean;
@@ -902,14 +916,51 @@ export function createCourseForUser(
     throw new Error(`Mã khóa học ${cleanCode} đã tồn tại.`);
   }
 
+  const seenContentKeys = new Set<string>();
+  const normalizedContentItems = (input.trainingContentItems ?? [])
+    .map((item) => ({
+      code: item.code.trim().toUpperCase(),
+      groupCode: item.groupCode.trim().toUpperCase(),
+      label: item.label.trim(),
+    }))
+    .filter((item) => {
+      if (!item.code || !item.label) return false;
+      const key = `${item.groupCode}:${item.code}:${item.label.toLowerCase()}`;
+      if (seenContentKeys.has(key)) return false;
+      seenContentKeys.add(key);
+      return true;
+    });
+
+  const normalizedAudiences = Array.from(
+    new Set((input.targetAudiences ?? []).map((a) => a.trim()).filter(Boolean))
+  );
+
+  const deliveryMethod =
+    input.deliveryMethod === "classroom" ||
+    input.deliveryMethod === "on_field" ||
+    input.deliveryMethod === "blended"
+      ? input.deliveryMethod
+      : "blended";
+
+  const rawDescription = input.description?.trim() || "";
+  const autoDescription =
+    !rawDescription && normalizedContentItems.length > 0
+      ? `Nội dung đào tạo: ${normalizedContentItems
+          .map((item) => `${item.code} — ${item.label}`)
+          .join(", ")}`.slice(0, 500)
+      : rawDescription;
+
   const now = new Date().toISOString();
   const course: TrainingCourse = {
     id: crypto.randomUUID(),
     code: cleanCode,
     title: input.title.trim(),
-    description: input.description?.trim() || "",
+    description: autoDescription,
     competencyGroupCode: input.competencyGroupCode.trim().toUpperCase(),
     linkedMilestone: input.linkedMilestone ?? null,
+    trainingContentItems: normalizedContentItems,
+    targetAudiences: normalizedAudiences,
+    deliveryMethod,
     durationHours: input.durationHours,
     passScore: input.passScore ?? 75,
     isMandatoryOnboarding: input.isMandatoryOnboarding ?? false,
@@ -926,7 +977,14 @@ export function createCourseForUser(
     action: "CREATE_TRAINING_COURSE",
     entityType: "training_course",
     entityId: course.id,
-    newData: { code: course.code, title: course.title },
+    newData: {
+      code: course.code,
+      title: course.title,
+      competencyGroupCode: course.competencyGroupCode,
+      contentCount: course.trainingContentItems.length,
+      deliveryMethod: course.deliveryMethod,
+      targetAudiences: course.targetAudiences,
+    },
     reason: `Tạo mới khóa học ${course.code}`,
   });
 

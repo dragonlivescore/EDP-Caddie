@@ -490,6 +490,18 @@ export function shouldDisplayCaddieStars(positionCode: string | null | undefined
   );
 }
 
+export const NON_CD_POSITION_CODES = ["GOM", "CADDIE_MASTER"] as const;
+
+/**
+ * Mọi nhân sự dưới CD Master, System Admin và GOM (bao gồm Tổ trưởng, Đội Hỗ trợ, Đội Trainer và CD A/B/C) đều có Mã số CD.
+ */
+export function requiresCdCodeForPosition(
+  positionCode: string | null | undefined
+): boolean {
+  if (!positionCode) return false;
+  return !["GOM", "CADDIE_MASTER"].includes(positionCode);
+}
+
 export function sanitizePrivateDetailsForUser(
   user: SessionUser | null,
   employee: Pick<Employee, "id">,

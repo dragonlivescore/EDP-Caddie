@@ -17,6 +17,18 @@ const CreateCourseSchema = z.object({
     ])
     .nullable()
     .optional(),
+  trainingContentItems: z
+    .array(
+      z.object({
+        code: z.string().min(1).max(32),
+        groupCode: z.enum(["A", "B", "C", "E"]),
+        label: z.string().min(2).max(200),
+      })
+    )
+    .max(50)
+    .optional(),
+  targetAudiences: z.array(z.string().min(1).max(80)).max(20).optional(),
+  deliveryMethod: z.enum(["classroom", "on_field", "blended"]).optional(),
   durationHours: z.coerce.number().min(0.5).max(200),
   passScore: z.coerce.number().min(1).max(100).optional(),
   isMandatoryOnboarding: z.boolean().optional(),

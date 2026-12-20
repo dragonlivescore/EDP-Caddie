@@ -440,7 +440,11 @@ describe("Phase 5.5 — C1 Executive Dashboard, C2 Notifications, C3 Search, C4 
   it("C2: syncDynamicNotificationsForUser syncs IDP/mentor/cycle/penalty notifications idempotently and enforces per-user isolation", () => {
     const db = loadSandboxDb();
     const t1Caddies = db.employees.filter(
-      (e) => e.cdCode && e.teamId === "team-t1" && e.employmentStatus === "active"
+      (e) =>
+        e.cdCode &&
+        e.teamId === "team-t1" &&
+        e.employmentStatus === "active" &&
+        e.id !== "emp-tl-1"
     );
     const cd1 = t1Caddies[0]!;
     const cdUser: SessionUser = {

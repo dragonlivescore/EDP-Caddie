@@ -111,6 +111,7 @@ export default async function AdminLayout({
       roleLabel={roleMeta.label}
       roleShortLabel={roleMeta.shortLabel}
       userName={session.fullName}
+      userCdCode={session.cdCode ?? null}
       scopeNote={roleMeta.canSeeTotalScoreNote}
       mode={session.mode}
       hasEmployeeProfile={Boolean(session.employeeId)}

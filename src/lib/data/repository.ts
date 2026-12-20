@@ -244,6 +244,13 @@ export function getSandboxUserById(id: string): UserAccount | null {
   return db.users.find((u) => u.id === id) ?? null;
 }
 
+export function getSandboxEmployeeCdCode(employeeId: string | null): string | null {
+  if (!employeeId) return null;
+  const db = loadDb();
+  const emp = db.employees.find((e) => e.id === employeeId);
+  return emp?.cdCode ?? null;
+}
+
 export function listDemoAccountsForLogin() {
   const db = loadDb();
   return db.users
@@ -458,6 +465,7 @@ function toViewModel(
     positionCode: pos?.code ?? "CADDIE_C",
     positionName: pos?.name ?? "CD",
     directManagerId: manager?.id ?? null,
+    directManagerCdCode: manager?.cdCode ?? null,
     directManagerName: manager?.fullName ?? null,
     experienceYears: calculateExperienceYears(emp.hireDate),
     edpTotalScore: allowScore ? publicSkillRating : null,

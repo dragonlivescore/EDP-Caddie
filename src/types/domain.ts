@@ -203,6 +203,7 @@ export interface SessionUser {
   primaryRole: RoleCode;
   scopedTeamIds: string[];
   employeeId: string | null;
+  cdCode?: string | null;
   mode: "supabase" | "sandbox";
 }
 
@@ -373,6 +374,7 @@ export interface EmployeeViewModel extends Omit<Employee, "publicSkillRating"> {
   positionCode: string;
   positionName: string;
   directManagerId: string | null;
+  directManagerCdCode?: string | null;
   directManagerName: string | null;
   experienceYears: number;
   /** Visible ONLY to GOM, Caddie Master, Tổ trưởng (own team), and Self (published) per [Q8] */
@@ -866,6 +868,14 @@ export interface IdpGoalView extends IdpGoal {
   canMentorCheckin: boolean;
 }
 
+export type TrainingCourseDeliveryMethod = "classroom" | "on_field" | "blended";
+
+export interface TrainingCourseContentItem {
+  code: string;
+  groupCode: string;
+  label: string;
+}
+
 export interface TrainingCourse {
   id: string;
   code: string;
@@ -873,6 +883,9 @@ export interface TrainingCourse {
   description: string;
   competencyGroupCode: string;
   linkedMilestone: TrainingMilestoneCode | null;
+  trainingContentItems: TrainingCourseContentItem[];
+  targetAudiences: string[];
+  deliveryMethod: TrainingCourseDeliveryMethod;
   durationHours: number;
   passScore: number;
   isMandatoryOnboarding: boolean;

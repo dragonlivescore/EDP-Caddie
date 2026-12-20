@@ -15,7 +15,10 @@ import {
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
-import { shouldDisplayCaddieStars } from "@/lib/rbac/permissions";
+import {
+  requiresCdCodeForPosition,
+  shouldDisplayCaddieStars,
+} from "@/lib/rbac/permissions";
 import {
   formatDateVi,
   formatExperienceLabel,
@@ -319,18 +322,27 @@ export function EmployeeDetailClient({
           className="bg-white rounded-2xl border border-[#e3e8e2] p-5 sm:p-6 shadow-sm space-y-4 text-xs"
         >
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="block font-bold text-[#0f4c3a] mb-1">
-                Mã số CD (VD: 03, 78, 212)
-              </label>
-              <input
-                disabled={!employee.canEdit}
-                value={form.cdCode}
-                onChange={(e) => setForm({ ...form, cdCode: e.target.value })}
-                placeholder="Trống nếu là quản lý"
-                className="w-full px-3 py-2.5 rounded-lg border border-[#0f4c3a]/40 font-mono text-sm font-bold disabled:bg-stone-50"
-              />
-            </div>
+            {(() => {
+              const selectedPos = positions.find(
+                (p) => p.id === form.positionId
+              );
+              const needsCdCode = requiresCdCodeForPosition(selectedPos?.code);
+              return (
+                <div>
+                  <label className="block font-bold text-[#0f4c3a] mb-1">
+                    Mã số CD {needsCdCode ? "(*)" : "(VD: 03, 78, 201)"}
+                  </label>
+                  <input
+                    disabled={!employee.canEdit}
+                    required={needsCdCode && employee.canEdit}
+                    value={form.cdCode}
+                    onChange={(e) => setForm({ ...form, cdCode: e.target.value })}
+                    placeholder="Trống nếu là GOM hoặc CD Master"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#0f4c3a]/40 font-cd-number text-sm font-bold disabled:bg-stone-50"
+                  />
+                </div>
+              );
+            })()}
             <div>
               <label className="block font-semibold mb-1">Họ và tên</label>
               <input

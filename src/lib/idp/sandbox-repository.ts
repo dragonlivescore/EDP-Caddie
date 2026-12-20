@@ -27,6 +27,8 @@ import type {
   OnboardingItemStatus,
   SessionUser,
   TrainingCourse,
+  TrainingCourseContentItem,
+  TrainingCourseDeliveryMethod,
   TrainingEvidenceItem,
   TrainingMilestoneCode,
 } from "@/types/domain";
@@ -116,6 +118,9 @@ export class SandboxIdpRepository implements IdpTrainingRepository {
       description?: string;
       competencyGroupCode: string;
       linkedMilestone?: TrainingMilestoneCode | null;
+      trainingContentItems?: TrainingCourseContentItem[];
+      targetAudiences?: string[];
+      deliveryMethod?: TrainingCourseDeliveryMethod;
       durationHours: number;
       passScore?: number;
       isMandatoryOnboarding?: boolean;

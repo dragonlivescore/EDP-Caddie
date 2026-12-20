@@ -15,7 +15,77 @@ import { getDataRepository } from "@/lib/data/provider";
 import { authenticateSandboxUser } from "@/lib/data/repository";
 import { getPrimaryRole, ROLE_META } from "@/lib/rbac/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+} from "@/lib/supabase/server";
+import { normalizeCdCode } from "@/lib/utils";
+import type { RoleCode } from "@/types/domain";
+
+async function resolveSupabaseLoginEmail(
+  identifier: string
+): Promise<{ email: string } | { error: string; status: number }> {
+  const trimmed = identifier.trim();
+  if (trimmed.includes("@")) {
+    return { email: trimmed.toLowerCase() };
+  }
+
+  const adminClient = createSupabaseAdminClient();
+  if (!adminClient) {
+    return {
+      error:
+        "Đăng nhập bằng Mã số CD trên Supabase yêu cầu cấu hình SUPABASE_SERVICE_ROLE_KEY, hoặc vui lòng đăng nhập bằng Email.",
+      status: 400,
+    };
+  }
+
+  const normCd = normalizeCdCode(trimmed);
+  const upperCode = trimmed.toUpperCase();
+
+  let matchedEmp: { user_id: string | null } | null = null;
+
+  if (normCd) {
+    const { data } = await adminClient
+      .from("employees")
+      .select("user_id")
+      .neq("employment_status", "resigned")
+      .eq("cd_code", normCd)
+      .maybeSingle();
+    if (data) matchedEmp = data;
+  }
+
+  if (!matchedEmp) {
+    const { data } = await adminClient
+      .from("employees")
+      .select("user_id")
+      .neq("employment_status", "resigned")
+      .eq("employee_code", upperCode)
+      .maybeSingle();
+    if (data) matchedEmp = data;
+  }
+
+  if (!matchedEmp?.user_id) {
+    return {
+      error: "Thông tin đăng nhập hoặc mật khẩu không chính xác.",
+      status: 401,
+    };
+  }
+
+  const { data: userRow } = await adminClient
+    .from("users")
+    .select("email, is_active")
+    .eq("id", matchedEmp.user_id)
+    .maybeSingle();
+
+  if (!userRow?.email || userRow.is_active === false) {
+    return {
+      error: "Thông tin đăng nhập hoặc mật khẩu không chính xác.",
+      status: 401,
+    };
+  }
+
+  return { email: String(userRow.email).toLowerCase() };
+}
 
 const LoginSchema = z.object({
   // Hỗ trợ đăng nhập bằng Mã số CD (VD: 01, 03, 78, 212) hoặc Email
@@ -78,6 +148,17 @@ export async function POST(request: Request) {
     }
 
     if (isSupabaseConfigured()) {
+      const resolved = await resolveSupabaseLoginEmail(identifier);
+      if ("error" in resolved) {
+        if (resolved.status === 401) {
+          recordLoginFailure({ clientIp, identifier });
+        }
+        return NextResponse.json(
+          { error: resolved.error },
+          { status: resolved.status }
+        );
+      }
+
       const supabase = await createSupabaseServerClient();
       if (!supabase) {
         return NextResponse.json(
@@ -86,7 +167,7 @@ export async function POST(request: Request) {
         );
       }
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: identifier,
+        email: resolved.email,
         password,
       });
       if (error || !data.user) {
@@ -96,8 +177,26 @@ export async function POST(request: Request) {
           { status: 401 }
         );
       }
+
       clearLoginFailureOnSuccess({ clientIp, identifier });
-      return NextResponse.json({ ok: true, redirectTo: "/admin" });
+
+      const { data: roleRows } = await supabase
+        .from("user_roles")
+        .select("roles(code)")
+        .eq("user_id", data.user.id);
+
+      const roles: RoleCode[] = [];
+      for (const row of roleRows || []) {
+        const roleObj = row.roles as unknown as { code?: RoleCode } | null;
+        if (roleObj?.code && !roles.includes(roleObj.code)) {
+          roles.push(roleObj.code);
+        }
+      }
+      if (roles.length === 0) roles.push("caddy_employee");
+      const primaryRole = getPrimaryRole(roles);
+      const redirectTo = ROLE_META[primaryRole].defaultPath;
+
+      return NextResponse.json({ ok: true, redirectTo });
     }
 
     const account = authenticateSandboxUser(identifier, password);

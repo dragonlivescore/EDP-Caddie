@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   ClipboardList,
+  Plus,
   Sparkles,
   Target,
   UserCheck,
@@ -20,6 +21,10 @@ import type {
   TrainingMilestoneCode,
 } from "@/types/domain";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import {
+  CreateTrainingCourseModal,
+  type CompetencyGroupOption,
+} from "@/components/admin/CreateTrainingCourseModal";
 import { IdpCoursesTab } from "@/components/admin/IdpCoursesTab";
 import { IdpOnboardingTab } from "@/components/admin/IdpOnboardingTab";
 import { formatDateVi } from "@/lib/utils";
@@ -32,6 +37,7 @@ export function IdpTrainingHubClient({
   caddies,
   teams,
   cycles,
+  competencyGroups,
   canApprove,
   canManageCourses,
 }: {
@@ -47,6 +53,7 @@ export function IdpTrainingHubClient({
   }>;
   teams: Team[];
   cycles: Array<{ id: string; code: string; name: string; status: string }>;
+  competencyGroups: CompetencyGroupOption[];
   canApprove: boolean;
   canManageCourses: boolean;
 }) {
@@ -66,6 +73,7 @@ export function IdpTrainingHubClient({
   const [gapThreshold, setGapThreshold] = useState("2.5");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [showCreateCourseModal, setShowCreateCourseModal] = useState(false);
 
   const visibleGoals = idpHub.goals.filter((g) => {
     if (teamFilter !== "all" && g.teamId !== teamFilter) return false;
@@ -160,32 +168,44 @@ export function IdpTrainingHubClient({
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {(
-          [
-            { id: "idp", label: "Kế hoạch IDP & Mentor", icon: Target },
-            { id: "courses", label: "Kho khóa học & Pre/Post Test", icon: BookOpen },
-            { id: "onboarding", label: "Onboarding CD Mới", icon: ClipboardList },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer ${
-                active
-                  ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
-                  : "bg-white text-[#13221d] border-[#d6ddd5] hover:bg-[#f7f8f5]"
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              {tab.label}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+        <div className="flex gap-2 overflow-x-auto">
+          {(
+            [
+              { id: "idp", label: "Kế hoạch IDP & Mentor", icon: Target },
+              { id: "courses", label: "Kho khóa học & Pre/Post Test", icon: BookOpen },
+              { id: "onboarding", label: "Onboarding CD Mới", icon: ClipboardList },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold whitespace-nowrap cursor-pointer ${
+                  active
+                    ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
+                    : "bg-white text-[#13221d] border-[#d6ddd5] hover:bg-[#f7f8f5]"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        {canManageCourses && (
+          <button
+            type="button"
+            onClick={() => setShowCreateCourseModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Tạo khóa đào tạo
+          </button>
+        )}
       </div>
 
       {banner && (
@@ -395,7 +415,7 @@ export function IdpTrainingHubClient({
           enrollments={enrollments}
           caddies={caddies}
           canManageCourses={canManageCourses}
-          onCourseCreated={(course) => setCourses((prev) => [course, ...prev])}
+          onOpenCreateCourse={() => setShowCreateCourseModal(true)}
           onEnrollmentRecorded={(
             enrollment,
             _unlocked: TrainingMilestoneCode[]
@@ -421,6 +441,18 @@ export function IdpTrainingHubClient({
           }
         />
       )}
+      <CreateTrainingCourseModal
+        open={showCreateCourseModal}
+        onClose={() => setShowCreateCourseModal(false)}
+        competencyGroups={competencyGroups}
+        onCourseCreated={(course) => {
+          setCourses((prev) => [course, ...prev]);
+          setActiveTab("courses");
+          setBanner(
+            `Đã tạo khóa đào tạo [${course.code}] ${course.title} (${course.trainingContentItems.length} nội dung gắn khung năng lực).`
+          );
+        }}
+      />
     </div>
   );
 }

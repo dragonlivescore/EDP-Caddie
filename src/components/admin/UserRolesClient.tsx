@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, RotateCcw, Shield, ShieldAlert } from "lucide-react";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { ALL_ROLE_CODES, ROLE_META } from "@/lib/rbac/permissions";
 import { formatDateTimeVi } from "@/lib/utils";
 import type { RoleCode, Team, UserAccount } from "@/types/domain";
@@ -10,11 +11,13 @@ import type { RoleCode, Team, UserAccount } from "@/types/domain";
 export function UserRolesClient({
   users,
   teams,
+  employeeCdById,
   canManage,
   isSandboxMode,
 }: {
   users: Omit<UserAccount, "passwordPlainDemo">[];
   teams: Team[];
+  employeeCdById: Record<string, string | null>;
   canManage: boolean;
   isSandboxMode: boolean;
 }) {
@@ -160,9 +163,14 @@ export function UserRolesClient({
               <div key={u.id} className="p-4 space-y-2.5 text-xs">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-bold text-sm text-[#13221d] truncate">
-                      {u.fullName}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {u.employeeId && employeeCdById[u.employeeId] && (
+                        <CdCodeBadge code={employeeCdById[u.employeeId]} size="sm" />
+                      )}
+                      <p className="font-bold text-sm text-[#13221d] truncate">
+                        {u.fullName}
+                      </p>
+                    </div>
                     <p className="font-mono text-[11px] text-[#54665f] truncate">
                       {u.email}
                     </p>
@@ -226,12 +234,19 @@ export function UserRolesClient({
                 return (
                   <tr key={u.id} className="hover:bg-[#f3f9f6]/40">
                     <td className="px-5 py-3">
-                      <p className="font-semibold text-[#13221d]">
-                        {u.fullName}
-                      </p>
-                      <p className="font-mono text-[11px] text-[#54665f]">
-                        {u.email}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        {u.employeeId && employeeCdById[u.employeeId] && (
+                          <CdCodeBadge code={employeeCdById[u.employeeId]} size="sm" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#13221d]">
+                            {u.fullName}
+                          </p>
+                          <p className="font-mono text-[11px] text-[#54665f]">
+                            {u.email}
+                          </p>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       {canManage ? (

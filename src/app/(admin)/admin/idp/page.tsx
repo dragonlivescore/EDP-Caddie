@@ -17,7 +17,7 @@ export default async function AdminIdpPage() {
   const dataRepo = getDataRepository();
   const assessmentRepo = getAssessmentRepository();
 
-  const [idpHub, coursesData, onboarding, employees, { teams }, cycles] =
+  const [idpHub, coursesData, onboarding, employees, { teams }, cycles, frameworks] =
     await Promise.all([
       idpRepo.listIdpHubForUser(session),
       idpRepo.listCoursesAndEnrollmentsForUser(session),
@@ -25,7 +25,28 @@ export default async function AdminIdpPage() {
       dataRepo.listEmployeesForUser(session, { onlyCaddies: true }),
       dataRepo.getOrgMetadata(),
       assessmentRepo.listCyclesForUser(session),
+      assessmentRepo.listFrameworksForUser(session),
     ]);
+
+  const activeFramework =
+    frameworks.find((f) => f.isActive) ?? frameworks[0] ?? null;
+  const competencyGroups = (activeFramework?.groups ?? [])
+    .slice()
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((g) => ({
+      code: g.code,
+      name: g.name,
+      weightPercent: g.weightPercent,
+      description: g.description,
+      criteria: g.criteria
+        .slice()
+        .sort((a, b) => a.displayOrder - b.displayOrder)
+        .map((c) => ({
+          code: c.code,
+          name: c.name,
+          description: c.description,
+        })),
+    }));
 
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
@@ -60,6 +81,7 @@ export default async function AdminIdpPage() {
           name: c.name,
           status: c.status,
         }))}
+        competencyGroups={competencyGroups}
         canApprove={canApproveIdp(session)}
         canManageCourses={canManageCourses(session)}
       />

@@ -149,14 +149,41 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     );
 
     const allCaddies = listEmployeesForUser(MASTER_USER, { onlyCaddies: true });
-    expect(allCaddies).toHaveLength(200);
+    // 200 CD (01..200) + 4 Tổ trưởng (201..204) + 3 Trainer (205..207) + 3 Assistant (208..210)
+    expect(allCaddies).toHaveLength(210);
     expect(allCaddies[0].cdCode).toBe("01");
     expect(allCaddies[2].cdCode).toBe("03");
     expect(allCaddies[77].cdCode).toBe("78");
     expect(allCaddies[199].cdCode).toBe("200");
+    expect(allCaddies[200].cdCode).toBe("201");
+    expect(allCaddies[209].cdCode).toBe("210");
+
+    // GOM & CD Master không có số CD; toàn bộ nhân sự bên dưới đều có số CD
+    expect(gomDetail?.employee.cdCode).toBeNull();
+    expect(masterDetail?.employee.cdCode).toBeNull();
+    for (const id of [
+      "emp-tl-1",
+      "emp-tl-2",
+      "emp-tl-3",
+      "emp-tl-4",
+      "emp-tr-1",
+      "emp-tr-2",
+      "emp-tr-3",
+      "emp-as-1",
+      "emp-as-2",
+      "emp-as-3",
+    ]) {
+      expect(allCaddies.some((c) => c.id === id && Boolean(c.cdCode))).toBe(true);
+    }
 
     for (const code of ["T1", "T2", "T3", "T4"]) {
-      expect(allCaddies.filter((c) => c.teamCode === code)).toHaveLength(50);
+      const teamWithCd = allCaddies.filter((c) => c.teamCode === code);
+      expect(teamWithCd).toHaveLength(51); // 50 CD + 1 Tổ trưởng
+      expect(
+        teamWithCd.filter((c) =>
+          ["CADDIE_A", "CADDIE_B", "CADDIE_C"].includes(c.positionCode)
+        )
+      ).toHaveLength(50);
     }
   });
 
@@ -168,6 +195,15 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
 
     const byCdSingleDigit = authenticateSandboxUser("3", "Demo@123");
     expect(byCdSingleDigit?.id).toBe("usr-caddy-3");
+
+    const byLeaderCd = authenticateSandboxUser("201", "Demo@123");
+    expect(byLeaderCd?.id).toBe("usr-tl-1");
+
+    const byTrainerCd = authenticateSandboxUser("205", "Demo@123");
+    expect(byTrainerCd?.id).toBe("usr-trainer");
+
+    const byAssistantCd = authenticateSandboxUser("208", "Demo@123");
+    expect(byAssistantCd?.id).toBe("usr-assistant");
 
     const byGomEmail = authenticateSandboxUser("gom@edpcaddie.vn", "Demo@123");
     expect(byGomEmail?.id).toBe("usr-gom");
@@ -183,9 +219,9 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     const assistantList = listEmployeesForUser(ASSISTANT_USER, { onlyCaddies: true });
     const cdList = listEmployeesForUser(CD_01_USER, { onlyCaddies: true });
 
-    // GOM & CD Master: full 200 CD, PII, total score, 9-Box, Audit Log
-    expect(gomList).toHaveLength(200);
-    expect(masterList).toHaveLength(200);
+    // GOM & CD Master: full 210 nhân sự có Mã số CD (200 CD + 4 Tổ trưởng + 3 Trainer + 3 Assistant)
+    expect(gomList).toHaveLength(210);
+    expect(masterList).toHaveLength(210);
     expect(canViewTalent9Box(GOM_USER)).toBe(true);
     expect(canViewTalent9Box(MASTER_USER)).toBe(true);
     expect(hasPermission(GOM_USER, "employee_pii:read")).toBe(true);
@@ -193,17 +229,25 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     expect(hasPermission(GOM_USER, "audit_logs:read")).toBe(true);
     expect(hasPermission(MASTER_USER, "audit_logs:read")).toBe(true);
 
-    // Tổ trưởng Tổ 1: strictly Tổ 1 (50 CD), sees total score of Tổ 1, blocked Tổ 2, PII & 9-Box
-    expect(t1List).toHaveLength(50);
+    // Tổ trưởng Tổ 1: strictly Tổ 1 (50 CD + 1 Tổ trưởng), sees total score of Tổ 1, blocked Tổ 2, PII & 9-Box
+    expect(t1List).toHaveLength(51);
     expect(t1List.every((c) => c.teamCode === "T1")).toBe(true);
     expect(t1List.find((c) => c.id === "emp-cd-01")?.edpTotalScore).not.toBeNull();
     expect(getEmployeeDetailForUser(LEADER_T1_USER, "emp-cd-02")).toBeNull();
     expect(canViewTalent9Box(LEADER_T1_USER)).toBe(false);
     expect(canEditEmployee(LEADER_T1_USER, { id: "emp-tl-1", teamId: "team-t1" })).toBe(false);
 
-    // Trainer & Assistant: xem được điểm tổng (trừ Tổ trưởng), nhưng VẪN bị chặn PII & 9-Box
-    expect(trainerList.every((c) => c.privateDetails === null)).toBe(true);
-    expect(assistantList.every((c) => c.privateDetails === null)).toBe(true);
+    // Trainer & Assistant: xem được điểm tổng (trừ Tổ trưởng), nhưng VẪN bị chặn PII của người khác & 9-Box
+    expect(
+      trainerList
+        .filter((c) => c.id !== TRAINER_USER.employeeId)
+        .every((c) => c.privateDetails === null)
+    ).toBe(true);
+    expect(
+      assistantList
+        .filter((c) => c.id !== ASSISTANT_USER.employeeId)
+        .every((c) => c.privateDetails === null)
+    ).toBe(true);
     expect(canViewTotalScore(TRAINER_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(true);
     expect(canViewTotalScore(ASSISTANT_USER, { id: "emp-cd-01", teamId: "team-t1" })).toBe(true);
     expect(canViewTalent9Box(TRAINER_USER)).toBe(false);
@@ -406,7 +450,7 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     );
     expect(templatePreview.errorCount).toBe(0);
     expect(templatePreview.validInsertCount).toBe(3);
-    expect(templatePreview.rows[2].cdCode).toBe("212");
+    expect(templatePreview.rows[2].cdCode).toBe("213");
 
     // Workbook with deliberate errors (duplicate Mã số CD in file & collision with CD 03)
     const wb = XLSX.utils.book_new();

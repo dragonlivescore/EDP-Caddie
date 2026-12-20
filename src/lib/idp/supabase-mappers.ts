@@ -13,6 +13,8 @@ import type {
   OnboardingItemStatus,
   RoleCode,
   TrainingCourse,
+  TrainingCourseContentItem,
+  TrainingCourseDeliveryMethod,
   TrainingMilestoneCode,
 } from "@/types/domain";
 
@@ -146,6 +148,36 @@ export function idpProgressLogToRow(log: IdpProgressLog): SqlRow {
 }
 
 export function rowToTrainingCourse(row: SqlRow): TrainingCourse {
+  const rawItems = Array.isArray(row.training_content_items)
+    ? row.training_content_items
+    : [];
+  const trainingContentItems: TrainingCourseContentItem[] = rawItems
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object"
+    )
+    .map((item) => ({
+      code: str(item.code),
+      groupCode: str(item.groupCode ?? item.group_code, "A"),
+      label: str(item.label),
+    }))
+    .filter((item) => item.code.length > 0 && item.label.length > 0);
+
+  const rawAudiences = Array.isArray(row.target_audiences)
+    ? row.target_audiences
+    : [];
+  const targetAudiences = rawAudiences
+    .map((a) => str(a).trim())
+    .filter(Boolean);
+
+  const rawDelivery = str(row.delivery_method, "blended");
+  const deliveryMethod: TrainingCourseDeliveryMethod =
+    rawDelivery === "classroom" ||
+    rawDelivery === "on_field" ||
+    rawDelivery === "blended"
+      ? rawDelivery
+      : "blended";
+
   return {
     id: str(row.id),
     code: str(row.code),
@@ -153,6 +185,9 @@ export function rowToTrainingCourse(row: SqlRow): TrainingCourse {
     description: str(row.description),
     competencyGroupCode: str(row.competency_group_code, "A"),
     linkedMilestone: nullStr(row.linked_milestone) as TrainingMilestoneCode | null,
+    trainingContentItems,
+    targetAudiences,
+    deliveryMethod,
     durationHours: num(row.duration_hours, 2),
     passScore: num(row.pass_score, 75),
     isMandatoryOnboarding: bool(row.is_mandatory_onboarding, false),
@@ -171,6 +206,9 @@ export function trainingCourseToRow(course: TrainingCourse): SqlRow {
     description: course.description,
     competency_group_code: course.competencyGroupCode,
     linked_milestone: course.linkedMilestone,
+    training_content_items: course.trainingContentItems ?? [],
+    target_audiences: course.targetAudiences ?? [],
+    delivery_method: course.deliveryMethod ?? "blended",
     duration_hours: course.durationHours,
     pass_score: course.passScore,
     is_mandatory_onboarding: course.isMandatoryOnboarding,

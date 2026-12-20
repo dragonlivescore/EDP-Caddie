@@ -96,14 +96,14 @@ BEGIN
       position_id, contract_type, caddie_grade, employment_status,
       languages, personality_tags, is_public_listed
     ) VALUES (
-      'TL0' || i, NULL,
+      'TL0' || i, (200 + i)::TEXT,
       (ARRAY['Trần Minh Đức','Lê Thị Thu Hà','Phạm Văn Khánh','Hoàng Thị Mai Anh'])[i],
       DATE '2018-01-15' + (i * 90),
       v_dept_id, v_team_ids[i], v_pos_leader, 'full_time', NULL, 'active',
       '[{"code":"vi","label":"Tiếng Việt","level":"Bản ngữ"},{"code":"en","label":"Tiếng Anh","level":"Giao tiếp tốt"}]'::jsonb,
       ARRAY['Chu đáo','Nhanh nhẹn'], false
     )
-    ON CONFLICT (employee_code) DO UPDATE SET full_name = EXCLUDED.full_name
+    ON CONFLICT (employee_code) DO UPDATE SET full_name = EXCLUDED.full_name, cd_code = EXCLUDED.cd_code
     RETURNING id INTO v_emp_id;
 
     v_leader_emp_ids := array_append(v_leader_emp_ids, v_emp_id);
@@ -121,26 +121,26 @@ BEGIN
       position_id, contract_type, caddie_grade, employment_status,
       languages, personality_tags, is_public_listed
     ) VALUES (
-      'TR0' || i, NULL,
+      'TR0' || i, (204 + i)::TEXT,
       (ARRAY['Vũ Quang Hải','Đặng Thị Thanh Tâm','Bùi Đức Thành'])[i],
       DATE '2019-06-01' + (i * 60),
       v_dept_id, v_trainer_team_id, v_pos_trainer, 'full_time', NULL, 'active',
       '[{"code":"vi","label":"Tiếng Việt","level":"Bản ngữ"},{"code":"en","label":"Tiếng Anh","level":"Thành thạo"}]'::jsonb,
       ARRAY['Kiên nhẫn','Tỉ mỉ'], false
-    ) ON CONFLICT (employee_code) DO NOTHING;
+    ) ON CONFLICT (employee_code) DO UPDATE SET cd_code = EXCLUDED.cd_code;
 
     INSERT INTO public.employees (
       employee_code, cd_code, full_name, hire_date, department_id, team_id,
       position_id, contract_type, caddie_grade, employment_status,
       languages, personality_tags, is_public_listed
     ) VALUES (
-      'AS0' || i, NULL,
+      'AS0' || i, (207 + i)::TEXT,
       (ARRAY['Ngô Thúy Quỳnh','Đỗ Xuân Trường','Phan Ngọc Diệp'])[i],
       DATE '2021-04-01' + (i * 45),
       v_dept_id, v_assistant_team_id, v_pos_assistant, 'full_time', NULL, 'active',
       '[{"code":"vi","label":"Tiếng Việt","level":"Bản ngữ"},{"code":"en","label":"Tiếng Anh","level":"Cơ bản"}]'::jsonb,
       ARRAY['Nhanh nhẹn','Nhiệt tình'], false
-    ) ON CONFLICT (employee_code) DO NOTHING;
+    ) ON CONFLICT (employee_code) DO UPDATE SET cd_code = EXCLUDED.cd_code;
   END LOOP;
 
   -- 5. Sinh 200 CD (Mã số CD: 01..09, 10..99, 100..200) chia đều Tổ 1–4

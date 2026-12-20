@@ -22,6 +22,7 @@ import { LogoutButton } from "@/components/layout/LogoutButton";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { GlobalCommandSearch } from "@/components/layout/GlobalCommandSearch";
 import { BrandLogo } from "@/components/ui/BrandLogo";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { cn } from "@/lib/utils";
 
 export interface AdminNavItem {
@@ -58,6 +59,7 @@ export function AdminNavShell({
   roleLabel,
   roleShortLabel,
   userName,
+  userCdCode,
   scopeNote: _scopeNote,
   mode,
   hasEmployeeProfile,
@@ -67,6 +69,7 @@ export function AdminNavShell({
   roleLabel: string;
   roleShortLabel: string;
   userName: string;
+  userCdCode?: string | null;
   scopeNote: string;
   mode: "supabase" | "sandbox";
   hasEmployeeProfile: boolean;
@@ -93,9 +96,14 @@ export function AdminNavShell({
             <BrandLogo size="sm" surface="dark" />
             <div className="min-w-0">
               <p className="font-bold text-sm leading-tight truncate">Dragon Golf Links</p>
-              <p className="text-[10px] text-[#e7cf96] font-medium truncate">
-                {roleShortLabel} · {userName.split("(")[0].trim()}
-              </p>
+              <div className="flex items-center gap-1.5 min-w-0">
+                {userCdCode && (
+                  <CdCodeBadge code={userCdCode} size="sm" variant="gold" className="px-1.5 py-0 text-[10px] min-w-0" />
+                )}
+                <p className="text-[10px] text-[#e7cf96] font-medium truncate">
+                  {roleShortLabel} · {userName.split("(")[0].trim()}
+                </p>
+              </div>
             </div>
           </Link>
 
@@ -134,9 +142,14 @@ export function AdminNavShell({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <BrandLogo size="sm" surface="dark" />
                   <div className="min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
-                      {roleLabel}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
+                        {roleLabel}
+                      </span>
+                      {userCdCode && (
+                        <CdCodeBadge code={userCdCode} size="sm" variant="gold" />
+                      )}
+                    </div>
                     <p className="text-sm font-bold text-white mt-1 truncate">{userName}</p>
                   </div>
                 </div>
@@ -255,9 +268,14 @@ export function AdminNavShell({
           {/* Role Banner */}
           <div className="px-4 py-3.5 border-b border-white/10 bg-white/5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
-                {roleShortLabel}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#e7cf96] text-[#092c22]">
+                  {roleShortLabel}
+                </span>
+                {userCdCode && (
+                  <CdCodeBadge code={userCdCode} size="sm" variant="gold" />
+                )}
+              </div>
               {mode === "sandbox" && (
                 <span className="text-[10px] font-mono text-emerald-200/80">
                   Thử nghiệm

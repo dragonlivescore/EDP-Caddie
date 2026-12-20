@@ -1,3 +1,4 @@
+import { sortCdCodeAsc } from "@/lib/utils";
 import { bandsToBoxCode, scoreToTalentBand } from "./constants";
 import type {
   AssessmentAssignment,
@@ -40,6 +41,7 @@ export function createInitialPhase5Data(params: {
         e.positionId !== "pos-gom" &&
         e.positionId !== "pos-master"
     )
+    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode))
     .slice(0, 24);
 
   targetCaddies.forEach((emp, idx) => {

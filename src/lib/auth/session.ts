@@ -77,7 +77,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
           .eq("user_id", user.id),
         supabase
           .from("employees")
-          .select("id")
+          .select("id, cd_code")
           .eq("user_id", user.id)
           .maybeSingle(),
       ]);
@@ -105,6 +105,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       primaryRole: getPrimaryRole(roles),
       scopedTeamIds,
       employeeId: empRow?.id || null,
+      cdCode: (empRow?.cd_code as string | null) ?? null,
       mode: "supabase",
     };
   }
@@ -117,7 +118,9 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const uid = verifySessionToken(token);
   if (!uid) return null;
 
-  const { getSandboxUserById } = await import("@/lib/data/repository");
+  const { getSandboxEmployeeCdCode, getSandboxUserById } = await import(
+    "@/lib/data/repository"
+  );
   const account = getSandboxUserById(uid);
   if (!account || !account.isActive) return null;
 
@@ -129,6 +132,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     primaryRole: getPrimaryRole(account.roles),
     scopedTeamIds: account.scopedTeamIds,
     employeeId: account.employeeId,
+    cdCode: getSandboxEmployeeCdCode(account.employeeId),
     mode: "sandbox",
   };
 }

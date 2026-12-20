@@ -15,10 +15,18 @@ export default async function AdminUsersPage() {
   }
 
   const repo = getDataRepository();
-  const [users, { teams }] = await Promise.all([
+  const [users, { teams }, employees] = await Promise.all([
     repo.listUsersForAdmin(session),
     repo.getOrgMetadata(),
+    repo.listEmployeesForUser(session),
   ]);
+
+  const employeeCdById: Record<string, string | null> = {};
+  for (const emp of employees) {
+    if (emp.cdCode) {
+      employeeCdById[emp.id] = emp.cdCode;
+    }
+  }
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -37,6 +45,7 @@ export default async function AdminUsersPage() {
       <UserRolesClient
         users={users}
         teams={teams}
+        employeeCdById={employeeCdById}
         canManage={canManage}
         isSandboxMode={session.mode === "sandbox"}
       />

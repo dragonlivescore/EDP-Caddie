@@ -344,9 +344,9 @@ export function buildEmployeeTemplateWorkbook(): Buffer {
   const sampleRows = [
     [...EXCEL_TEMPLATE_HEADERS],
     [
-      "201",
+      "211",
       "Nguyễn Thị Bảo Ngọc",
-      "CD201",
+      "CD211",
       "2024-03-15",
       "T1",
       "Full-time",
@@ -357,12 +357,12 @@ export function buildEmployeeTemplateWorkbook(): Buffer {
       "Vui vẻ, Chu đáo",
       "Nữ",
       "1997-08-20",
-      "0909111201",
+      "0909111211",
     ],
     [
-      "202",
+      "212",
       "Trần Hoàng Nam",
-      "CD202",
+      "CD212",
       "2025-01-10",
       "T2",
       "Part-time",
@@ -373,12 +373,12 @@ export function buildEmployeeTemplateWorkbook(): Buffer {
       "Nhanh nhẹn, Nhiệt tình",
       "Nam",
       "1999-05-12",
-      "0909111202",
+      "0909111212",
     ],
     [
-      "212",
+      "213",
       "Lê Thị Khánh Ly",
-      "CD212",
+      "CD213",
       "2026-10-01",
       "T3",
       "Full-time",
@@ -389,7 +389,7 @@ export function buildEmployeeTemplateWorkbook(): Buffer {
       "Điềm đạm, Kiên nhẫn",
       "Nữ",
       "2001-11-04",
-      "0909111212",
+      "0909111213",
     ],
   ];
 

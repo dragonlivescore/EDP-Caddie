@@ -27,7 +27,10 @@ import {
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
-import { shouldDisplayCaddieStars } from "@/lib/rbac/permissions";
+import {
+  requiresCdCodeForPosition,
+  shouldDisplayCaddieStars,
+} from "@/lib/rbac/permissions";
 import {
   formatExperienceLabel,
   matchesCdCodeExact,
@@ -85,9 +88,9 @@ export function EmployeeDirectoryClient({
   const [contractFilter, setContractFilter] = useState<ContractType | "all">("all");
   const [gradeFilter, setGradeFilter] = useState<CaddieGrade | "all">("all");
   const [statusFilter, setStatusFilter] = useState<EmploymentStatus | "all">("all");
-  const [audienceFilter, setAudienceFilter] = useState<"starred_staff" | "only_cd" | "all">(
-    "starred_staff"
-  );
+  const [audienceFilter, setAudienceFilter] = useState<
+    "with_cd" | "starred_staff" | "squad_cd" | "all"
+  >("with_cd");
   const [sortBy, setSortBy] = useState<"cd" | "stars_desc" | "stars_asc">("cd");
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [bulkFeedback, setBulkFeedback] = useState<{
@@ -130,8 +133,17 @@ export function EmployeeDirectoryClient({
 
     return initialEmployees
       .filter((e) => {
-        if (audienceFilter === "only_cd" && !e.cdCode) return false;
-        if (audienceFilter === "starred_staff" && !shouldDisplayCaddieStars(e.positionCode)) {
+        if (audienceFilter === "with_cd" && !e.cdCode) return false;
+        if (
+          audienceFilter === "starred_staff" &&
+          !shouldDisplayCaddieStars(e.positionCode)
+        ) {
+          return false;
+        }
+        if (
+          audienceFilter === "squad_cd" &&
+          !["CADDIE_A", "CADDIE_B", "CADDIE_C"].includes(e.positionCode)
+        ) {
           return false;
         }
         if (teamFilter !== "all" && e.teamId !== teamFilter) return false;
@@ -237,7 +249,11 @@ export function EmployeeDirectoryClient({
               {row.original.teamName || "—"}
             </p>
             <p className="text-[11px] text-[#54665f]">
-              QL: {row.original.directManagerName || "—"}
+              QL:{" "}
+              {row.original.directManagerCdCode
+                ? `CD ${row.original.directManagerCdCode} · `
+                : ""}
+              {row.original.directManagerName || "—"}
             </p>
           </div>
         ),
@@ -628,14 +644,23 @@ export function EmployeeDirectoryClient({
             value={audienceFilter}
             onChange={(e) =>
               setAudienceFilter(
-                e.target.value as "starred_staff" | "only_cd" | "all"
+                e.target.value as
+                  | "with_cd"
+                  | "starred_staff"
+                  | "squad_cd"
+                  | "all"
               )
             }
             className="text-xs px-3 py-2 sm:py-1.5 rounded-lg border border-[#d6ddd5] bg-white"
           >
-            <option value="starred_staff">CD + Hỗ trợ &amp; Trainer</option>
-            <option value="only_cd">Chỉ CD (Mã số 01–200)</option>
-            <option value="all">Tất cả nhân sự</option>
+            <option value="with_cd">
+              Tất cả có Mã số CD (CD, Tổ trưởng, Hỗ trợ, Trainer)
+            </option>
+            <option value="starred_staff">
+              Nhóm có bảng sao (CD, Hỗ trợ &amp; Trainer)
+            </option>
+            <option value="squad_cd">Chỉ CD các Tổ (Hạng A/B/C)</option>
+            <option value="all">Tất cả nhân sự (gồm GOM &amp; CD Master)</option>
           </select>
 
           <select
@@ -942,19 +967,33 @@ export function EmployeeDirectoryClient({
 
             <form onSubmit={handleCreate} className="space-y-3.5 text-xs">
               <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#0f4c3a] mb-1">
-                    Mã số CD (VD: 03, 78, 212)
-                  </label>
-                  <input
-                    value={newEmp.cdCode}
-                    onChange={(e) =>
-                      setNewEmp({ ...newEmp, cdCode: e.target.value })
-                    }
-                    placeholder="Nhập 3 → tự thành 03; 78 → 78; 212 → 212"
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#0f4c3a]/40 font-mono text-sm"
-                  />
-                </div>
+                {(() => {
+                  const selectedPos = positions.find(
+                    (p) => p.id === newEmp.positionId
+                  );
+                  const needsCdCode = requiresCdCodeForPosition(
+                    selectedPos?.code
+                  );
+                  return (
+                    <div>
+                      <label className="block font-bold text-[#0f4c3a] mb-1">
+                        Mã số CD {needsCdCode ? "(*)" : "(tùy chọn)"}
+                      </label>
+                      <input
+                        required={needsCdCode}
+                        value={newEmp.cdCode}
+                        onChange={(e) =>
+                          setNewEmp({ ...newEmp, cdCode: e.target.value })
+                        }
+                        placeholder="Nhập 3 → tự thành 03; 78 → 78; 201 → 201"
+                        className="w-full px-3 py-2.5 rounded-lg border border-[#0f4c3a]/40 font-cd-number text-sm"
+                      />
+                      <p className="text-[10px] text-[#54665f] mt-1">
+                        Bắt buộc với mọi nhân sự dưới CD Master (Tổ trưởng, Hỗ trợ, Trainer, CD); để trống nếu là GOM hoặc CD Master.
+                      </p>
+                    </div>
+                  );
+                })()}
                 <div>
                   <label className="block font-semibold mb-1">
                     Mã NV nội bộ (tùy chọn)

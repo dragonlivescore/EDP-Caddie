@@ -41,7 +41,7 @@ import type {
   AppNotification,
 } from "@/types/domain";
 
-export const SANDBOX_SCHEMA_VERSION = 8;
+export const SANDBOX_SCHEMA_VERSION = 9;
 
 export interface SandboxDatabase {
   version: number;
@@ -404,10 +404,10 @@ export function generateSandboxDatabase(): SandboxDatabase {
 
   // 2. 4 Tổ trưởng (Tổ 1..4) — báo cáo Caddie Master Nguyễn Hoài Nam
   const leaders = [
-    { id: "emp-tl-1", uid: "usr-tl-1", code: "TL01", name: "Trần Minh Đức", teamId: "team-t1", dob: "1990-02-18", gender: "Nam", phone: "0902000001" },
-    { id: "emp-tl-2", uid: "usr-tl-2", code: "TL02", name: "Lê Thị Thu Hà", teamId: "team-t2", dob: "1991-07-22", gender: "Nữ", phone: "0902000002" },
-    { id: "emp-tl-3", uid: "usr-tl-3", code: "TL03", name: "Phạm Văn Khánh", teamId: "team-t3", dob: "1989-11-05", gender: "Nam", phone: "0902000003" },
-    { id: "emp-tl-4", uid: "usr-tl-4", code: "TL04", name: "Hoàng Thị Mai Anh", teamId: "team-t4", dob: "1992-04-12", gender: "Nữ", phone: "0902000004" },
+    { id: "emp-tl-1", uid: "usr-tl-1", code: "TL01", cdCode: "201", name: "Trần Minh Đức", teamId: "team-t1", dob: "1990-02-18", gender: "Nam", phone: "0902000001" },
+    { id: "emp-tl-2", uid: "usr-tl-2", code: "TL02", cdCode: "202", name: "Lê Thị Thu Hà", teamId: "team-t2", dob: "1991-07-22", gender: "Nữ", phone: "0902000002" },
+    { id: "emp-tl-3", uid: "usr-tl-3", code: "TL03", cdCode: "203", name: "Phạm Văn Khánh", teamId: "team-t3", dob: "1989-11-05", gender: "Nam", phone: "0902000003" },
+    { id: "emp-tl-4", uid: "usr-tl-4", code: "TL04", cdCode: "204", name: "Hoàng Thị Mai Anh", teamId: "team-t4", dob: "1992-04-12", gender: "Nữ", phone: "0902000004" },
   ];
 
   leaders.forEach((l, idx) => {
@@ -415,7 +415,7 @@ export function generateSandboxDatabase(): SandboxDatabase {
       id: l.id,
       userId: l.uid,
       code: l.code,
-      cdCode: null,
+      cdCode: l.cdCode,
       name: l.name,
       hireDate: `2018-0${idx + 2}-15`,
       teamId: l.teamId,
@@ -449,16 +449,16 @@ export function generateSandboxDatabase(): SandboxDatabase {
 
   // 3. Đội Caddie Trainer (3 người mẫu)
   const trainers = [
-    { id: "emp-tr-1", uid: "usr-trainer", code: "TR01", name: "Vũ Quang Hải", dob: "1991-09-10", gender: "Nam", phone: "0903000001" },
-    { id: "emp-tr-2", uid: null, code: "TR02", name: "Đặng Thị Thanh Tâm", dob: "1993-01-25", gender: "Nữ", phone: "0903000002" },
-    { id: "emp-tr-3", uid: null, code: "TR03", name: "Bùi Đức Thành", dob: "1992-12-03", gender: "Nam", phone: "0903000003" },
+    { id: "emp-tr-1", uid: "usr-trainer", code: "TR01", cdCode: "205", name: "Vũ Quang Hải", dob: "1991-09-10", gender: "Nam", phone: "0903000001" },
+    { id: "emp-tr-2", uid: null, code: "TR02", cdCode: "206", name: "Đặng Thị Thanh Tâm", dob: "1993-01-25", gender: "Nữ", phone: "0903000002" },
+    { id: "emp-tr-3", uid: null, code: "TR03", cdCode: "207", name: "Bùi Đức Thành", dob: "1992-12-03", gender: "Nam", phone: "0903000003" },
   ];
   trainers.forEach((t, idx) => {
     pushStaff({
       id: t.id,
       userId: t.uid,
       code: t.code,
-      cdCode: null,
+      cdCode: t.cdCode,
       name: t.name,
       hireDate: `2019-0${idx + 5}-01`,
       teamId: "team-trainer",
@@ -492,16 +492,16 @@ export function generateSandboxDatabase(): SandboxDatabase {
 
   // 4. Đội Caddie Assistant (3 người mẫu)
   const assistants = [
-    { id: "emp-as-1", uid: "usr-assistant", code: "AS01", name: "Ngô Thúy Quỳnh", dob: "1995-06-18", gender: "Nữ", phone: "0904000001" },
-    { id: "emp-as-2", uid: null, code: "AS02", name: "Đỗ Xuân Trường", dob: "1996-08-29", gender: "Nam", phone: "0904000002" },
-    { id: "emp-as-3", uid: null, code: "AS03", name: "Phan Ngọc Diệp", dob: "1997-03-11", gender: "Nữ", phone: "0904000003" },
+    { id: "emp-as-1", uid: "usr-assistant", code: "AS01", cdCode: "208", name: "Ngô Thúy Quỳnh", dob: "1995-06-18", gender: "Nữ", phone: "0904000001" },
+    { id: "emp-as-2", uid: null, code: "AS02", cdCode: "209", name: "Đỗ Xuân Trường", dob: "1996-08-29", gender: "Nam", phone: "0904000002" },
+    { id: "emp-as-3", uid: null, code: "AS03", cdCode: "210", name: "Phan Ngọc Diệp", dob: "1997-03-11", gender: "Nữ", phone: "0904000003" },
   ];
   assistants.forEach((a, idx) => {
     pushStaff({
       id: a.id,
       userId: a.uid,
       code: a.code,
-      cdCode: null,
+      cdCode: a.cdCode,
       name: a.name,
       hireDate: `2021-0${idx + 3}-01`,
       teamId: "team-assistant",
