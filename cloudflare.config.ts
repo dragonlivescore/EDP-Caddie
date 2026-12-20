@@ -2,7 +2,7 @@ import { bindings, defineConfig, defineWorker } from "cf/config";
 
 export default defineConfig({
   worker: defineWorker({
-    name: "edp-caddie-staging",
+    name: "edp-caddie",
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-12-20",
     compatibilityFlags: ["nodejs_compat"],
