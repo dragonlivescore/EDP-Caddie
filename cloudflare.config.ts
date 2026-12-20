@@ -20,7 +20,7 @@ export default defineConfig({
     env: {
       ASSETS: bindings.assets(),
       NEXT_PUBLIC_APP_URL: bindings.text(
-        "https://edp-caddie-staging.phihungds2.workers.dev"
+        "https://caddie.dragonlivescore.com"
       ),
       NEXT_PUBLIC_CLUB_NAME: bindings.text("EDP Caddie — Dragon Golf Links"),
       NEXT_PUBLIC_SUPABASE_URL: bindings.text(
