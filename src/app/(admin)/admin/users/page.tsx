@@ -22,10 +22,12 @@ export default async function AdminUsersPage() {
   ]);
 
   const employeeCdById: Record<string, string | null> = {};
+  const employeeTeamById: Record<string, string | null> = {};
   for (const emp of employees) {
     if (emp.cdCode) {
       employeeCdById[emp.id] = emp.cdCode;
     }
+    employeeTeamById[emp.id] = emp.teamId;
   }
 
   return (
@@ -38,7 +40,7 @@ export default async function AdminUsersPage() {
           Tài khoản &amp; Phân quyền
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Quản lý vai trò truy cập, phạm vi tổ phụ trách và trạng thái kích hoạt tài khoản.
+          Quản lý đa vai trò, phạm vi tổ chính / tổ trực hộ và trạng thái kích hoạt tài khoản.
         </p>
       </div>
 
@@ -46,6 +48,7 @@ export default async function AdminUsersPage() {
         users={users}
         teams={teams}
         employeeCdById={employeeCdById}
+        employeeTeamById={employeeTeamById}
         canManage={canManage}
         isSandboxMode={session.mode === "sandbox"}
       />

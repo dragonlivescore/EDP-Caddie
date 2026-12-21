@@ -515,6 +515,21 @@ export function AssessmentEvaluateClient({
         </div>
       )}
 
+      {responderTab === "manager" &&
+        !detail.permissions.canEditManager &&
+        detail.permissions.canSeeManagerScores &&
+        detail.cycle.status !== "locked" &&
+        detail.cycle.status !== "published" && (
+          <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs flex items-start gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+            <span>
+              <strong>Chế độ chỉ đọc (Read-only):</strong> Bạn đang xem phiếu
+              đánh giá với quyền trực hộ hoặc chỉ xem — không thể chấm, sửa hoặc
+              nộp điểm cho nhân sự ngoài tổ chính của mình.
+            </span>
+          </div>
+        )}
+
       {/* Group Selector Pills */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {applicableGroups.map((g) => {

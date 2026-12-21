@@ -142,6 +142,12 @@ export interface DataRepository {
     mode: "insert_only" | "upsert"
   ): Promise<{ inserted: number; updated: number }>;
 
+  bulkSyncHireDatesForUser(
+    user: SessionUser,
+    updates: Array<{ employeeId: string; hireDate: string }>,
+    reason?: string
+  ): Promise<{ updated: number; unchanged: number }>;
+
   bulkTransferEmployeesForUser(
     user: SessionUser,
     input: { employeeIds: string[]; targetTeamId: string; reason: string }

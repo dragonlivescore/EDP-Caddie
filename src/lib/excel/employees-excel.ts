@@ -505,3 +505,383 @@ export function buildEmployeeExportWorkbook(
 
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
+
+export interface HireDateSyncRow {
+  rowNumber: number;
+  msnvInput: string;
+  cdInput: string;
+  fullNameInput: string;
+  hireDateRaw: string;
+  hireDateParsed: string | null;
+  matchedEmployeeId: string | null;
+  matchedEmployeeCode: string | null;
+  matchedCdCode: string | null;
+  matchedFullName: string | null;
+  matchedBy: "employee_code" | "cd_code" | "full_name" | null;
+  currentHireDate: string | null;
+  status: "valid_update" | "unchanged" | "not_found" | "error";
+  note: string;
+}
+
+export interface HireDateSyncPreview {
+  sheetName: string | null;
+  headerRowNumber: number | null;
+  totalRows: number;
+  updateCount: number;
+  unchangedCount: number;
+  notFoundCount: number;
+  errorCount: number;
+  rows: HireDateSyncRow[];
+}
+
+function parseFlexibleExcelDate(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "number") {
+    const parsed = XLSX.SSF.parse_date_code(raw);
+    if (!parsed || parsed.y < 1990 || parsed.y > 2100) return null;
+    return `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  const ymd = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (ymd) {
+    const y = Number(ymd[1]);
+    const m = Number(ymd[2]);
+    const d = Number(ymd[3]);
+    if (y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  const dmy = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (dmy) {
+    const d = Number(dmy[1]);
+    const m = Number(dmy[2]);
+    const y = Number(dmy[3]);
+    if (y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+function detectHireDateHeaderColumns(matrix: unknown[][]): {
+  headerIndex: number;
+  msnvCol: number;
+  cdCol: number;
+  nameCol: number;
+  hireDateCol: number;
+} | null {
+  const maxScan = Math.min(matrix.length, 15);
+  for (let r = 0; r < maxScan; r++) {
+    const row = (matrix[r] ?? []) as unknown[];
+    let msnvCol = -1;
+    let cdCol = -1;
+    let nameCol = -1;
+    let hireDateCol = -1;
+
+    for (let c = 0; c < row.length; c++) {
+      const h = normalizeVietnamese(String(row[c] ?? ""))
+        .replace(/[*()_]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!h) continue;
+      if (
+        msnvCol === -1 &&
+        (h === "msnv" ||
+          h === "ma nv" ||
+          h === "ma nhan vien" ||
+          h === "employee code" ||
+          h.startsWith("ma nv ") ||
+          h.includes("msnv"))
+      ) {
+        msnvCol = c;
+      } else if (
+        cdCol === -1 &&
+        (h === "so cd" ||
+          h === "ma so cd" ||
+          h === "ma cd" ||
+          h === "cd code" ||
+          h === "cd" ||
+          h.startsWith("ma so cd"))
+      ) {
+        cdCol = c;
+      } else if (
+        nameCol === -1 &&
+        (h.includes("ho va ten") ||
+          h === "ho ten" ||
+          h === "full name" ||
+          h === "ten nhan vien")
+      ) {
+        nameCol = c;
+      } else if (
+        hireDateCol === -1 &&
+        (h.includes("ngay vao lam") ||
+          h === "ngay vao" ||
+          h.includes("ngay nhan viec") ||
+          h.includes("ngay bat dau") ||
+          h.includes("ngay thu viec") ||
+          h === "hire date" ||
+          h === "start date" ||
+          h.includes("ngay ky hd"))
+      ) {
+        hireDateCol = c;
+      }
+    }
+
+    if (hireDateCol !== -1 && (msnvCol !== -1 || cdCol !== -1 || nameCol !== -1)) {
+      return { headerIndex: r, msnvCol, cdCol, nameCol, hireDateCol };
+    }
+  }
+  return null;
+}
+
+export function parseAndValidateHireDateExcel(
+  buffer: Buffer,
+  existingEmployees: Employee[]
+): HireDateSyncPreview {
+  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const sheetNames = workbook.SheetNames;
+  if (sheetNames.length === 0) {
+    return {
+      sheetName: null,
+      headerRowNumber: null,
+      totalRows: 0,
+      updateCount: 0,
+      unchangedCount: 0,
+      notFoundCount: 0,
+      errorCount: 0,
+      rows: [],
+    };
+  }
+
+  const wbMeta = workbook.Workbook as
+    | { WBView?: Array<{ activeTab?: number }> }
+    | undefined;
+  const activeIdx = wbMeta?.WBView?.[0]?.activeTab;
+  const candidateOrder =
+    typeof activeIdx === "number" && sheetNames[activeIdx]
+      ? [
+          sheetNames[activeIdx],
+          ...sheetNames.filter((_, idx) => idx !== activeIdx),
+        ]
+      : sheetNames;
+
+  let chosenSheet: string | null = null;
+  let chosenMatrix: unknown[][] = [];
+  let cols: ReturnType<typeof detectHireDateHeaderColumns> = null;
+
+  for (const name of candidateOrder) {
+    const ws = workbook.Sheets[name];
+    if (!ws) continue;
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+      header: 1,
+      defval: "",
+      blankrows: true,
+    });
+    const detected = detectHireDateHeaderColumns(matrix);
+    if (detected) {
+      chosenSheet = name;
+      chosenMatrix = matrix;
+      cols = detected;
+      break;
+    }
+  }
+
+  if (!chosenSheet || !cols) {
+    return {
+      sheetName: null,
+      headerRowNumber: null,
+      totalRows: 0,
+      updateCount: 0,
+      unchangedCount: 0,
+      notFoundCount: 0,
+      errorCount: 1,
+      rows: [
+        {
+          rowNumber: 1,
+          msnvInput: "",
+          cdInput: "",
+          fullNameInput: "",
+          hireDateRaw: "",
+          hireDateParsed: null,
+          matchedEmployeeId: null,
+          matchedEmployeeCode: null,
+          matchedCdCode: null,
+          matchedFullName: null,
+          matchedBy: null,
+          currentHireDate: null,
+          status: "error",
+          note: "Không tìm thấy cột 'Ngày vào làm' kèm cột định danh ('MSNV' / 'Số CD' / 'Họ và tên') trong 15 dòng đầu của các sheet.",
+        },
+      ],
+    };
+  }
+
+  const byCode = new Map<string, Employee>();
+  const byCd = new Map<string, Employee>();
+  const byName = new Map<string, Employee[]>();
+
+  for (const emp of existingEmployees) {
+    byCode.set(emp.employeeCode.toUpperCase(), emp);
+    if (emp.cdCode && emp.employmentStatus !== "resigned") {
+      byCd.set(emp.cdCode, emp);
+    }
+    const normName = normalizeVietnamese(emp.fullName).replace(/\s+/g, " ").trim();
+    if (normName) {
+      const list = byName.get(normName) ?? [];
+      list.push(emp);
+      byName.set(normName, list);
+    }
+  }
+
+  const rows: HireDateSyncRow[] = [];
+  for (let r = cols.headerIndex + 1; r < chosenMatrix.length; r++) {
+    const line = (chosenMatrix[r] ?? []) as unknown[];
+    const msnvInput = cols.msnvCol >= 0 ? String(line[cols.msnvCol] ?? "").trim().toUpperCase() : "";
+    const cdInput = cols.cdCol >= 0 ? String(line[cols.cdCol] ?? "").trim() : "";
+    const fullNameInput =
+      cols.nameCol >= 0 ? String(line[cols.nameCol] ?? "").replace(/\s+/g, " ").trim() : "";
+    const rawDateVal = line[cols.hireDateCol];
+    const hireDateRaw = rawDateVal == null ? "" : String(rawDateVal).trim();
+
+    if (!msnvInput && !cdInput && !fullNameInput) continue;
+
+    let matched: Employee | null = null;
+    let matchedBy: HireDateSyncRow["matchedBy"] = null;
+    let nameAmbiguous = false;
+
+    if (msnvInput && byCode.has(msnvInput)) {
+      matched = byCode.get(msnvInput) ?? null;
+      matchedBy = "employee_code";
+    } else if (cdInput) {
+      const normCd = normalizeCdCode(cdInput);
+      if (normCd && byCd.has(normCd)) {
+        matched = byCd.get(normCd) ?? null;
+        matchedBy = "cd_code";
+      }
+    }
+
+    if (!matched && fullNameInput) {
+      const normName = normalizeVietnamese(fullNameInput).replace(/\s+/g, " ").trim();
+      const hits = byName.get(normName) ?? [];
+      if (hits.length === 1) {
+        matched = hits[0];
+        matchedBy = "full_name";
+      } else if (hits.length > 1) {
+        nameAmbiguous = true;
+      }
+    }
+
+    const hireDateParsed = parseFlexibleExcelDate(rawDateVal);
+
+    if (nameAmbiguous) {
+      rows.push({
+        rowNumber: r + 1,
+        msnvInput,
+        cdInput,
+        fullNameInput,
+        hireDateRaw,
+        hireDateParsed,
+        matchedEmployeeId: null,
+        matchedEmployeeCode: null,
+        matchedCdCode: null,
+        matchedFullName: null,
+        matchedBy: null,
+        currentHireDate: null,
+        status: "error",
+        note: `Trùng tên "${fullNameInput}" — cần bổ sung MSNV hoặc Số CD để khớp chính xác.`,
+      });
+      continue;
+    }
+
+    if (!matched) {
+      rows.push({
+        rowNumber: r + 1,
+        msnvInput,
+        cdInput,
+        fullNameInput,
+        hireDateRaw,
+        hireDateParsed,
+        matchedEmployeeId: null,
+        matchedEmployeeCode: null,
+        matchedCdCode: null,
+        matchedFullName: null,
+        matchedBy: null,
+        currentHireDate: null,
+        status: "not_found",
+        note: "Không tìm thấy nhân sự khớp trong hệ thống (sẽ bỏ qua).",
+      });
+      continue;
+    }
+
+    if (!hireDateParsed) {
+      rows.push({
+        rowNumber: r + 1,
+        msnvInput,
+        cdInput,
+        fullNameInput,
+        hireDateRaw,
+        hireDateParsed: null,
+        matchedEmployeeId: matched.id,
+        matchedEmployeeCode: matched.employeeCode,
+        matchedCdCode: matched.cdCode,
+        matchedFullName: matched.fullName,
+        matchedBy,
+        currentHireDate: matched.hireDate,
+        status: "error",
+        note: hireDateRaw
+          ? `Ngày vào làm "${hireDateRaw}" không đúng định dạng (dùng DD/MM/YYYY hoặc YYYY-MM-DD).`
+          : "Ô Ngày vào làm đang trống.",
+      });
+      continue;
+    }
+
+    if (matched.hireDate === hireDateParsed) {
+      rows.push({
+        rowNumber: r + 1,
+        msnvInput,
+        cdInput,
+        fullNameInput,
+        hireDateRaw,
+        hireDateParsed,
+        matchedEmployeeId: matched.id,
+        matchedEmployeeCode: matched.employeeCode,
+        matchedCdCode: matched.cdCode,
+        matchedFullName: matched.fullName,
+        matchedBy,
+        currentHireDate: matched.hireDate,
+        status: "unchanged",
+        note: "Ngày vào làm không đổi.",
+      });
+      continue;
+    }
+
+    rows.push({
+      rowNumber: r + 1,
+      msnvInput,
+      cdInput,
+      fullNameInput,
+      hireDateRaw,
+      hireDateParsed,
+      matchedEmployeeId: matched.id,
+      matchedEmployeeCode: matched.employeeCode,
+      matchedCdCode: matched.cdCode,
+      matchedFullName: matched.fullName,
+      matchedBy,
+      currentHireDate: matched.hireDate,
+      status: "valid_update",
+      note: `Khớp theo ${matchedBy === "employee_code" ? "MSNV" : matchedBy === "cd_code" ? "Số CD" : "Họ tên"}: ${matched.hireDate} → ${hireDateParsed}`,
+    });
+  }
+
+  return {
+    sheetName: chosenSheet,
+    headerRowNumber: cols.headerIndex + 1,
+    totalRows: rows.length,
+    updateCount: rows.filter((x) => x.status === "valid_update").length,
+    unchangedCount: rows.filter((x) => x.status === "unchanged").length,
+    notFoundCount: rows.filter((x) => x.status === "not_found").length,
+    errorCount: rows.filter((x) => x.status === "error").length,
+    rows,
+  };
+}

@@ -263,6 +263,41 @@ export function canAccessAdminPortal(
   return hasPermission(user, "admin_portal:access");
 }
 
+export function resolveUserPrimaryTeamId(
+  user: Pick<SessionUser, "primaryTeamId" | "scopedTeamIds">,
+  employeeTeamIdFallback?: string | null
+): string | null {
+  if (user.primaryTeamId !== undefined && user.primaryTeamId !== null) {
+    return user.primaryTeamId;
+  }
+  if (employeeTeamIdFallback !== undefined && employeeTeamIdFallback !== null) {
+    return employeeTeamIdFallback;
+  }
+  if (user.primaryTeamId === undefined && user.scopedTeamIds.length === 1) {
+    return user.scopedTeamIds[0];
+  }
+  return null;
+}
+
+export function isInPrimaryTeamScope(
+  user: Pick<SessionUser, "primaryTeamId" | "scopedTeamIds" | "employeeId">,
+  employee: Pick<Employee, "id" | "teamId">,
+  userEmployeeTeamId?: string | null
+): boolean {
+  const primaryTeamId = resolveUserPrimaryTeamId(user, userEmployeeTeamId);
+  return Boolean(employee.teamId && primaryTeamId && employee.teamId === primaryTeamId);
+}
+
+export function canEvaluateEmployeeAsSupervisor(
+  user: Pick<SessionUser, "roles" | "primaryTeamId" | "scopedTeamIds" | "employeeId">,
+  employee: Pick<Employee, "id" | "teamId">,
+  userEmployeeTeamId?: string | null
+): boolean {
+  if (!user.roles.includes("caddy_supervisor")) return false;
+  if (user.employeeId && user.employeeId === employee.id) return false;
+  return isInPrimaryTeamScope(user, employee, userEmployeeTeamId);
+}
+
 export function isInUserTeamScope(
   user: Pick<SessionUser, "scopedTeamIds" | "employeeId">,
   employee: Pick<Employee, "id" | "teamId">

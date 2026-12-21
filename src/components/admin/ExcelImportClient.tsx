@@ -10,17 +10,28 @@ import {
   Upload,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
-import type { ExcelImportPreview } from "@/lib/excel/employees-excel";
+import type {
+  ExcelImportPreview,
+  HireDateSyncPreview,
+} from "@/lib/excel/employees-excel";
+
+type ImportMode = "insert_only" | "upsert" | "hire_date_sync";
 
 export function ExcelImportClient() {
   const [file, setFile] = useState<File | null>(null);
-  const [mode, setMode] = useState<"insert_only" | "upsert">("insert_only");
+  const [mode, setMode] = useState<ImportMode>("insert_only");
   const [preview, setPreview] = useState<ExcelImportPreview | null>(null);
+  const [hirePreview, setHirePreview] = useState<HireDateSyncPreview | null>(
+    null
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [commitResult, setCommitResult] = useState<{
-    inserted: number;
+    mode: ImportMode;
+    inserted?: number;
     updated: number;
+    unchanged?: number;
+    notFound?: number;
   } | null>(null);
 
   async function runImport(action: "preview" | "commit") {
@@ -43,27 +54,61 @@ export function ExcelImportClient() {
       });
       const json = (await res.json()) as {
         error?: string;
-        data?: ExcelImportPreview;
-        preview?: ExcelImportPreview;
-        summary?: { inserted: number; updated: number };
+        mode?: ImportMode;
+        data?: ExcelImportPreview | HireDateSyncPreview;
+        preview?: ExcelImportPreview | HireDateSyncPreview;
+        summary?: {
+          inserted?: number;
+          updated: number;
+          unchanged?: number;
+          notFound?: number;
+        };
       };
 
       if (!res.ok) {
-        if (json.data) setPreview(json.data);
+        if (json.data) {
+          if (mode === "hire_date_sync") {
+            setHirePreview(json.data as HireDateSyncPreview);
+          } else {
+            setPreview(json.data as ExcelImportPreview);
+          }
+        }
         setError(json.error || "Xử lý file thất bại.");
         return;
       }
 
-      if (action === "preview" && json.data) {
-        setPreview(json.data);
-      } else if (action === "commit" && json.summary) {
-        setCommitResult(json.summary);
-        if (json.preview) setPreview(json.preview);
+      if (mode === "hire_date_sync") {
+        if (action === "preview" && json.data) {
+          setHirePreview(json.data as HireDateSyncPreview);
+        } else if (action === "commit" && json.summary) {
+          setCommitResult({ mode, ...json.summary });
+          if (json.preview) setHirePreview(json.preview as HireDateSyncPreview);
+        }
+      } else {
+        if (action === "preview" && json.data) {
+          setPreview(json.data as ExcelImportPreview);
+        } else if (action === "commit" && json.summary) {
+          setCommitResult({ mode, ...json.summary });
+          if (json.preview) setPreview(json.preview as ExcelImportPreview);
+        }
       }
     } finally {
       setLoading(false);
     }
   }
+
+  function changeMode(next: ImportMode) {
+    setMode(next);
+    setPreview(null);
+    setHirePreview(null);
+    setCommitResult(null);
+    setError(null);
+  }
+
+  const canCommit =
+    mode === "hire_date_sync"
+      ? Boolean(hirePreview && hirePreview.updateCount > 0)
+      : Boolean(preview && preview.errorCount === 0);
 
   return (
     <div className="space-y-5">
@@ -72,10 +117,10 @@ export function ExcelImportClient() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#eef1ed]">
           <div>
             <h2 className="text-base font-bold text-[#13221d]">
-              Bước 1: Tải file Excel mẫu chuẩn (Mã số CD đứng đầu: 03, 78, 212)
+              Bước 1: Tải file Excel mẫu hoặc chuẩn bị file HR có cột Ngày vào làm
             </h2>
             <p className="text-xs text-[#54665f] mt-0.5">
-              Cột đầu tiên là Mã số CD (tự thêm 0 trước 1 chữ số), hỗ trợ Tổ 1–4, Full-time/Part-time, Hạng A/B/C.
+              Hỗ trợ Import toàn bộ danh sách CD hoặc chỉ quét &amp; khớp cột <strong>Ngày vào làm</strong> theo MSNV / Số CD / Họ và tên.
             </p>
           </div>
           <a
@@ -91,7 +136,7 @@ export function ExcelImportClient() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#13221d] mb-2">
-              Bước 2: Chọn file danh sách CD để kiểm tra trùng Mã số CD
+              Bước 2: Chọn file danh sách (.xlsx / .xls / .csv)
             </label>
             <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#cdd6cc] hover:border-[#0f4c3a] rounded-2xl p-6 cursor-pointer bg-[#f7f8f5]/70 transition text-center">
               <FileSpreadsheet className="w-8 h-8 text-[#0f4c3a] mb-2" />
@@ -99,7 +144,9 @@ export function ExcelImportClient() {
                 {file ? file.name : "Bấm chọn file .xlsx hoặc .csv"}
               </span>
               <span className="text-xs text-[#54665f] mt-0.5">
-                Tự chuẩn hóa Mã số CD (3 → 03, 78 → 78, 212 → 212) và kiểm tra trùng mã đang hoạt động
+                {mode === "hire_date_sync"
+                  ? "Tự động tìm dòng tiêu đề và cột 'Ngày vào làm' (hỗ trợ DD/MM/YYYY, YYYY-MM-DD, ngày Excel)"
+                  : "Tự chuẩn hóa Mã số CD (3 → 03, 78 → 78, 212 → 212) và kiểm tra trùng mã đang hoạt động"}
               </span>
               <input
                 type="file"
@@ -109,6 +156,7 @@ export function ExcelImportClient() {
                   const chosen = e.target.files?.[0] || null;
                   setFile(chosen);
                   setPreview(null);
+                  setHirePreview(null);
                   setCommitResult(null);
                   setError(null);
                 }}
@@ -123,7 +171,7 @@ export function ExcelImportClient() {
                   type="radio"
                   name="importMode"
                   checked={mode === "insert_only"}
-                  onChange={() => setMode("insert_only")}
+                  onChange={() => changeMode("insert_only")}
                   className="accent-[#0f4c3a]"
                 />
                 <span>Chỉ thêm mới (bỏ qua mã đã tồn tại)</span>
@@ -133,10 +181,20 @@ export function ExcelImportClient() {
                   type="radio"
                   name="importMode"
                   checked={mode === "upsert"}
-                  onChange={() => setMode("upsert")}
+                  onChange={() => changeMode("upsert")}
                   className="accent-[#0f4c3a]"
                 />
                 <span>Thêm mới &amp; Cập nhật theo Mã số CD</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-[#0f4c3a]">
+                <input
+                  type="radio"
+                  name="importMode"
+                  checked={mode === "hire_date_sync"}
+                  onChange={() => changeMode("hire_date_sync")}
+                  className="accent-[#0f4c3a]"
+                />
+                <span>Chỉ quét &amp; cập nhật Ngày vào làm</span>
               </label>
             </div>
 
@@ -151,7 +209,7 @@ export function ExcelImportClient() {
                 {loading ? "Đang kiểm tra..." : "Kiểm tra & Xem trước"}
               </button>
 
-              {preview && preview.errorCount === 0 && (
+              {canCommit && (
                 <button
                   type="button"
                   disabled={loading}
@@ -159,7 +217,9 @@ export function ExcelImportClient() {
                   className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2.5 rounded-xl bg-[#0f4c3a] text-white hover:bg-[#145a44] cursor-pointer disabled:opacity-50"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  Xác nhận Import dữ liệu
+                  {mode === "hire_date_sync"
+                    ? `Cập nhật Ngày vào làm (${hirePreview?.updateCount ?? 0})`
+                    : "Xác nhận Import dữ liệu"}
                 </button>
               )}
             </div>
@@ -178,11 +238,20 @@ export function ExcelImportClient() {
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              Import thành công! Đã thêm mới{" "}
-              <strong>{commitResult.inserted}</strong> hồ sơ và cập nhật{" "}
-              <strong>{commitResult.updated}</strong> hồ sơ (đã ghi Audit Log).
-            </span>
+            {commitResult.mode === "hire_date_sync" ? (
+              <span>
+                Đồng bộ Ngày vào làm thành công! Đã cập nhật{" "}
+                <strong>{commitResult.updated}</strong> nhân sự (giữ nguyên{" "}
+                <strong>{commitResult.unchanged ?? 0}</strong>, bỏ qua không khớp{" "}
+                <strong>{commitResult.notFound ?? 0}</strong>, đã ghi Audit Log).
+              </span>
+            ) : (
+              <span>
+                Import thành công! Đã thêm mới{" "}
+                <strong>{commitResult.inserted ?? 0}</strong> hồ sơ và cập nhật{" "}
+                <strong>{commitResult.updated}</strong> hồ sơ (đã ghi Audit Log).
+              </span>
+            )}
           </div>
           <Link
             href="/admin/employees"
@@ -193,8 +262,103 @@ export function ExcelImportClient() {
         </div>
       )}
 
-      {/* Preview Table */}
-      {preview && (
+      {/* Hire Date Sync Preview Table */}
+      {mode === "hire_date_sync" && hirePreview && (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
+          <div className="px-5 sm:px-6 py-4 border-b border-[#eef1ed] flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-bold text-[#13221d]">
+              Kết quả quét Ngày vào làm ({hirePreview.totalRows} dòng
+              {hirePreview.sheetName
+                ? ` · Sheet "${hirePreview.sheetName}", dòng tiêu đề #${hirePreview.headerRowNumber}`
+                : ""}
+              )
+            </h3>
+            <div className="flex flex-wrap gap-2 text-xs font-mono">
+              <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Sẽ cập nhật: {hirePreview.updateCount}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-slate-50 text-slate-700 border border-slate-200">
+                Không đổi: {hirePreview.unchangedCount}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                Không khớp: {hirePreview.notFoundCount}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-red-50 text-red-800 border border-red-200">
+                Lỗi: {hirePreview.errorCount}
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto max-h-[420px]">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-[#f7f8f5] border-b border-[#e3e8e2] sticky top-0">
+                <tr>
+                  <th className="px-4 py-2.5">Dòng</th>
+                  <th className="px-4 py-2.5">Số CD</th>
+                  <th className="px-4 py-2.5">Nhân sự khớp</th>
+                  <th className="px-4 py-2.5">Ngày cũ → Ngày mới</th>
+                  <th className="px-4 py-2.5">Trạng thái</th>
+                  <th className="px-4 py-2.5">Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#eef1ed]">
+                {hirePreview.rows.map((r) => (
+                  <tr key={r.rowNumber}>
+                    <td className="px-4 py-2.5 font-mono">#{r.rowNumber}</td>
+                    <td className="px-4 py-2.5">
+                      <CdCodeBadge
+                        code={r.matchedCdCode || r.cdInput || null}
+                        fallbackLabel="—"
+                        size="sm"
+                      />
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <p className="font-semibold text-[#13221d]">
+                        {r.matchedFullName || r.fullNameInput || "—"}
+                      </p>
+                      <p className="font-mono text-[11px] text-[#54665f]">
+                        {r.matchedEmployeeCode || r.msnvInput || "—"}
+                      </p>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono">
+                      {r.currentHireDate || "—"} →{" "}
+                      <strong className="text-[#0f4c3a]">
+                        {r.hireDateParsed || r.hireDateRaw || "—"}
+                      </strong>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {r.status === "valid_update" && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                          Sẽ cập nhật
+                        </span>
+                      )}
+                      {r.status === "unchanged" && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-50 text-slate-700 border border-slate-200 font-semibold">
+                          Không đổi
+                        </span>
+                      )}
+                      {r.status === "not_found" && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                          Không khớp
+                        </span>
+                      )}
+                      {r.status === "error" && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-800 border border-red-200 font-semibold">
+                          Lỗi
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-[#54665f]">{r.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Standard Preview Table */}
+      {mode !== "hire_date_sync" && preview && (
         <div className="bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
           <div className="px-5 sm:px-6 py-4 border-b border-[#eef1ed] flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-[#13221d]">

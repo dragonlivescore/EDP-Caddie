@@ -18,7 +18,9 @@ import {
   canUnlockAssessmentCycle,
   canViewTotalScore,
   hasPermission,
+  isInPrimaryTeamScope,
   isInUserTeamScope,
+  resolveUserPrimaryTeamId,
   shouldDisplayCaddieStars,
 } from "@/lib/rbac/permissions";
 import { sortCdCodeAsc } from "@/lib/utils";
@@ -75,6 +77,24 @@ function round2(n: number): number {
 
 function clone<T>(val: T): T {
   return JSON.parse(JSON.stringify(val)) as T;
+}
+
+function getActorPrimaryTeamId(
+  db: { employees: Employee[] },
+  actor: SessionUser
+): string | null {
+  const empTeam = actor.employeeId
+    ? db.employees.find((e) => e.id === actor.employeeId)?.teamId ?? null
+    : null;
+  return resolveUserPrimaryTeamId(actor, empTeam);
+}
+
+function isTopMgmtOrAdmin(actor: SessionUser): boolean {
+  return (
+    actor.roles.includes("gom") ||
+    actor.roles.includes("caddy_master") ||
+    actor.roles.includes("system_admin")
+  );
 }
 
 function canAccessAssignment(
@@ -655,6 +675,7 @@ export function createCycleForUser(
     }
   }
 
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
   // CD Master & GOM không có phiếu đánh giá (quản lý mức cao, đánh giá ở hệ thống khác)
   const targetEmployees = db.employees.filter((emp) => {
     if (emp.employmentStatus === "resigned") return false;
@@ -662,9 +683,10 @@ export function createCycleForUser(
       return false;
     }
     if (
-      actor.primaryRole === "caddy_supervisor" &&
-      actor.roles.length === 1 &&
-      !isInUserTeamScope(actor, emp)
+      actor.roles.includes("caddy_supervisor") &&
+      !isTopMgmtOrAdmin(actor) &&
+      !actor.roles.includes("caddy_trainer") &&
+      !isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId)
     ) {
       return false;
     }
@@ -880,6 +902,7 @@ export function bulkAssignEmployeesToCycleForUser(
 
   let added = 0;
   let skipped = 0;
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
 
   for (const empId of uniqueIds) {
     const emp = db.employees.find((e) => e.id === empId);
@@ -894,9 +917,10 @@ export function bulkAssignEmployeesToCycleForUser(
       continue;
     }
     if (
-      actor.primaryRole === "caddy_supervisor" &&
-      actor.roles.length === 1 &&
-      !isInUserTeamScope(actor, emp)
+      actor.roles.includes("caddy_supervisor") &&
+      !isTopMgmtOrAdmin(actor) &&
+      !actor.roles.includes("caddy_trainer") &&
+      !isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId)
     ) {
       skipped += 1;
       continue;
@@ -1237,8 +1261,11 @@ export function getAssignmentDetailForUser(
 
   const isGom = actor.roles.includes("gom");
   const isCdMaster = actor.roles.includes("caddy_master");
-  const isSupervisorInScope =
-    actor.roles.includes("caddy_supervisor") && isInUserTeamScope(actor, emp);
+  const isSystemAdmin = actor.roles.includes("system_admin");
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
+  const isSupervisorInPrimaryTeam =
+    actor.roles.includes("caddy_supervisor") &&
+    isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId);
   const isTrainer = actor.roles.includes("caddy_trainer");
   const isOnboardingCycle = cycle.cycleType === "new_caddie_onboarding";
 
@@ -1250,7 +1277,7 @@ export function getAssignmentDetailForUser(
     hasPermission(actor, "assessments:evaluate") &&
     (isGom ||
       isCdMaster ||
-      isSupervisorInScope ||
+      isSupervisorInPrimaryTeam ||
       (isOnboardingCycle && isTrainer));
 
   const canEditTrainer =
@@ -1266,7 +1293,7 @@ export function getAssignmentDetailForUser(
     !isSelf &&
     isOnboardingCycle &&
     canManageNewCaddieAssessments(actor) &&
-    (actor.primaryRole !== "caddy_supervisor" || isSupervisorInScope);
+    (isGom || isCdMaster || isSystemAdmin || isTrainer || isSupervisorInPrimaryTeam);
 
   const canRequestRevision =
     !isCycleLocked &&
@@ -1397,8 +1424,10 @@ export function saveAssignmentEvaluationForUser(
   const isSelf = Boolean(actor.employeeId && actor.employeeId === emp.id);
   const isGom = actor.roles.includes("gom");
   const isCdMaster = actor.roles.includes("caddy_master");
-  const isSupervisorInScope =
-    actor.roles.includes("caddy_supervisor") && isInUserTeamScope(actor, emp);
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
+  const isSupervisorInPrimaryTeam =
+    actor.roles.includes("caddy_supervisor") &&
+    isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId);
   const isTrainer = actor.roles.includes("caddy_trainer");
   const isOnboardingCycle = cycle.cycleType === "new_caddie_onboarding";
 
@@ -1422,7 +1451,15 @@ export function saveAssignmentEvaluationForUser(
     if (isSelf) {
       throw new Error("FORBIDDEN_SELF_EVAL");
     }
-    if (!isGom && !isCdMaster && !isSupervisorInScope && !(isOnboardingCycle && isTrainer)) {
+    if (
+      !isGom &&
+      !isCdMaster &&
+      !isSupervisorInPrimaryTeam &&
+      !(isOnboardingCycle && isTrainer)
+    ) {
+      if (actor.roles.includes("caddy_supervisor") && isInUserTeamScope(actor, emp)) {
+        throw new Error("FORBIDDEN_ACTING_TEAM_EVAL");
+      }
       throw new Error("FORBIDDEN");
     }
   } else if (input.responderType === "trainer") {
@@ -1631,11 +1668,15 @@ export function updateAssignmentMilestonesForUser(
   if (actor.employeeId && actor.employeeId === emp.id) {
     throw new Error("FORBIDDEN_SELF_EVAL");
   }
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
   if (
-    actor.primaryRole === "caddy_supervisor" &&
-    actor.roles.length === 1 &&
-    !isInUserTeamScope(actor, emp)
+    !isTopMgmtOrAdmin(actor) &&
+    !actor.roles.includes("caddy_trainer") &&
+    !isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId)
   ) {
+    if (actor.roles.includes("caddy_supervisor") && isInUserTeamScope(actor, emp)) {
+      throw new Error("FORBIDDEN_ACTING_TEAM_EVAL");
+    }
     throw new Error("FORBIDDEN");
   }
 

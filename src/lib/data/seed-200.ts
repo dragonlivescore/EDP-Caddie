@@ -921,7 +921,7 @@ export function generateSandboxDatabase(): SandboxDatabase {
     {
       id: "usr-admin",
       email: "admin@edpcaddie.vn",
-      fullName: "Lê Minh Hoàng (System Admin)",
+      fullName: "Hoàng Phi Hùng",
       roles: ["system_admin"],
       scopedTeamIds: [],
       employeeId: null,

@@ -11,6 +11,8 @@ import {
   canViewEmployee,
   canWriteOpsForEmployee,
   hasPermission,
+  isInPrimaryTeamScope,
+  resolveUserPrimaryTeamId,
 } from "@/lib/rbac/permissions";
 import { formatDateVi, getTodayIsoLocal } from "@/lib/utils";
 import type { AppNotification, SessionUser } from "@/types/domain";
@@ -86,9 +88,30 @@ export function syncDynamicNotificationsInDb(
   const dueHorizonIso = addDaysIso(todayIso, 7);
   const empMap = new Map(db.employees.map((e) => [e.id, e]));
   const hasAdminPortal = canAccessAdminPortal(user);
+  const userPrimaryTeamId = resolveUserPrimaryTeamId(
+    user,
+    user.employeeId ? empMap.get(user.employeeId)?.teamId ?? null : null
+  );
+  const isTopOrAllRole =
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("system_admin");
+  const isSupervisorOnlyIdp =
+    !isTopOrAllRole &&
+    !user.roles.includes("caddy_trainer") &&
+    user.roles.includes("caddy_supervisor");
+  const isSupervisorOnlyAssessment =
+    !isTopOrAllRole &&
+    !user.roles.includes("caddy_trainer") &&
+    !user.roles.includes("caddy_assistant") &&
+    user.roles.includes("caddy_supervisor");
+  const isSupervisorOnlyOps =
+    !isTopOrAllRole &&
+    !user.roles.includes("caddy_assistant") &&
+    user.roles.includes("caddy_supervisor");
   let createdCount = 0;
 
-  // 1. IDP quá hạn (theo phạm vi quản lý + cá nhân)
+  // 1. IDP quá hạn (theo phạm vi tổ chính của tổ trưởng + toàn BP cho quản lý cấp cao/trainer)
   for (const goal of db.idpGoals) {
     const isOverdue =
       goal.status !== "completed" &&
@@ -99,7 +122,11 @@ export function syncDynamicNotificationsInDb(
     const emp = empMap.get(goal.employeeId);
     if (!emp) continue;
 
-    if (hasAdminPortal && canManageIdpForEmployee(user, emp)) {
+    const inIdpNotifyScope = isSupervisorOnlyIdp
+      ? isInPrimaryTeamScope(user, emp, userPrimaryTeamId)
+      : canManageIdpForEmployee(user, emp);
+
+    if (hasAdminPortal && inIdpNotifyScope) {
       const cdPrefix = emp.cdCode ? `[CD ${emp.cdCode}] ` : "";
       const res = createNotificationInDb(db, {
         userId: user.id,
@@ -173,7 +200,11 @@ export function syncDynamicNotificationsInDb(
     if (hasAdminPortal && hasPermission(user, "assessments:read")) {
       const pendingInScope = cycleAssignments.filter((a) => {
         const emp = empMap.get(a.employeeId);
-        if (!emp || !canViewEmployee(user, emp)) return false;
+        if (!emp) return false;
+        const inNotifyScope = isSupervisorOnlyAssessment
+          ? isInPrimaryTeamScope(user, emp, userPrimaryTeamId)
+          : canViewEmployee(user, emp);
+        if (!inNotifyScope) return false;
         return !["manager_submitted", "calibrated", "approved", "published", "acknowledged"].includes(
           a.status
         );
@@ -248,7 +279,11 @@ export function syncDynamicNotificationsInDb(
       if (penalty.penaltyMode !== "custom") continue;
       if ((penalty.supplements?.length ?? 0) > 0) continue;
       const emp = empMap.get(penalty.employeeId);
-      if (!emp || !canWriteOpsForEmployee(user, emp)) continue;
+      if (!emp) continue;
+      const inOpsNotifyScope = isSupervisorOnlyOps
+        ? isInPrimaryTeamScope(user, emp, userPrimaryTeamId)
+        : canWriteOpsForEmployee(user, emp);
+      if (!inOpsNotifyScope) continue;
 
       const cdPrefix = emp.cdCode ? `[CD ${emp.cdCode}] ` : "";
       const res = createNotificationInDb(db, {

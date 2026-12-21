@@ -202,6 +202,7 @@ export interface SessionUser {
   roles: RoleCode[];
   primaryRole: RoleCode;
   scopedTeamIds: string[];
+  primaryTeamId?: string | null;
   employeeId: string | null;
   cdCode?: string | null;
   mode: "supabase" | "sandbox";

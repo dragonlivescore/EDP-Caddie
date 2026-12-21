@@ -4,6 +4,7 @@ import {
   addPenaltySupplementForUser,
   appendAuditLog,
   bulkImportEmployeesForUser,
+  bulkSyncHireDatesForUser,
   bulkTransferEmployeesForUser,
   createEmptySandboxDatabase,
   createEmployeeForUser,
@@ -675,6 +676,43 @@ export class SupabaseDataRepository implements DataRepository {
       client,
       "employee_history",
       newHistory.map(employeeHistoryEventToRow)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return summary;
+  }
+
+  async bulkSyncHireDatesForUser(
+    user: SessionUser,
+    updates: Array<{ employeeId: string; hireDate: string }>,
+    reason?: string
+  ): Promise<{ updated: number; unchanged: number }> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      employees: true,
+    });
+    const prevHireById = new Map(
+      snapshot.employees.map((e) => [e.id, e.hireDate])
+    );
+    const prevAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const summary = runWithDbSnapshot(snapshot, () =>
+      bulkSyncHireDatesForUser(user, updates, reason)
+    );
+
+    const changedEmps = snapshot.employees.filter(
+      (e) => prevHireById.has(e.id) && prevHireById.get(e.id) !== e.hireDate
+    );
+    const now = new Date().toISOString();
+    for (const emp of changedEmps) {
+      await updateRowById(client, "employees", emp.id, {
+        hire_date: emp.hireDate,
+        updated_at: now,
+      });
+    }
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !prevAuditIds.has(a.id)
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
 

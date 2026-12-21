@@ -4,6 +4,7 @@ import {
   addPenaltySupplementForUser,
   appendAuditLog,
   bulkImportEmployeesForUser,
+  bulkSyncHireDatesForUser,
   bulkTransferEmployeesForUser,
   createEmployeeForUser,
   getAdminDashboardStats,
@@ -188,6 +189,14 @@ export class SandboxDataRepository implements DataRepository {
     mode: "insert_only" | "upsert"
   ): Promise<{ inserted: number; updated: number }> {
     return bulkImportEmployeesForUser(user, rows, mode);
+  }
+
+  async bulkSyncHireDatesForUser(
+    user: SessionUser,
+    updates: Array<{ employeeId: string; hireDate: string }>,
+    reason?: string
+  ): Promise<{ updated: number; unchanged: number }> {
+    return bulkSyncHireDatesForUser(user, updates, reason);
   }
 
   async bulkTransferEmployeesForUser(

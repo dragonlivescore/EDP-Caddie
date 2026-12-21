@@ -14,6 +14,7 @@ import {
   canWriteOpsForEmployee,
   getPermissionScope,
   hasPermission,
+  resolveUserPrimaryTeamId,
   sanitizePrivateDetailsForUser,
 } from "@/lib/rbac/permissions";
 import {
@@ -249,6 +250,13 @@ export function getSandboxEmployeeCdCode(employeeId: string | null): string | nu
   const db = loadDb();
   const emp = db.employees.find((e) => e.id === employeeId);
   return emp?.cdCode ?? null;
+}
+
+export function getSandboxEmployeeTeamId(employeeId: string | null): string | null {
+  if (!employeeId) return null;
+  const db = loadDb();
+  const emp = db.employees.find((e) => e.id === employeeId);
+  return emp?.teamId ?? null;
 }
 
 export function listDemoAccountsForLogin() {
@@ -1910,6 +1918,63 @@ export function bulkImportEmployeesForUser(
   return { inserted, updated };
 }
 
+export function bulkSyncHireDatesForUser(
+  user: SessionUser,
+  updates: Array<{ employeeId: string; hireDate: string }>,
+  reason?: string
+): { updated: number; unchanged: number } {
+  if (!hasPermission(user, "employees:import_export")) {
+    throw new Error("Bạn không có quyền cập nhật Ngày vào làm qua Excel.");
+  }
+
+  const db = loadDb();
+  let updated = 0;
+  let unchanged = 0;
+  const now = new Date().toISOString();
+  const changedDetails: Array<{
+    employeeId: string;
+    employeeCode: string;
+    oldHireDate: string;
+    newHireDate: string;
+  }> = [];
+
+  for (const item of updates) {
+    const emp = db.employees.find((e) => e.id === item.employeeId);
+    if (!emp) continue;
+    if (emp.hireDate === item.hireDate) {
+      unchanged += 1;
+      continue;
+    }
+    const oldHireDate = emp.hireDate;
+    emp.hireDate = item.hireDate;
+    emp.updatedAt = now;
+    changedDetails.push({
+      employeeId: emp.id,
+      employeeCode: emp.employeeCode,
+      oldHireDate,
+      newHireDate: item.hireDate,
+    });
+    updated += 1;
+  }
+
+  if (updated > 0) {
+    saveDb(db);
+    appendAuditLog({
+      actor: user,
+      action: "SYNC_HIRE_DATE_EXCEL",
+      entityType: "employee",
+      entityId: "bulk",
+      oldData: null,
+      newData: { updated, unchanged, sample: changedDetails.slice(0, 10) },
+      reason:
+        reason?.trim() ||
+        `Quét Excel cập nhật Ngày vào làm cho ${updated} nhân sự`,
+    });
+  }
+
+  return { updated, unchanged };
+}
+
 export function bulkTransferEmployeesForUser(
   user: SessionUser,
   input: { employeeIds: string[]; targetTeamId: string; reason: string }
@@ -2372,14 +2437,19 @@ export function submitProfileChangeRequestForUser(
   db.profileChangeRequests.unshift(req);
 
   const cdLabel = emp.cdCode ? `CD ${emp.cdCode}` : emp.employeeCode;
+  const empTeamById = new Map(db.employees.map((e) => [e.id, e.teamId]));
   for (const recipient of db.users) {
     if (!recipient.isActive || recipient.id === user.id) continue;
     const isTopAdmin =
       recipient.roles.includes("gom") ||
       recipient.roles.includes("caddy_master");
+    const recipientPrimaryTeamId = resolveUserPrimaryTeamId(
+      recipient,
+      recipient.employeeId ? empTeamById.get(recipient.employeeId) ?? null : null
+    );
     const isScopedSupervisor =
       recipient.roles.includes("caddy_supervisor") &&
-      Boolean(emp.teamId && recipient.scopedTeamIds.includes(emp.teamId)) &&
+      Boolean(emp.teamId && recipientPrimaryTeamId === emp.teamId) &&
       recipient.employeeId !== emp.id;
     if (!isTopAdmin && !isScopedSupervisor) continue;
 

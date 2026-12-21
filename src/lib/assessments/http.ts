@@ -21,6 +21,15 @@ export function handleAssessmentApiError(err: unknown) {
       { status: 403 }
     );
   }
+  if (msg === "FORBIDDEN_ACTING_TEAM_EVAL") {
+    return NextResponse.json(
+      {
+        error:
+          "Tổ trưởng trực hộ chỉ được xem (chỉ đọc), không được tạo, sửa hoặc chấm đánh giá cho nhân sự ngoài tổ chính của mình.",
+      },
+      { status: 403 }
+    );
+  }
   if (msg === "FORBIDDEN") {
     return NextResponse.json(
       { error: "Bạn không có quyền truy cập hoặc thao tác trên tài nguyên này." },

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
-import { parseAndValidateEmployeeExcel } from "@/lib/excel/employees-excel";
+import {
+  parseAndValidateEmployeeExcel,
+  parseAndValidateHireDateExcel,
+} from "@/lib/excel/employees-excel";
 import { hasPermission } from "@/lib/rbac/permissions";
 
 export async function POST(request: Request) {
@@ -20,10 +23,13 @@ export async function POST(request: Request) {
     const formData = await request.formData();
     const file = formData.get("file");
     const action = String(formData.get("action") || "preview");
+    const rawMode = String(formData.get("mode") || "insert_only");
     const mode =
-      String(formData.get("mode") || "insert_only") === "upsert"
-        ? "upsert"
-        : "insert_only";
+      rawMode === "hire_date_sync"
+        ? "hire_date_sync"
+        : rawMode === "upsert"
+          ? "upsert"
+          : "insert_only";
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -39,6 +45,49 @@ export async function POST(request: Request) {
       repo.getRawEmployeesSnapshotForValidation(),
       repo.getOrgMetadata(),
     ]);
+
+    if (mode === "hire_date_sync") {
+      const hirePreview = parseAndValidateHireDateExcel(buffer, existing);
+      if (action === "preview") {
+        return NextResponse.json({ data: hirePreview, mode });
+      }
+      const updates = hirePreview.rows
+        .filter(
+          (r) =>
+            r.status === "valid_update" &&
+            r.matchedEmployeeId &&
+            r.hireDateParsed
+        )
+        .map((r) => ({
+          employeeId: r.matchedEmployeeId as string,
+          hireDate: r.hireDateParsed as string,
+        }));
+      if (updates.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Không có dòng nào cần cập nhật Ngày vào làm (hãy kiểm tra lại cột 'Ngày vào làm' hoặc các dòng lỗi).",
+            data: hirePreview,
+          },
+          { status: 400 }
+        );
+      }
+      const summary = await repo.bulkSyncHireDatesForUser(
+        session,
+        updates,
+        `Quét Excel (${hirePreview.sheetName ?? "sheet"}) cập nhật Ngày vào làm`
+      );
+      return NextResponse.json({
+        ok: true,
+        mode,
+        summary: {
+          ...summary,
+          notFound: hirePreview.notFoundCount,
+          errors: hirePreview.errorCount,
+        },
+        preview: hirePreview,
+      });
+    }
 
     const preview = parseAndValidateEmployeeExcel(
       buffer,
