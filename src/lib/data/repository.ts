@@ -65,6 +65,7 @@ import type {
   UserAccount,
 } from "@/types/domain";
 import { createNotificationInDb } from "@/lib/notifications/repository";
+import { getContractExpiryStatus } from "@/lib/hr/ops-insights";
 import {
   DEFAULT_ALERT_THRESHOLDS,
   DEMO_PASSWORD,
@@ -96,6 +97,8 @@ export function createEmptySandboxDatabase(): SandboxDatabase {
     history: [],
     penaltyRecords: [],
     attendanceMarks: [],
+    feeEntries: [],
+    feePeriods: [],
     alertThresholds: { ...DEFAULT_ALERT_THRESHOLDS },
     auditLogs: [],
     competencyFrameworks: [],
@@ -161,6 +164,8 @@ function loadDb(): SandboxDatabase {
         Array.isArray(parsed.notifications) &&
         Array.isArray(parsed.profileChangeRequests)
       ) {
+        if (!Array.isArray(parsed.feeEntries)) parsed.feeEntries = [];
+        if (!Array.isArray(parsed.feePeriods)) parsed.feePeriods = [];
         globalStore.__edpSandboxDb = parsed;
         return parsed;
       }
@@ -600,10 +605,13 @@ export interface UpsertEmployeeInput {
   employeeCode?: string;
   cdCode?: string | null;
   fullName: string;
+  avatarUrl?: string | null;
   hireDate: string;
   teamId: string | null;
   positionId: string;
   contractType: ContractType;
+  contractEndDate?: string | null;
+  contractLabel?: string | null;
   caddieGrade: CaddieGrade | null;
   employmentStatus: EmploymentStatus;
   educationLevel?: string | null;
@@ -664,12 +672,14 @@ export function createEmployeeForUser(
     cdCode: normCd,
     fullName: input.fullName.trim(),
     fullNameNormalized: normalizeVietnamese(input.fullName),
-    avatarUrl: null,
+    avatarUrl: input.avatarUrl ?? null,
     hireDate: input.hireDate,
     departmentId: deptId,
     teamId: input.teamId,
     positionId: input.positionId,
     contractType: input.contractType,
+    contractEndDate: input.contractEndDate || null,
+    contractLabel: input.contractLabel?.trim() || null,
     caddieGrade: input.caddieGrade,
     employmentStatus: input.employmentStatus,
     educationLevel: input.educationLevel?.trim() || null,
@@ -1018,6 +1028,34 @@ export function updateEmployeeForUser(
     emp.contractType = input.contractType;
   }
 
+  const nextContractEnd =
+    input.contractEndDate !== undefined
+      ? input.contractEndDate || null
+      : emp.contractEndDate ?? null;
+  const nextContractLabel =
+    input.contractLabel !== undefined
+      ? input.contractLabel?.trim() || null
+      : emp.contractLabel ?? null;
+  if (
+    (input.contractEndDate !== undefined && nextContractEnd !== (emp.contractEndDate ?? null)) ||
+    (input.contractLabel !== undefined && nextContractLabel !== (emp.contractLabel ?? null))
+  ) {
+    pushHistory(
+      "contract_change",
+      `Cập nhật hợp đồng: ${nextContractLabel || "Hợp đồng"}${nextContractEnd ? ` (hết hạn ${nextContractEnd})` : ""}`,
+      {
+        contractLabel: emp.contractLabel ?? null,
+        contractEndDate: emp.contractEndDate ?? null,
+      },
+      {
+        contractLabel: nextContractLabel,
+        contractEndDate: nextContractEnd,
+      }
+    );
+    emp.contractEndDate = nextContractEnd;
+    emp.contractLabel = nextContractLabel;
+  }
+
   if (input.employmentStatus !== undefined && input.employmentStatus !== emp.employmentStatus) {
     pushHistory(
       "status_change",
@@ -1034,6 +1072,7 @@ export function updateEmployeeForUser(
     emp.fullName = input.fullName.trim();
     emp.fullNameNormalized = normalizeVietnamese(emp.fullName);
   }
+  if (input.avatarUrl !== undefined) emp.avatarUrl = input.avatarUrl;
   if (input.hireDate !== undefined) emp.hireDate = input.hireDate;
   if (input.educationLevel !== undefined) emp.educationLevel = input.educationLevel;
   if (input.languages !== undefined) emp.languages = input.languages;
@@ -2193,6 +2232,102 @@ export function getAdminDashboardStats(user: SessionUser) {
     return emp ? canViewEmployee(user, emp) : false;
   }).length;
 
+  const todayMonth = Number(today.slice(5, 7));
+  const todayDay = Number(today.slice(8, 10));
+  const privateMap = new Map(db.privateDetails.map((d) => [d.employeeId, d]));
+  let totalWithDob = 0;
+  let missingDobCount = 0;
+  const birthdayItems: Array<{
+    employeeId: string;
+    cdCode: string | null;
+    employeeCode: string;
+    fullName: string;
+    teamName: string | null;
+    day: number;
+    month: number;
+    isToday: boolean;
+  }> = [];
+
+  for (const emp of employees) {
+    const dob = privateMap.get(emp.id)?.dateOfBirth ?? null;
+    const match = dob?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) {
+      missingDobCount += 1;
+      continue;
+    }
+    totalWithDob += 1;
+    const dobMonth = Number(match[2]);
+    const dobDay = Number(match[3]);
+    if (dobMonth === todayMonth) {
+      birthdayItems.push({
+        employeeId: emp.id,
+        cdCode: emp.cdCode,
+        employeeCode: emp.employeeCode,
+        fullName: emp.fullName,
+        teamName: emp.teamName,
+        day: dobDay,
+        month: dobMonth,
+        isToday: dobDay === todayDay,
+      });
+    }
+  }
+
+  birthdayItems.sort(
+    (a, b) =>
+      Number(b.isToday) - Number(a.isToday) ||
+      a.day - b.day ||
+      sortCdCodeAsc(a.cdCode, b.cdCode)
+  );
+
+  // Hợp đồng sắp hết hạn / quá hạn (<= 60 ngày) cho nhân sự chưa nghỉ việc
+  let expiredCount = 0;
+  let expiringSoonCount = 0;
+  let upcomingCount = 0;
+  let totalWithEndDate = 0;
+  const contractReminderItems: Array<{
+    employeeId: string;
+    cdCode: string | null;
+    employeeCode: string;
+    fullName: string;
+    teamName: string | null;
+    contractLabel: string | null;
+    contractEndDate: string;
+    daysLeft: number;
+    status: "expired" | "expiring_soon" | "upcoming";
+  }> = [];
+
+  for (const emp of employees) {
+    if (emp.employmentStatus === "resigned") continue;
+    if (!emp.contractEndDate) continue;
+    totalWithEndDate += 1;
+    const expiry = getContractExpiryStatus(emp.contractEndDate, today);
+    if (
+      expiry.status === "expired" ||
+      expiry.status === "expiring_soon" ||
+      expiry.status === "upcoming"
+    ) {
+      if (expiry.status === "expired") expiredCount += 1;
+      else if (expiry.status === "expiring_soon") expiringSoonCount += 1;
+      else upcomingCount += 1;
+
+      contractReminderItems.push({
+        employeeId: emp.id,
+        cdCode: emp.cdCode,
+        employeeCode: emp.employeeCode,
+        fullName: emp.fullName,
+        teamName: emp.teamName,
+        contractLabel: emp.contractLabel ?? null,
+        contractEndDate: emp.contractEndDate,
+        daysLeft: expiry.daysLeft ?? 0,
+        status: expiry.status,
+      });
+    }
+  }
+
+  contractReminderItems.sort(
+    (a, b) => a.daysLeft - b.daysLeft || sortCdCodeAsc(a.cdCode, b.cdCode)
+  );
+
   return {
     totalVisibleEmployees: employees.length,
     totalVisibleCaddies: caddies.length,
@@ -2213,6 +2348,19 @@ export function getAdminDashboardStats(user: SessionUser) {
     opsMonthlyTrend: opsStats.monthlyTrend,
     pendingPenaltySupplementsCount,
     topAlertCaddies,
+    birthdaysThisMonth: {
+      monthNumber: todayMonth,
+      totalWithDob,
+      missingDobCount,
+      items: birthdayItems,
+    },
+    contractsExpiring: {
+      expiredCount,
+      expiringSoonCount,
+      upcomingCount,
+      totalWithEndDate,
+      items: contractReminderItems,
+    },
     recentAuditCount: hasPermission(user, "audit_logs:read") ? db.auditLogs.length : null,
   };
 }

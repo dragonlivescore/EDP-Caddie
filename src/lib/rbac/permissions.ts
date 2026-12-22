@@ -63,6 +63,15 @@ export const ROLE_META: Record<RoleCode, RoleMetadata> = {
     scopeNote: "Đào tạo & đánh giá chuyên môn",
     canSeeTotalScoreNote: "Toàn bộ phận Caddie",
   },
+  department_secretary: {
+    code: "department_secretary",
+    label: "Thư ký Bộ phận",
+    shortLabel: "Thư ký",
+    defaultPath: "/admin",
+    badgeColor: "bg-sky-800 text-white",
+    scopeNote: "Xem & xuất báo cáo toàn bộ phận (chỉ đọc)",
+    canSeeTotalScoreNote: "Chỉ đọc toàn bộ phận",
+  },
   system_admin: {
     code: "system_admin",
     label: "System Admin",
@@ -90,6 +99,7 @@ export const ROLE_PRIORITY: RoleCode[] = [
   "caddy_supervisor",
   "caddy_assistant",
   "caddy_trainer",
+  "department_secretary",
   "caddy_employee",
 ];
 
@@ -99,6 +109,7 @@ export const ALL_ROLE_CODES: RoleCode[] = [
   "caddy_supervisor",
   "caddy_assistant",
   "caddy_trainer",
+  "department_secretary",
   "system_admin",
   "caddy_employee",
 ];
@@ -124,6 +135,11 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "all",
     "ops_records:write": "all",
     "ops_records:void": "all",
+    "fee_records:read": "all",
+    "fee_records:sign_self": "self",
+    "fee_records:sign_any": "all",
+    "fee_records:void": "all",
+    "fee_periods:manage": "all",
     "assessment_total_score:read": "all",
     "talent_9box:read": "all",
     "users:manage": "all",
@@ -149,6 +165,11 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "all",
     "ops_records:write": "all",
     "ops_records:void": "all",
+    "fee_records:read": "all",
+    "fee_records:sign_self": "self",
+    "fee_records:sign_any": "all",
+    "fee_records:void": "all",
+    "fee_periods:manage": "all",
     "assessment_total_score:read": "all",
     "talent_9box:read": "all",
     "users:manage": "all",
@@ -171,6 +192,10 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "assigned_scope",
     "ops_records:write": "assigned_scope",
     "ops_records:void": "assigned_scope",
+    "fee_records:read": "assigned_scope",
+    "fee_records:sign_self": "self",
+    "fee_records:sign_any": "assigned_scope",
+    "fee_records:void": "assigned_scope",
     "assessment_total_score:read": "assigned_scope",
     "frameworks:read": "all",
     "assessments:read": "assigned_scope",
@@ -183,6 +208,10 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "all",
     "ops_records:write": "all",
     "ops_records:void": "all",
+    "fee_records:read": "all",
+    "fee_records:sign_self": "self",
+    "fee_records:sign_any": "all",
+    "fee_records:void": "all",
     "assessment_total_score:read": "all",
     "frameworks:read": "all",
     "assessments:read": "all",
@@ -192,10 +221,23 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "employees:read": "all",
     "employee_history:read": "all",
     "ops_records:read": "all",
+    "fee_records:read": "all",
+    "fee_records:sign_self": "self",
     "assessment_total_score:read": "all",
     "frameworks:read": "all",
     "assessments:read": "all",
     "assessments:evaluate": "all",
+  },
+  department_secretary: {
+    "admin_portal:access": "all",
+    "employees:read": "all",
+    "employee_pii:read": "all",
+    "employee_history:read": "all",
+    "ops_records:read": "all",
+    "fee_records:read": "all",
+    "assessment_total_score:read": "all",
+    "frameworks:read": "all",
+    "assessments:read": "all",
   },
   system_admin: {
     "admin_portal:access": "all",
@@ -209,6 +251,11 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "all",
     "ops_records:write": "all",
     "ops_records:void": "all",
+    "fee_records:read": "all",
+    "fee_records:sign_self": "self",
+    "fee_records:sign_any": "all",
+    "fee_records:void": "all",
+    "fee_periods:manage": "all",
     "assessment_total_score:read": "all",
     "users:manage": "all",
     "audit_logs:read": "all",
@@ -221,6 +268,8 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "employees:read": "self",
     "employee_history:read": "self",
     "ops_records:read": "self",
+    "fee_records:read": "self",
+    "fee_records:sign_self": "self",
     "assessment_total_score:read": "self",
     "frameworks:read": "all",
     "assessments:read": "self",
@@ -402,6 +451,90 @@ export function canVoidOpsRecord(
     return record.recordedBy === user.id;
   }
   return false;
+}
+
+// =============================================================================
+// Module Ký fee Permissions (3-layer RBAC)
+// =============================================================================
+export function canReadFeesForEmployee(
+  user: SessionUser | null,
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  if (user.employeeId && user.employeeId === employee.id) return true;
+  const scope = getPermissionScope(user, "fee_records:read");
+  if (scope === "all") return true;
+  if (scope === "assigned_scope") return isInUserTeamScope(user, employee);
+  return false;
+}
+
+/**
+ * Thư ký Bộ phận (`department_secretary`) KHÔNG có quyền tự ký fee
+ * (chỉ khi bỏ role thư ký mới có quyền tự ký như CD bình thường).
+ */
+export function canSignSelfFee(user: SessionUser | null): boolean {
+  if (!user || !user.employeeId) return false;
+  if (
+    user.roles.includes("department_secretary") &&
+    !user.roles.some((r) =>
+      [
+        "gom",
+        "caddy_master",
+        "system_admin",
+        "caddy_supervisor",
+        "caddy_assistant",
+        "caddy_trainer",
+      ].includes(r)
+    )
+  ) {
+    return false;
+  }
+  return hasPermission(user, "fee_records:sign_self");
+}
+
+export function canSignAnyFeeForEmployee(
+  user: SessionUser | null,
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  const scope = getPermissionScope(user, "fee_records:sign_any");
+  if (!scope) return false;
+  if (scope === "all") return true;
+  if (scope === "assigned_scope") return isInUserTeamScope(user, employee);
+  return false;
+}
+
+export function canVoidFeeRecord(
+  user: SessionUser | null,
+  record: { employeeId: string; recordedBy: string | null },
+  employee: Pick<Employee, "id" | "teamId">
+): boolean {
+  if (!user) return false;
+  if (
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("system_admin")
+  ) {
+    return true;
+  }
+  const scope = getPermissionScope(user, "fee_records:void");
+  if (!scope) return false;
+  if (user.roles.includes("caddy_supervisor")) {
+    return isInUserTeamScope(user, employee);
+  }
+  if (user.roles.includes("caddy_assistant")) {
+    return record.recordedBy === user.id;
+  }
+  return false;
+}
+
+export function canManageFeePeriods(user: SessionUser | null): boolean {
+  return hasPermission(user, "fee_periods:manage");
+}
+
+export function canExportFeeWorkbook(user: SessionUser | null): boolean {
+  const scope = getPermissionScope(user, "fee_records:read");
+  return scope === "all" || scope === "assigned_scope";
 }
 
 /**

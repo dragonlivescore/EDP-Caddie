@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Download, Lock } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Clock, Download, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { canViewTalent9Box } from "@/lib/rbac/permissions";
 import { NINE_BOX_DEFINITIONS } from "@/lib/talent/constants";
 import { getTalentRepository } from "@/lib/talent/provider";
@@ -11,6 +12,26 @@ export const dynamic = "force-dynamic";
 
 export default async function ExecutiveReportPrintPage() {
   const session = await requireAdminSession();
+  if (!isEdpModulesEnabled()) {
+    return (
+      <div className="max-w-xl mx-auto bg-white rounded-2xl border border-[#dce9e1] p-8 text-center space-y-3 shadow-xs">
+        <Clock className="w-10 h-10 text-[#08634e] mx-auto" />
+        <h1 className="text-lg font-bold text-[#15342d]">
+          Phân hệ Đánh giá &amp; Phát triển đang tạm ẩn
+        </h1>
+        <p className="text-xs sm:text-sm text-[#536d64]">
+          Hệ thống hiện ưu tiên vận hành Ký fee, Hồ sơ nhân sự và Phạt – Nghỉ – Đổi ca. Báo cáo điều hành 9-Box &amp; Kế nhiệm sẽ được mở lại ở giai đoạn sau.
+        </p>
+        <Link
+          href="/admin"
+          className="inline-flex items-center gap-1.5 text-xs font-bold px-4 py-2.5 rounded-xl bg-[#08634e] text-white hover:bg-[#0f4c3a] transition"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Quay lại Tổng quan
+        </Link>
+      </div>
+    );
+  }
 
   if (!canViewTalent9Box(session)) {
     return (

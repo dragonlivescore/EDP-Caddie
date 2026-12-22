@@ -21,6 +21,8 @@ import type {
   Employee,
   EmployeeHistoryEvent,
   EmployeePrivateDetails,
+  FeeEntry,
+  FeePeriodRecord,
   IdpGoal,
   IdpPlan,
   IdpProgressLog,
@@ -55,6 +57,8 @@ export interface SandboxDatabase {
   history: EmployeeHistoryEvent[];
   penaltyRecords: PenaltyRecord[];
   attendanceMarks: AttendanceMark[];
+  feeEntries: FeeEntry[];
+  feePeriods: FeePeriodRecord[];
   alertThresholds: OpsAlertThresholds;
   auditLogs: AuditLogEntry[];
   competencyFrameworks: CompetencyFramework[];
@@ -239,6 +243,7 @@ export function generateSandboxDatabase(): SandboxDatabase {
     { id: "pos-caddie-b", code: "CADDIE_B", name: "CD Hạng B", track: "specialist", levelOrder: 2, isKeySuccessionRole: false, isInCareerPath: true, description: "Thực hiện độc lập, ổn định, ngoại ngữ cơ bản" },
     { id: "pos-caddie-a", code: "CADDIE_A", name: "CD Hạng A (Senior CD)", track: "specialist", levelOrder: 3, isKeySuccessionRole: false, isInCareerPath: true, description: "Chuyên môn cao, phục vụ khách VIP & quốc tế" },
     { id: "pos-assistant", code: "CADDIE_ASSISTANT", name: "Caddie Assistant", track: "management", levelOrder: 4, isKeySuccessionRole: true, isInCareerPath: true, description: "Đội hỗ trợ vận hành, điều phối & đánh dấu nghỉ/đổi ca/phạt" },
+    { id: "pos-secretary", code: "SECRETARY", name: "Thư ký Bộ phận", track: "management", levelOrder: 4, isKeySuccessionRole: false, isInCareerPath: false, description: "Thư ký bộ phận — giữ mã CD, xem và xuất báo cáo toàn bộ phận, không thuộc diện đánh giá định kỳ" },
     { id: "pos-trainer", code: "CADDIE_TRAINER", name: "Caddie Trainer", track: "training", levelOrder: 5, isKeySuccessionRole: true, isInCareerPath: true, description: "Đội đào tạo nghiệp vụ, chấm kỹ năng & kèm cặp" },
     { id: "pos-leader", code: "TEAM_LEADER", name: "Tổ trưởng", track: "management", levelOrder: 6, isKeySuccessionRole: true, isInCareerPath: true, description: "Quản lý trực tiếp Tổ 1–4 (~50 CD/Tổ), kiêm HR cấp tổ" },
     { id: "pos-master", code: "CADDIE_MASTER", name: "Caddie Master", track: "management", levelOrder: 7, isKeySuccessionRole: true, isInCareerPath: true, description: "Trưởng bộ phận Caddie (Nguyễn Hoài Nam) — Trần cao nhất của Career Path & Cán bộ nguồn" },
@@ -286,6 +291,8 @@ export function generateSandboxDatabase(): SandboxDatabase {
       teamId: opts.teamId,
       positionId: opts.positionId,
       contractType: opts.contractType,
+      contractEndDate: null,
+      contractLabel: null,
       caddieGrade: opts.grade,
       employmentStatus: opts.status,
       educationLevel: "Trung cấp / Cao đẳng",
@@ -1025,6 +1032,8 @@ export function generateSandboxDatabase(): SandboxDatabase {
     history,
     penaltyRecords,
     attendanceMarks,
+    feeEntries: [],
+    feePeriods: [],
     alertThresholds: { ...DEFAULT_ALERT_THRESHOLDS },
     auditLogs,
     ...phase3,

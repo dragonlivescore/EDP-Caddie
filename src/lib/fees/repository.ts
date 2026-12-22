@@ -1,0 +1,602 @@
+import crypto from "node:crypto";
+import type {
+  FeePeriodQueryFilters,
+  SetFeePeriodStatusInput,
+  SignFeeInput,
+  VoidFeeInput,
+} from "./interface";
+import {
+  FEE_CATEGORY_META,
+  getFeePeriodByKey,
+  getFeePeriodForDate,
+  getTodayIsoVietnam,
+  holesToFeeValue,
+  isWithinSelfSignWindow,
+} from "./period";
+import {
+  appendAuditLog,
+  loadSandboxDb,
+  saveSandboxDb,
+} from "@/lib/data/repository";
+import type { SandboxDatabase } from "@/lib/data/seed-200";
+import {
+  canManageFeePeriods,
+  canReadFeesForEmployee,
+  canSignAnyFeeForEmployee,
+  canSignSelfFee,
+  canVoidFeeRecord,
+} from "@/lib/rbac/permissions";
+import { normalizeCdCode, sortCdCodeAsc } from "@/lib/utils";
+import type {
+  Employee,
+  FeeCaddiePeriodSummary,
+  FeeCategory,
+  FeeEntry,
+  FeeEntryView,
+  FeeHoles,
+  FeePeriodOverview,
+  FeePeriodRecord,
+  SessionUser,
+} from "@/types/domain";
+
+const VALID_CATEGORIES = new Set<FeeCategory>(["daily", "booking", "night"]);
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function teamSortRank(teamCode: string | null): number {
+  if (!teamCode) return 999;
+  const m = teamCode.match(/^T(\d+)$/i);
+  if (m) return Number(m[1]);
+  if (teamCode.toUpperCase() === "OPS") return 90;
+  if (teamCode.toUpperCase() === "TRN") return 91;
+  return 200;
+}
+
+function positionContractSortRank(
+  positionCode: string,
+  contractType: string
+): number {
+  if (positionCode === "TEAM_LEADER") return 0;
+  if (positionCode === "SECRETARY") return 1;
+  if (positionCode === "CADDIE_ASSISTANT") return 2;
+  if (positionCode === "CADDIE_TRAINER") return 3;
+  if (contractType === "full_time") return 4;
+  return 5;
+}
+
+function getEffectivePeriodRecord(
+  db: SandboxDatabase,
+  periodCode: string
+): FeePeriodRecord {
+  const resolved = getFeePeriodByKey(periodCode);
+  const existing = db.feePeriods.find((p) => p.periodCode === resolved.periodCode);
+  if (existing) return existing;
+  return {
+    id: `virtual-period-${resolved.periodCode}`,
+    periodCode: resolved.periodCode,
+    startDate: resolved.startDate,
+    endDate: resolved.endDate,
+    status: "open",
+    lockedBy: null,
+    lockedByName: null,
+    lockedAt: null,
+    unlockReason: null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function isDateInLockedPeriod(db: SandboxDatabase, feeDate: string): {
+  locked: boolean;
+  periodLabel: string;
+  rangeLabel: string;
+  periodCode: string;
+} {
+  const resolved = getFeePeriodForDate(feeDate);
+  const record = db.feePeriods.find((p) => p.periodCode === resolved.periodCode);
+  return {
+    locked: record?.status === "locked",
+    periodLabel: resolved.periodLabel,
+    rangeLabel: resolved.rangeLabel,
+    periodCode: resolved.periodCode,
+  };
+}
+
+function toFeeEntryView(
+  db: SandboxDatabase,
+  actor: SessionUser,
+  entry: FeeEntry,
+  periodLocked: boolean
+): FeeEntryView {
+  const emp = db.employees.find((e) => e.id === entry.employeeId);
+  const team = emp?.teamId
+    ? db.teams.find((t) => t.id === emp.teamId) ?? null
+    : null;
+  const canVoid =
+    !periodLocked &&
+    !entry.isVoided &&
+    Boolean(emp && canVoidFeeRecord(actor, entry, emp));
+
+  return {
+    ...entry,
+    employeeCode: emp?.employeeCode ?? "",
+    employeeName: emp?.fullName ?? "Nhân sự không xác định",
+    employeeCdCode: emp?.cdCode ?? entry.cdCodeSnapshot,
+    teamCode: team?.code ?? null,
+    teamName: team?.name ?? null,
+    canVoid,
+  };
+}
+
+export function getFeePeriodOverviewForUser(
+  actor: SessionUser,
+  filters?: FeePeriodQueryFilters
+): FeePeriodOverview {
+  const db = loadSandboxDb();
+  const resolved = getFeePeriodByKey(filters?.periodCode);
+  const periodRecord = getEffectivePeriodRecord(db, resolved.periodCode);
+  const periodLocked = periodRecord.status === "locked";
+  const todayIso = getTodayIsoVietnam();
+  const includeVoided = filters?.includeVoided !== false;
+
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
+  const piiMap = new Map(db.privateDetails.map((d) => [d.employeeId, d]));
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+
+  // All entries in this period visible to actor
+  const visiblePeriodEntries = db.feeEntries.filter((entry) => {
+    if (entry.feeDate < resolved.startDate || entry.feeDate > resolved.endDate) {
+      return false;
+    }
+    const emp = empMap.get(entry.employeeId);
+    if (!emp) return false;
+    if (!canReadFeesForEmployee(actor, emp)) return false;
+    if (filters?.teamId && emp.teamId !== filters.teamId) return false;
+    if (filters?.employeeId && emp.id !== filters.employeeId) return false;
+    return true;
+  });
+
+  // Track which employees have at least one active entry in this period
+  const employeesWithEntries = new Set<string>();
+  const summaryMap = new Map<string, FeeCaddiePeriodSummary>();
+
+  const ensureSummary = (emp: Employee): FeeCaddiePeriodSummary => {
+    const existing = summaryMap.get(emp.id);
+    if (existing) return existing;
+    const team = emp.teamId ? teamMap.get(emp.teamId) ?? null : null;
+    const pos = posMap.get(emp.positionId);
+    const pii = piiMap.get(emp.id);
+    const created: FeeCaddiePeriodSummary = {
+      employeeId: emp.id,
+      employeeCode: emp.employeeCode,
+      cdCode: emp.cdCode,
+      fullName: emp.fullName,
+      teamId: emp.teamId,
+      teamCode: team?.code ?? null,
+      teamName: team?.name ?? null,
+      gender: pii?.gender ?? null,
+      positionCode: pos?.code ?? "CADDIE_C",
+      positionName: pos?.name ?? "Caddie",
+      contractType: emp.contractType,
+      dailyByDate: {},
+      bookingByDate: {},
+      nightByDate: {},
+      dailyTotal: 0,
+      bookingTotal: 0,
+      nightTotal: 0,
+      grandTotal: 0,
+      totalHoles: 0,
+      entryCount: 0,
+    };
+    summaryMap.set(emp.id, created);
+    return created;
+  };
+
+  let entryCount = 0;
+  let totalHoles = 0;
+  let totalFee = 0;
+  let dailyEntries = 0;
+  let dailyFee = 0;
+  let bookingEntries = 0;
+  let bookingFee = 0;
+  let nightEntries = 0;
+  let nightFee = 0;
+  let todayEntries = 0;
+
+  for (const entry of visiblePeriodEntries) {
+    if (entry.isVoided) continue;
+    const emp = empMap.get(entry.employeeId);
+    if (!emp) continue;
+    employeesWithEntries.add(emp.id);
+    const summary = ensureSummary(emp);
+
+    entryCount += 1;
+    totalHoles += entry.holes;
+    totalFee = round2(totalFee + entry.feeValue);
+    if (entry.feeDate === todayIso) {
+      todayEntries += 1;
+    }
+
+    summary.entryCount += 1;
+    summary.totalHoles += entry.holes;
+    summary.grandTotal = round2(summary.grandTotal + entry.feeValue);
+
+    if (entry.feeCategory === "daily") {
+      dailyEntries += 1;
+      dailyFee = round2(dailyFee + entry.feeValue);
+      summary.dailyByDate[entry.feeDate] = round2(
+        (summary.dailyByDate[entry.feeDate] ?? 0) + entry.feeValue
+      );
+      summary.dailyTotal = round2(summary.dailyTotal + entry.feeValue);
+    } else if (entry.feeCategory === "booking") {
+      bookingEntries += 1;
+      bookingFee = round2(bookingFee + entry.feeValue);
+      summary.bookingByDate[entry.feeDate] = round2(
+        (summary.bookingByDate[entry.feeDate] ?? 0) + entry.feeValue
+      );
+      summary.bookingTotal = round2(summary.bookingTotal + entry.feeValue);
+    } else if (entry.feeCategory === "night") {
+      nightEntries += 1;
+      nightFee = round2(nightFee + entry.feeValue);
+      summary.nightByDate[entry.feeDate] = round2(
+        (summary.nightByDate[entry.feeDate] ?? 0) + entry.feeValue
+      );
+      summary.nightTotal = round2(summary.nightTotal + entry.feeValue);
+    }
+  }
+
+  // Include all active visible CD employees (even if 0 fee so Excel sheet & roster are complete)
+  for (const emp of db.employees) {
+    if (!canReadFeesForEmployee(actor, emp)) continue;
+    if (filters?.teamId && emp.teamId !== filters.teamId) continue;
+    if (filters?.employeeId && emp.id !== filters.employeeId) continue;
+    const hasCd = Boolean(emp.cdCode && emp.cdCode.trim().length > 0);
+    const isActive = emp.employmentStatus !== "resigned";
+    if ((hasCd && isActive) || employeesWithEntries.has(emp.id)) {
+      ensureSummary(emp);
+    }
+  }
+
+  const byCaddie = Array.from(summaryMap.values()).sort((a, b) => {
+    const teamDiff = teamSortRank(a.teamCode) - teamSortRank(b.teamCode);
+    if (teamDiff !== 0) return teamDiff;
+    const roleDiff =
+      positionContractSortRank(a.positionCode, a.contractType) -
+      positionContractSortRank(b.positionCode, b.contractType);
+    if (roleDiff !== 0) return roleDiff;
+    const cdDiff = sortCdCodeAsc(a.cdCode, b.cdCode);
+    if (cdDiff !== 0) return cdDiff;
+    return a.fullName.localeCompare(b.fullName, "vi");
+  });
+
+  const entries = visiblePeriodEntries
+    .filter((entry) => {
+      if (!includeVoided && entry.isVoided) return false;
+      if (filters?.category && entry.feeCategory !== filters.category) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.feeDate !== b.feeDate) return b.feeDate.localeCompare(a.feeDate);
+      return b.createdAt.localeCompare(a.createdAt);
+    })
+    .map((entry) => toFeeEntryView(db, actor, entry, periodLocked));
+
+  return {
+    periodCode: resolved.periodCode,
+    periodLabel: resolved.periodLabel,
+    startDate: resolved.startDate,
+    endDate: resolved.endDate,
+    rangeLabel: resolved.rangeLabel,
+    dates: resolved.dates,
+    periodRecord,
+    totals: {
+      entryCount,
+      totalHoles,
+      totalFee,
+      dailyEntries,
+      dailyFee,
+      bookingEntries,
+      bookingFee,
+      nightEntries,
+      nightFee,
+      todayEntries,
+    },
+    entries,
+    byCaddie,
+  };
+}
+
+export function signFeeForUser(
+  actor: SessionUser,
+  input: SignFeeInput
+): FeeEntryView {
+  const db = loadSandboxDb();
+
+  // Validate date & category & holes first
+  const feeDate = (input.feeDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(feeDate)) {
+    throw new Error("Ngày phục vụ không hợp lệ (định dạng YYYY-MM-DD).");
+  }
+  if (!VALID_CATEGORIES.has(input.feeCategory)) {
+    throw new Error("Loại fee không hợp lệ (chỉ chấp nhận Hàng ngày, Booking hoặc Đèn đêm).");
+  }
+  const feeValue = holesToFeeValue(Number(input.holes));
+  const holes = Number(input.holes) as FeeHoles;
+
+  // Idempotency via clientRequestId (prevents duplicate inserts on mobile retries / offline sync)
+  const clientRequestId = input.clientRequestId?.trim() || null;
+  if (clientRequestId) {
+    const duplicate = db.feeEntries.find(
+      (e) => e.clientRequestId === clientRequestId
+    );
+    if (duplicate) {
+      const dupEmp = db.employees.find((e) => e.id === duplicate.employeeId);
+      if (dupEmp && canReadFeesForEmployee(actor, dupEmp)) {
+        const lockInfo = isDateInLockedPeriod(db, duplicate.feeDate);
+        return toFeeEntryView(db, actor, duplicate, lockInfo.locked);
+      }
+    }
+  }
+
+  // Resolve target employee
+  let targetEmp: Employee | undefined;
+  if (input.employeeId) {
+    targetEmp = db.employees.find((e) => e.id === input.employeeId);
+  } else if (input.cdCode && input.cdCode.trim().length > 0) {
+    const norm = normalizeCdCode(input.cdCode);
+    if (!norm) {
+      throw new Error("Mã số CD không hợp lệ.");
+    }
+    targetEmp = db.employees.find(
+      (e) => e.cdCode === norm && e.employmentStatus !== "resigned"
+    );
+    if (!targetEmp) {
+      throw new Error(`Không tìm thấy Caddie đang hoạt động mang mã số CD "${norm}".`);
+    }
+  } else if (actor.employeeId) {
+    targetEmp = db.employees.find((e) => e.id === actor.employeeId);
+  }
+
+  if (!targetEmp) {
+    throw new Error("Không xác định được nhân sự cần ký fee.");
+  }
+  if (targetEmp.employmentStatus === "resigned") {
+    throw new Error(
+      `Nhân sự ${targetEmp.fullName} đã nghỉ việc, không thể ký fee mới.`
+    );
+  }
+
+  // Permission enforcement (3-layer RBAC)
+  const isSelf = Boolean(actor.employeeId && actor.employeeId === targetEmp.id);
+  const hasSignAnyForTarget = canSignAnyFeeForEmployee(actor, targetEmp);
+
+  if (!isSelf) {
+    if (!hasSignAnyForTarget) {
+      throw new Error(
+        "FORBIDDEN: Bạn không có quyền ký fee cho nhân sự này."
+      );
+    }
+  } else if (!hasSignAnyForTarget) {
+    if (!canSignSelfFee(actor)) {
+      throw new Error(
+        "FORBIDDEN: Vai trò hiện tại của bạn (ví dụ Thư ký Bộ phận) chỉ có quyền xem/xuất file và không có quyền tự ký fee."
+      );
+    }
+    const windowCheck = isWithinSelfSignWindow(feeDate);
+    if (!windowCheck.ok) {
+      throw new Error(windowCheck.reason ?? "Ngày ký fee nằm ngoài giới hạn cho phép.");
+    }
+  }
+
+  // Check period lock
+  const lockInfo = isDateInLockedPeriod(db, feeDate);
+  if (lockInfo.locked) {
+    throw new Error(
+      `Kỳ fee ${lockInfo.periodLabel} (${lockInfo.rangeLabel}) đã được khóa chốt, không thể ký bổ sung.`
+    );
+  }
+
+  const now = new Date().toISOString();
+  const entry: FeeEntry = {
+    id: crypto.randomUUID(),
+    employeeId: targetEmp.id,
+    cdCodeSnapshot: targetEmp.cdCode,
+    feeDate,
+    feeCategory: input.feeCategory,
+    holes,
+    feeValue,
+    note: input.note?.trim() ? input.note.trim().slice(0, 300) : null,
+    recordedBy: actor.id,
+    recordedByName: actor.fullName,
+    recordedByRole: actor.primaryRole,
+    isVoided: false,
+    voidReason: null,
+    voidedBy: null,
+    voidedAt: null,
+    clientRequestId,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.feeEntries.unshift(entry);
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "FEE_ENTRY_SIGNED",
+    entityType: "fee_entry",
+    entityId: entry.id,
+    newData: {
+      employeeId: targetEmp.id,
+      cdCode: targetEmp.cdCode,
+      fullName: targetEmp.fullName,
+      feeDate: entry.feeDate,
+      feeCategory: entry.feeCategory,
+      feeCategoryLabel: FEE_CATEGORY_META[entry.feeCategory].label,
+      holes: entry.holes,
+      feeValue: entry.feeValue,
+      periodCode: lockInfo.periodCode,
+      note: entry.note,
+    },
+    reason: isSelf ? "Caddie tự ký fee" : "Quản lý / Hỗ trợ ký fee",
+  });
+
+  return toFeeEntryView(db, actor, entry, false);
+}
+
+export function voidFeeEntryForUser(
+  actor: SessionUser,
+  input: VoidFeeInput
+): FeeEntryView {
+  const db = loadSandboxDb();
+  const reason = (input.reason ?? "").trim();
+  if (reason.length < 3) {
+    throw new Error("Vui lòng nhập lý do hủy lượt ký fee (tối thiểu 3 ký tự).");
+  }
+
+  const entry = db.feeEntries.find((e) => e.id === input.entryId);
+  if (!entry) {
+    throw new Error("Không tìm thấy lượt ký fee cần hủy.");
+  }
+  if (entry.isVoided) {
+    throw new Error("Lượt ký fee này đã được hủy trước đó.");
+  }
+
+  const emp = db.employees.find((e) => e.id === entry.employeeId);
+  if (!emp || !canVoidFeeRecord(actor, entry, emp)) {
+    throw new Error(
+      "FORBIDDEN: Bạn không có quyền hủy lượt ký fee này (chỉ Tổ trưởng trong tổ, Hỗ trợ với bản ghi do mình ký, hoặc CD Master / GOM mới được hủy)."
+    );
+  }
+
+  const lockInfo = isDateInLockedPeriod(db, entry.feeDate);
+  if (lockInfo.locked) {
+    throw new Error(
+      `Kỳ fee ${lockInfo.periodLabel} đã được khóa chốt, không thể hủy lượt ký.`
+    );
+  }
+
+  const now = new Date().toISOString();
+  entry.isVoided = true;
+  entry.voidReason = reason.slice(0, 300);
+  entry.voidedBy = actor.id;
+  entry.voidedAt = now;
+  entry.updatedAt = now;
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "FEE_ENTRY_VOIDED",
+    entityType: "fee_entry",
+    entityId: entry.id,
+    oldData: {
+      employeeId: entry.employeeId,
+      cdCode: entry.cdCodeSnapshot,
+      feeDate: entry.feeDate,
+      feeCategory: entry.feeCategory,
+      holes: entry.holes,
+      feeValue: entry.feeValue,
+    },
+    newData: {
+      isVoided: true,
+      voidReason: entry.voidReason,
+    },
+    reason: entry.voidReason,
+  });
+
+  return toFeeEntryView(db, actor, entry, false);
+}
+
+export function setFeePeriodStatusForUser(
+  actor: SessionUser,
+  input: SetFeePeriodStatusInput
+): FeePeriodRecord {
+  if (!canManageFeePeriods(actor)) {
+    throw new Error(
+      "FORBIDDEN: Chỉ CD Master, GOM hoặc Quản trị hệ thống mới có quyền khóa/mở khóa kỳ chốt fee."
+    );
+  }
+  const resolved = getFeePeriodByKey(input.periodCode);
+  const reason = (input.reason ?? "").trim();
+  if (input.status === "open" && reason.length < 3) {
+    throw new Error(
+      "Vui lòng nhập lý do mở khóa kỳ fee (tối thiểu 3 ký tự)."
+    );
+  }
+
+  const db = loadSandboxDb();
+  const now = new Date().toISOString();
+  let record = db.feePeriods.find((p) => p.periodCode === resolved.periodCode);
+  const oldStatus = record?.status ?? "open";
+
+  if (!record) {
+    record = {
+      id: crypto.randomUUID(),
+      periodCode: resolved.periodCode,
+      startDate: resolved.startDate,
+      endDate: resolved.endDate,
+      status: input.status,
+      lockedBy: input.status === "locked" ? actor.id : null,
+      lockedByName: input.status === "locked" ? actor.fullName : null,
+      lockedAt: input.status === "locked" ? now : null,
+      unlockReason: input.status === "open" ? reason : null,
+      updatedAt: now,
+    };
+    db.feePeriods.push(record);
+  } else {
+    record.status = input.status;
+    record.updatedAt = now;
+    if (input.status === "locked") {
+      record.lockedBy = actor.id;
+      record.lockedByName = actor.fullName;
+      record.lockedAt = now;
+    } else {
+      record.unlockReason = reason;
+    }
+  }
+
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action:
+      input.status === "locked" ? "FEE_PERIOD_LOCKED" : "FEE_PERIOD_UNLOCKED",
+    entityType: "fee_period",
+    entityId: record.id,
+    oldData: { periodCode: record.periodCode, status: oldStatus },
+    newData: {
+      periodCode: record.periodCode,
+      status: record.status,
+      rangeLabel: resolved.rangeLabel,
+    },
+    reason:
+      reason ||
+      (input.status === "locked"
+        ? `Khóa chốt kỳ fee ${resolved.periodLabel}`
+        : null),
+  });
+
+  return record;
+}
+
+export function recordFeeExportAudit(
+  actor: SessionUser,
+  meta: { periodCode: string; teamId?: string | null; rowCount: number }
+): void {
+  appendAuditLog({
+    actor,
+    action: "EXPORT_EXCEL_FEES",
+    entityType: "fee_period",
+    entityId: meta.periodCode,
+    newData: {
+      periodCode: meta.periodCode,
+      teamId: meta.teamId ?? null,
+      rowCount: meta.rowCount,
+    },
+    reason: `Xuất file Excel tổng hợp 3 bảng fee kỳ ${meta.periodCode}`,
+  });
+}

@@ -110,11 +110,16 @@ export function EmployeeDirectoryClient({
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [newAvatarFile, setNewAvatarFile] = useState<File | null>(null);
+  const [newAvatarPreview, setNewAvatarPreview] = useState<string | null>(null);
   const [newEmp, setNewEmp] = useState({
     cdCode: "",
     employeeCode: "",
     fullName: "",
+    dateOfBirth: "",
     hireDate: new Date().toISOString().slice(0, 10),
+    contractEndDate: "",
+    contractLabel: "HĐLĐ 1 năm",
     teamId: teams.find((t) => t.code === "T1")?.id || teams[0]?.id || "",
     positionId:
       positions.find((p) => p.code === "CADDIE_C")?.id || positions[0]?.id || "",
@@ -223,6 +228,13 @@ export function EmployeeDirectoryClient({
               href={`/admin/employees/${e.id}`}
               className="flex items-center gap-2.5 group"
             >
+              {e.avatarUrl && (
+                <img
+                  src={e.avatarUrl}
+                  alt={e.fullName}
+                  className="w-8 h-8 rounded-lg object-cover border border-[#d6ddd5] shrink-0"
+                />
+              )}
               <CdCodeBadge
                 code={e.cdCode}
                 fallbackLabel={e.employeeCode}
@@ -508,6 +520,8 @@ export function EmployeeDirectoryClient({
           teamId: newEmp.teamId || null,
           positionId: newEmp.positionId,
           contractType: newEmp.contractType,
+          contractEndDate: newEmp.contractEndDate || null,
+          contractLabel: newEmp.contractLabel.trim() || null,
           caddieGrade: newEmp.caddieGrade || null,
           employmentStatus: newEmp.employmentStatus,
           personalityTags: newEmp.personalityTags
@@ -516,22 +530,38 @@ export function EmployeeDirectoryClient({
             .filter(Boolean),
           isPublicListed: false,
           privateDetails: {
+            dateOfBirth: newEmp.dateOfBirth || null,
             phone: newEmp.phone || null,
             gender: newEmp.gender || null,
           },
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json()) as {
+        data?: { id?: string };
+        error?: string;
+      };
       if (!res.ok) {
         setFormError(json.error || "Không thể tạo nhân viên");
         return;
       }
+      if (newAvatarFile && json.data?.id) {
+        const fd = new FormData();
+        fd.append("file", newAvatarFile);
+        await fetch(`/api/employees/${json.data.id}/avatar`, {
+          method: "POST",
+          body: fd,
+        });
+      }
       setShowCreate(false);
+      setNewAvatarFile(null);
+      setNewAvatarPreview(null);
       setNewEmp((prev) => ({
         ...prev,
         cdCode: "",
         employeeCode: "",
         fullName: "",
+        dateOfBirth: "",
+        contractEndDate: "",
         phone: "",
       }));
       router.refresh();
@@ -966,6 +996,48 @@ export function EmployeeDirectoryClient({
             )}
 
             <form onSubmit={handleCreate} className="space-y-3.5 text-xs">
+              {/* Ảnh chân dung (JPG, PNG, WebP <= 5 MB) */}
+              <div className="p-3 rounded-xl bg-[#f3f9f6] border border-[#cfe5d8] flex items-center gap-3">
+                {newAvatarPreview ? (
+                  <img
+                    src={newAvatarPreview}
+                    alt="Xem trước ảnh"
+                    className="w-14 h-14 rounded-xl object-cover border border-[#cfe5d8] shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-xl bg-white border border-dashed border-[#b7d6c5] flex items-center justify-center text-[10px] text-[#536d64] text-center px-1 shrink-0">
+                    Chưa có ảnh
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <label className="block font-bold text-[#0f4c3a]">
+                    Ảnh chân dung (tùy chọn)
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] ?? null;
+                      if (!f) {
+                        setNewAvatarFile(null);
+                        setNewAvatarPreview(null);
+                        return;
+                      }
+                      if (f.size > 5 * 1024 * 1024) {
+                        setFormError("Ảnh chân dung vượt quá 5 MB.");
+                        return;
+                      }
+                      setNewAvatarFile(f);
+                      setNewAvatarPreview(URL.createObjectURL(f));
+                    }}
+                    className="block w-full text-[11px] text-[#536d64] file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:text-[#08634e] file:font-semibold"
+                  />
+                  <p className="text-[10px] text-[#536d64]">
+                    JPG, PNG hoặc WebP, tối đa 5 MB.
+                  </p>
+                </div>
+              </div>
+
               <div className="grid sm:grid-cols-2 gap-3">
                 {(() => {
                   const selectedPos = positions.find(
@@ -1122,6 +1194,60 @@ export function EmployeeDirectoryClient({
                     <option value="active">Đang làm việc</option>
                     <option value="on_leave">Tạm nghỉ</option>
                   </select>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Ngày sinh</label>
+                  <input
+                    type="date"
+                    value={newEmp.dateOfBirth}
+                    onChange={(e) =>
+                      setNewEmp({ ...newEmp, dateOfBirth: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Giới tính</label>
+                  <select
+                    value={newEmp.gender}
+                    onChange={(e) =>
+                      setNewEmp({ ...newEmp, gender: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] bg-white text-sm"
+                  >
+                    <option value="Nữ">Nữ</option>
+                    <option value="Nam">Nam</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">
+                    Ngày hết hạn HĐ hiện tại
+                  </label>
+                  <input
+                    type="date"
+                    value={newEmp.contractEndDate}
+                    onChange={(e) =>
+                      setNewEmp({ ...newEmp, contractEndDate: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Loại hợp đồng</label>
+                  <input
+                    value={newEmp.contractLabel}
+                    onChange={(e) =>
+                      setNewEmp({ ...newEmp, contractLabel: e.target.value })
+                    }
+                    placeholder="VD: HĐLĐ 1 năm, Không xác định thời hạn"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] text-sm"
+                  />
                 </div>
               </div>
 

@@ -906,11 +906,14 @@ export function bulkAssignEmployeesToCycleForUser(
 
   for (const empId of uniqueIds) {
     const emp = db.employees.find((e) => e.id === empId);
+    const pos = emp ? db.positions.find((p) => p.id === emp.positionId) : null;
     if (
       !emp ||
       emp.employmentStatus === "resigned" ||
       emp.positionId === "pos-gom" ||
       emp.positionId === "pos-master" ||
+      emp.positionId === "pos-secretary" ||
+      pos?.code === "SECRETARY" ||
       existingEmployeeIds.has(empId)
     ) {
       skipped += 1;

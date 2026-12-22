@@ -3,6 +3,7 @@ import { ArrowLeft, Download, FileText, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import {
   canEditPii,
@@ -48,6 +49,7 @@ export default async function AdminEmployeeDetailPage({
     );
   }
 
+  const edpEnabled = isEdpModulesEnabled();
   const currentMonth = getCurrentMonthKey();
   const talentRepo = getTalentRepository();
   const [initialOpsStats, careerPath] = await Promise.all([
@@ -57,7 +59,9 @@ export default async function AdminEmployeeDetailPage({
           employeeId: detail.employee.id,
         })
       : Promise.resolve(null),
-    talentRepo.getCareerPathForUser(session, detail.employee.id),
+    edpEnabled
+      ? talentRepo.getCareerPathForUser(session, detail.employee.id)
+      : Promise.resolve(null),
   ]);
 
   return (
@@ -101,7 +105,7 @@ export default async function AdminEmployeeDetailPage({
         initialOpsMonth={currentMonth}
       />
 
-      <CareerPathCard profile={careerPath} />
+      {edpEnabled && careerPath && <CareerPathCard profile={careerPath} />}
     </div>
   );
 }

@@ -14,6 +14,13 @@ const UpdateEmployeeSchema = z.object({
   teamId: z.string().nullable().optional(),
   positionId: z.string().optional(),
   contractType: z.enum(["full_time", "part_time"]).optional(),
+  contractEndDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày hết hạn HĐ không hợp lệ (YYYY-MM-DD)")
+    .nullable()
+    .optional(),
+  contractLabel: z.string().max(120).nullable().optional(),
+  avatarUrl: z.string().max(2000).nullable().optional(),
   caddieGrade: z.enum(["A", "B", "C"]).nullable().optional(),
   employmentStatus: z
     .enum(["active", "probation", "on_leave", "resigned"])

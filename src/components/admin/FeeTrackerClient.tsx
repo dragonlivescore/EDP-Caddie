@@ -1,0 +1,1469 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CloudOff,
+  Download,
+  Lock,
+  LockOpen,
+  RefreshCw,
+  Search,
+  Sparkles,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import {
+  FEE_CATEGORY_META,
+  FEE_CATEGORY_ORDER,
+  FEE_HOLE_OPTIONS,
+  SELF_SIGN_LOOKBACK_DAYS,
+  formatFeeNumber,
+  shiftFeePeriodKey,
+} from "@/lib/fees/period";
+import {
+  createClientRequestId,
+  enqueueOfflineFeeItem,
+  flushOfflineFeeQueue,
+  readOfflineFeeQueue,
+  type OfflineFeeItem,
+} from "@/lib/offline/fee-queue";
+import {
+  formatDateTimeVi,
+  formatDateVi,
+  normalizeCdCode,
+  normalizeVietnamese,
+} from "@/lib/utils";
+import type {
+  FeeCategory,
+  FeeEntryView,
+  FeeHoles,
+  FeePeriodOverview,
+  Team,
+} from "@/types/domain";
+
+export interface FeeCaddieOption {
+  id: string;
+  cdCode: string | null;
+  employeeCode: string;
+  fullName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+}
+
+interface Props {
+  initialOverview: FeePeriodOverview;
+  teams: Team[];
+  caddies: FeeCaddieOption[];
+  canSignAny: boolean;
+  canSignSelf: boolean;
+  canManagePeriods: boolean;
+  canExport: boolean;
+  isSecretary: boolean;
+  selfEmployeeId: string | null;
+  selfCdCode: string | null;
+  selfFullName: string;
+  todayIso: string;
+  selfMinDate: string;
+}
+
+const CATEGORY_BADGE_CLASS: Record<FeeCategory, string> = {
+  daily: "bg-[#e7f5ee] text-[#08634e] border-[#bfe3d1]",
+  booking: "bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]",
+  night: "bg-[#fff4d6] text-[#92400e] border-[#fde68a]",
+};
+
+export function FeeTrackerClient({
+  initialOverview,
+  teams,
+  caddies,
+  canSignAny,
+  canSignSelf,
+  canManagePeriods,
+  canExport,
+  isSecretary,
+  selfEmployeeId,
+  selfCdCode,
+  selfFullName,
+  todayIso,
+  selfMinDate,
+}: Props) {
+  const [overview, setOverview] = useState<FeePeriodOverview>(initialOverview);
+  const [periodCode, setPeriodCode] = useState<string>(initialOverview.periodCode);
+  const [activeCategory, setActiveCategory] = useState<FeeCategory>("daily");
+  const [subView, setSubView] = useState<"entries" | "summary">("entries");
+  const [filterTeamId, setFilterTeamId] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showAllCategoriesInLog, setShowAllCategoriesInLog] = useState(false);
+  const [showVoided, setShowVoided] = useState(true);
+  const [loadingPeriod, setLoadingPeriod] = useState(false);
+
+  // Quick-sign form state
+  const [cdInput, setCdInput] = useState<string>("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(
+    !canSignAny && selfEmployeeId ? selfEmployeeId : ""
+  );
+  const [feeDate, setFeeDate] = useState<string>(todayIso);
+  const [selectedHoles, setSelectedHoles] = useState<FeeHoles>(18);
+  const [note, setNote] = useState<string>("");
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error" | "info";
+    text: string;
+  } | null>(null);
+
+  // Offline queue state
+  const [offlineQueue, setOfflineQueue] = useState<OfflineFeeItem[]>([]);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [syncingQueue, setSyncingQueue] = useState<boolean>(false);
+
+  // Void modal state
+  const [voidTarget, setVoidTarget] = useState<FeeEntryView | null>(null);
+  const [voidReason, setVoidReason] = useState<string>("");
+  const [voidSubmitting, setVoidSubmitting] = useState<boolean>(false);
+
+  // Lock/Unlock modal state
+  const [lockModalAction, setLockModalAction] = useState<"lock" | "unlock" | null>(
+    null
+  );
+  const [lockReason, setLockReason] = useState<string>("");
+  const [lockSubmitting, setLockSubmitting] = useState<boolean>(false);
+
+  const isLocked = overview.periodRecord.status === "locked";
+  const canSignForm = (canSignAny || canSignSelf) && !isLocked;
+
+  const fetchPeriodData = useCallback(
+    async (targetPeriod: string, teamId?: string) => {
+      setLoadingPeriod(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("periodCode", targetPeriod);
+        if (teamId) params.set("teamId", teamId);
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || "Không thể tải bảng Ký fee");
+        }
+        setOverview(json.data as FeePeriodOverview);
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Không thể tải dữ liệu kỳ fee",
+        });
+      } finally {
+        setLoadingPeriod(false);
+      }
+    },
+    []
+  );
+
+  const handleSyncQueue = useCallback(async () => {
+    setSyncingQueue(true);
+    try {
+      const result = await flushOfflineFeeQueue();
+      setOfflineQueue(readOfflineFeeQueue());
+      if (result.synced > 0) {
+        setFeedback({
+          type: "success",
+          text: `Đã đồng bộ thành công ${result.synced} lượt ký fee ngoại tuyến.`,
+        });
+        await fetchPeriodData(periodCode, filterTeamId || undefined);
+      } else if (result.failed > 0) {
+        setFeedback({
+          type: "error",
+          text: `${result.failed} lượt ký ngoại tuyến không hợp lệ đã bị loại bỏ.`,
+        });
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+  }, [fetchPeriodData, filterTeamId, periodCode]);
+
+  useEffect(() => {
+    setOfflineQueue(readOfflineFeeQueue());
+    if (typeof window !== "undefined") {
+      setIsOnline(window.navigator.onLine);
+      const onOnline = () => {
+        setIsOnline(true);
+        void handleSyncQueue();
+      };
+      const onOffline = () => setIsOnline(false);
+      window.addEventListener("online", onOnline);
+      window.addEventListener("offline", onOffline);
+      return () => {
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+      };
+    }
+    return undefined;
+  }, [handleSyncQueue]);
+
+  const handleSwitchPeriod = async (nextPeriodCode: string) => {
+    setPeriodCode(nextPeriodCode);
+    await fetchPeriodData(nextPeriodCode, filterTeamId || undefined);
+  };
+
+  const handleTeamFilterChange = async (nextTeamId: string) => {
+    setFilterTeamId(nextTeamId);
+    await fetchPeriodData(periodCode, nextTeamId || undefined);
+  };
+
+  // Match CD code or name for Quick-Sign
+  const matchedCaddie = useMemo(() => {
+    if (!canSignAny) {
+      return caddies.find((c) => c.id === selfEmployeeId) ?? null;
+    }
+    if (selectedEmployeeId) {
+      return caddies.find((c) => c.id === selectedEmployeeId) ?? null;
+    }
+    const raw = cdInput.trim();
+    if (!raw) return null;
+    const norm = normalizeCdCode(raw);
+    if (norm) {
+      const exactCd = caddies.find((c) => c.cdCode === norm);
+      if (exactCd) return exactCd;
+    }
+    return null;
+  }, [canSignAny, caddies, cdInput, selectedEmployeeId, selfEmployeeId]);
+
+  const cdSuggestions = useMemo(() => {
+    if (!canSignAny) return [];
+    const raw = cdInput.trim();
+    if (!raw || matchedCaddie) return [];
+    const normQuery = normalizeVietnamese(raw);
+    const normCd = normalizeCdCode(raw);
+    return caddies
+      .filter((c) => {
+        if (normCd && c.cdCode && c.cdCode.includes(normCd)) return true;
+        return normalizeVietnamese(c.fullName).includes(normQuery);
+      })
+      .slice(0, 6);
+  }, [canSignAny, caddies, cdInput, matchedCaddie]);
+
+  const activeCategoryStats = useMemo(() => {
+    const activeEntries = overview.entries.filter(
+      (e) => !e.isVoided && e.feeCategory === activeCategory
+    );
+    const holes = activeEntries.reduce((acc, e) => acc + e.holes, 0);
+    const fee =
+      activeCategory === "daily"
+        ? overview.totals.dailyFee
+        : activeCategory === "booking"
+          ? overview.totals.bookingFee
+          : overview.totals.nightFee;
+    const count =
+      activeCategory === "daily"
+        ? overview.totals.dailyEntries
+        : activeCategory === "booking"
+          ? overview.totals.bookingEntries
+          : overview.totals.nightEntries;
+    return { count, holes, fee };
+  }, [activeCategory, overview]);
+
+  const filteredEntries = useMemo(() => {
+    const q = normalizeVietnamese(searchQuery);
+    const qCd = normalizeCdCode(searchQuery);
+    return overview.entries.filter((e) => {
+      if (!showVoided && e.isVoided) return false;
+      if (!showAllCategoriesInLog && e.feeCategory !== activeCategory) {
+        return false;
+      }
+      if (!q) return true;
+      if (qCd && e.employeeCdCode === qCd) return true;
+      if (e.employeeCdCode && e.employeeCdCode.includes(searchQuery.trim())) {
+        return true;
+      }
+      return (
+        normalizeVietnamese(e.employeeName).includes(q) ||
+        normalizeVietnamese(e.employeeCode).includes(q)
+      );
+    });
+  }, [activeCategory, overview.entries, searchQuery, showAllCategoriesInLog, showVoided]);
+
+  const filteredSummary = useMemo(() => {
+    const q = normalizeVietnamese(searchQuery);
+    const qCd = normalizeCdCode(searchQuery);
+    return overview.byCaddie.filter((row) => {
+      if (!q) return true;
+      if (qCd && row.cdCode === qCd) return true;
+      if (row.cdCode && row.cdCode.includes(searchQuery.trim())) return true;
+      return (
+        normalizeVietnamese(row.fullName).includes(q) ||
+        normalizeVietnamese(row.employeeCode).includes(q)
+      );
+    });
+  }, [overview.byCaddie, searchQuery]);
+
+  const selectedHoleOption =
+    FEE_HOLE_OPTIONS.find((o) => o.holes === selectedHoles) ?? FEE_HOLE_OPTIONS[1];
+
+  const handleSignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    const targetEmployee = matchedCaddie;
+    if (canSignAny && !targetEmployee) {
+      setFeedback({
+        type: "error",
+        text: "Vui lòng nhập đúng Mã số CD hoặc chọn nhân sự từ gợi ý.",
+      });
+      return;
+    }
+
+    const clientRequestId = createClientRequestId();
+    const payload = {
+      employeeId: targetEmployee?.id ?? selfEmployeeId ?? undefined,
+      cdCode: targetEmployee?.cdCode ?? (canSignAny ? cdInput.trim() : selfCdCode ?? undefined),
+      feeDate,
+      feeCategory: activeCategory,
+      holes: selectedHoles,
+      note: note.trim() || null,
+      clientRequestId,
+    };
+
+    const employeeLabel = targetEmployee
+      ? `CD ${targetEmployee.cdCode ?? targetEmployee.employeeCode} · ${targetEmployee.fullName}`
+      : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
+
+    if (typeof window !== "undefined" && !window.navigator.onLine) {
+      const next = enqueueOfflineFeeItem({
+        clientRequestId,
+        employeeLabel,
+        createdAt: new Date().toISOString(),
+        payload,
+      });
+      setOfflineQueue(next);
+      setNote("");
+      if (canSignAny) {
+        setCdInput("");
+        setSelectedEmployeeId("");
+      }
+      setFeedback({
+        type: "info",
+        text: `Đang ngoại tuyến: đã lưu tạm lượt ký ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}. Hệ thống sẽ tự động đồng bộ khi có mạng.`,
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/fees", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Không thể ghi nhận ký fee");
+      }
+
+      setNote("");
+      if (canSignAny) {
+        setCdInput("");
+        setSelectedEmployeeId("");
+      }
+      setFeedback({
+        type: "success",
+        text: `Đã ký ${FEE_CATEGORY_META[activeCategory].label} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
+      });
+      await fetchPeriodData(periodCode, filterTeamId || undefined);
+    } catch (err) {
+      if (err instanceof TypeError) {
+        const next = enqueueOfflineFeeItem({
+          clientRequestId,
+          employeeLabel,
+          createdAt: new Date().toISOString(),
+          payload,
+        });
+        setOfflineQueue(next);
+        setFeedback({
+          type: "info",
+          text: `Mất kết nối mạng: đã lưu tạm lượt ký của ${employeeLabel} vào hàng đợi ngoại tuyến.`,
+        });
+      } else {
+        setFeedback({
+          type: "error",
+          text: err instanceof Error ? err.message : "Không thể ghi nhận ký fee",
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmVoid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget) return;
+    setVoidSubmitting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/fees/void", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entryId: voidTarget.id,
+          reason: voidReason.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Không thể hủy lượt ký fee");
+      }
+      setVoidTarget(null);
+      setVoidReason("");
+      setFeedback({
+        type: "success",
+        text: "Đã hủy lượt ký fee và lưu vết vào Nhật ký kiểm toán.",
+      });
+      await fetchPeriodData(periodCode, filterTeamId || undefined);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Không thể hủy lượt ký fee",
+      });
+    } finally {
+      setVoidSubmitting(false);
+    }
+  };
+
+  const handleConfirmLockAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lockModalAction) return;
+    setLockSubmitting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/fees/period-lock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          periodCode: overview.periodCode,
+          status: lockModalAction === "lock" ? "locked" : "open",
+          reason: lockReason.trim() || null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Không thể cập nhật trạng thái kỳ chốt");
+      }
+      setLockModalAction(null);
+      setLockReason("");
+      setFeedback({
+        type: "success",
+        text:
+          lockModalAction === "lock"
+            ? `Đã khóa chốt kỳ fee ${overview.periodLabel}.`
+            : `Đã mở khóa lại kỳ fee ${overview.periodLabel}.`,
+      });
+      await fetchPeriodData(periodCode, filterTeamId || undefined);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Không thể cập nhật trạng thái kỳ chốt",
+      });
+    } finally {
+      setLockSubmitting(false);
+    }
+  };
+
+  const exportParams = new URLSearchParams();
+  exportParams.set("periodCode", overview.periodCode);
+  if (filterTeamId) exportParams.set("teamId", filterTeamId);
+  const exportHref = `/api/fees/export?${exportParams.toString()}`;
+
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      {/* Offline / Queue Banner */}
+      {(!isOnline || offlineQueue.length > 0) && (
+        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+          <div className="flex items-center gap-2">
+            {!isOnline ? (
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-700" />
+            ) : (
+              <CloudOff className="w-4 h-4 shrink-0 text-amber-700" />
+            )}
+            <span>
+              {!isOnline
+                ? "Đang ở chế độ ngoại tuyến. Lượt ký fee sẽ được lưu tạm trên máy."
+                : `Có ${offlineQueue.length} lượt ký fee đang chờ đồng bộ lên máy chủ.`}
+            </span>
+          </div>
+          {isOnline && offlineQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={handleSyncQueue}
+              disabled={syncingQueue}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 text-white font-semibold hover:bg-amber-800 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${syncingQueue ? "animate-spin" : ""}`}
+              />
+              Đồng bộ ngay ({offlineQueue.length})
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* TOP BAR: Period switcher + Lock status + Export Excel */}
+      <section className="bg-white rounded-2xl border border-[#dce9e1] p-4 sm:p-5 shadow-2xs space-y-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSwitchPeriod(shiftFeePeriodKey(periodCode, -1))}
+              disabled={loadingPeriod}
+              className="w-9 h-9 rounded-xl border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] flex items-center justify-center disabled:opacity-50"
+              aria-label="Kỳ trước"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <div className="px-3.5 py-1.5 rounded-xl bg-[#f0f7f2] border border-[#cfe5d8]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-bold text-[#15342d]">
+                  Kỳ {overview.periodLabel}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                    isLocked
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-[#e3f5ea] text-[#08634e]"
+                  }`}
+                >
+                  {isLocked ? (
+                    <>
+                      <Lock className="w-3 h-3" /> Đã khóa chốt
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" /> Đang mở
+                    </>
+                  )}
+                </span>
+              </div>
+              <p className="text-[11px] font-mono text-[#536d64] mt-0.5">
+                {overview.rangeLabel}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleSwitchPeriod(shiftFeePeriodKey(periodCode, 1))}
+              disabled={loadingPeriod}
+              className="w-9 h-9 rounded-xl border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] flex items-center justify-center disabled:opacity-50"
+              aria-label="Kỳ kế tiếp"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            {periodCode !== initialOverview.periodCode && (
+              <button
+                type="button"
+                onClick={() => handleSwitchPeriod(initialOverview.periodCode)}
+                className="text-xs font-semibold text-[#08634e] px-2.5 py-1.5 rounded-lg hover:bg-[#f0f7f2]"
+              >
+                Về kỳ hiện tại
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canExport && (
+              <Link
+                href={exportHref}
+                prefetch={false}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#08634e] text-white text-xs sm:text-sm font-bold hover:bg-[#0f4c3a] transition shadow-2xs"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>Xuất Excel 3 bảng</span>
+              </Link>
+            )}
+
+            {canManagePeriods && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLockReason("");
+                  setLockModalAction(isLocked ? "unlock" : "lock");
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border transition ${
+                  isLocked
+                    ? "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
+                    : "bg-white text-rose-800 border-rose-200 hover:bg-rose-50"
+                }`}
+              >
+                {isLocked ? (
+                  <>
+                    <LockOpen className="w-4 h-4" /> Mở khóa kỳ
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-4 h-4" /> Khóa chốt kỳ
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isLocked && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-rose-700" />
+            <div>
+              <strong>Kỳ fee {overview.periodLabel} đã được khóa chốt</strong>
+              {overview.periodRecord.lockedByName && (
+                <span>
+                  {" "}
+                  bởi {overview.periodRecord.lockedByName} lúc{" "}
+                  {formatDateTimeVi(overview.periodRecord.lockedAt)}
+                </span>
+              )}
+              . Không thể ký bổ sung hoặc hủy lượt ký trong kỳ này.
+            </div>
+          </div>
+        )}
+
+        {/* 3 Category Tabs */}
+        <div className="grid grid-cols-3 gap-2">
+          {FEE_CATEGORY_ORDER.map((cat) => {
+            const meta = FEE_CATEGORY_META[cat];
+            const isActive = activeCategory === cat;
+            const catFee =
+              cat === "daily"
+                ? overview.totals.dailyFee
+                : cat === "booking"
+                  ? overview.totals.bookingFee
+                  : overview.totals.nightFee;
+            const catCount =
+              cat === "daily"
+                ? overview.totals.dailyEntries
+                : cat === "booking"
+                  ? overview.totals.bookingEntries
+                  : overview.totals.nightEntries;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCategory(cat)}
+                className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
+                  isActive
+                    ? "bg-[#08634e] text-white border-[#08634e] shadow-2xs"
+                    : "bg-[#f8fbf9] text-[#15342d] border-[#dce9e1] hover:bg-[#eef6f1]"
+                }`}
+              >
+                <p className="text-[11px] sm:text-xs font-bold leading-tight truncate">
+                  {meta.shortLabel}
+                </p>
+                <p
+                  className={`text-[11px] font-mono mt-1 ${
+                    isActive ? "text-[#e7cf96] font-bold" : "text-[#536d64]"
+                  }`}
+                >
+                  {formatFeeNumber(catFee)} fee · {catCount} lượt
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 3 KPI SUMMARY CARDS */}
+      <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
+          <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
+            Lượt ký ({FEE_CATEGORY_META[activeCategory].shortLabel})
+          </p>
+          <p className="text-xl sm:text-3xl font-bold font-mono text-[#15342d] mt-1">
+            {activeCategoryStats.count}
+          </p>
+          <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
+            Toàn kỳ: {overview.totals.entryCount} lượt
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
+          <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
+            Tổng số hố
+          </p>
+          <p className="text-xl sm:text-3xl font-bold font-mono text-[#08634e] mt-1">
+            {activeCategoryStats.holes}
+          </p>
+          <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
+            Toàn kỳ: {overview.totals.totalHoles} hố
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
+          <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
+            Tổng hệ số fee
+          </p>
+          <p className="text-xl sm:text-3xl font-bold font-mono text-[#b45309] mt-1">
+            {formatFeeNumber(activeCategoryStats.fee)}
+          </p>
+          <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
+            Cả 3 bảng: {formatFeeNumber(overview.totals.totalFee)}
+          </p>
+        </div>
+      </section>
+
+      {/* FEEDBACK BANNER */}
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-start justify-between gap-2 ${
+            feedback.type === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : feedback.type === "info"
+                ? "bg-amber-50 border-amber-200 text-amber-900"
+                : "bg-red-50 border-red-200 text-red-900"
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="shrink-0 opacity-70 hover:opacity-100"
+            aria-label="Đóng thông báo"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* SECRETARY READ-ONLY NOTICE */}
+      {isSecretary && !canSignAny && !canSignSelf && (
+        <div className="bg-white rounded-2xl border border-[#dce9e1] p-4 flex items-start gap-3 text-xs sm:text-sm text-[#31594c]">
+          <Sparkles className="w-4.5 h-4.5 text-[#08634e] shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold text-[#15342d]">
+              Chế độ Thư ký Bộ phận (Chỉ xem &amp; Xuất Excel)
+            </p>
+            <p className="text-xs text-[#536d64] mt-0.5">
+              Bạn có quyền xem toàn bộ số liệu Ký fee của tất cả các tổ và tải file Excel 3 bảng chuẩn Dragon Golf Links, không ký hoặc sửa/hủy lượt ký.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK-SIGN FORM (1-COLUMN MOBILE FIRST, 8 LARGE HOLE BUTTONS) */}
+      {canSignForm && (
+        <section className="bg-white rounded-2xl border border-[#dce9e1] p-4 sm:p-5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-[#15342d]">
+                Ký nhanh · {FEE_CATEGORY_META[activeCategory].label}
+              </h2>
+              <p className="text-xs text-[#536d64]">
+                {canSignAny
+                  ? "Nhập số CD, chọn ngày & chạm số hố để ghi nhận lượt phục vụ."
+                  : `Tự ký fee cho bản thân trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất.`}
+              </p>
+            </div>
+            <span
+              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS[activeCategory]}`}
+            >
+              {FEE_CATEGORY_META[activeCategory].label}
+            </span>
+          </div>
+
+          <form onSubmit={handleSignSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              {/* Target Caddie input */}
+              <div className="md:col-span-6 space-y-1.5 relative">
+                <label className="block text-xs font-semibold text-[#15342d]">
+                  {canSignAny ? "Số CD hoặc tên nhân sự *" : "Nhân sự tự ký"}
+                </label>
+                {canSignAny ? (
+                  <>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={cdInput}
+                      onChange={(e) => {
+                        setCdInput(e.target.value);
+                        setSelectedEmployeeId("");
+                      }}
+                      placeholder="Nhập số CD (VD: 29, 03, 140) hoặc tên..."
+                      className="w-full h-11 px-3.5 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm font-medium text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                    />
+                    {matchedCaddie && (
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#edf8f2] border border-[#bfe3d1] text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CdCodeBadge
+                            code={matchedCaddie.cdCode}
+                            fallbackLabel={matchedCaddie.employeeCode}
+                            size="sm"
+                          />
+                          <span className="font-bold text-[#15342d] truncate">
+                            {matchedCaddie.fullName}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-mono text-[#08634e] shrink-0">
+                          {matchedCaddie.teamCode || "Chưa gán tổ"}
+                        </span>
+                      </div>
+                    )}
+                    {cdSuggestions.length > 0 && (
+                      <div className="rounded-xl border border-[#dce9e1] bg-white divide-y divide-[#eef4f0] shadow-sm overflow-hidden">
+                        {cdSuggestions.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedEmployeeId(c.id);
+                              setCdInput(c.cdCode ?? c.employeeCode);
+                            }}
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-[#f0f7f2]"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <CdCodeBadge
+                                code={c.cdCode}
+                                fallbackLabel={c.employeeCode}
+                                size="sm"
+                              />
+                              <span className="font-semibold text-[#15342d] truncate">
+                                {c.fullName}
+                              </span>
+                            </span>
+                            <span className="text-[11px] font-mono text-[#536d64] shrink-0">
+                              {c.teamCode || "—"}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="h-11 px-3.5 rounded-xl border border-[#dce9e1] bg-[#f4f8f5] flex items-center gap-2">
+                    <CdCodeBadge code={selfCdCode} size="sm" />
+                    <span className="text-sm font-bold text-[#15342d] truncate">
+                      {selfFullName}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Date input */}
+              <div className="md:col-span-3 space-y-1.5">
+                <label className="block text-xs font-semibold text-[#15342d]">
+                  Ngày phục vụ *
+                </label>
+                <input
+                  type="date"
+                  value={feeDate}
+                  min={!canSignAny ? selfMinDate : undefined}
+                  max={!canSignAny ? todayIso : undefined}
+                  onChange={(e) => setFeeDate(e.target.value)}
+                  required
+                  className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm font-mono text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                />
+              </div>
+
+              {/* Optional note */}
+              <div className="md:col-span-3 space-y-1.5">
+                <label className="block text-xs font-semibold text-[#15342d]">
+                  Ghi chú (tùy chọn)
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  maxLength={300}
+                  placeholder="VD: Flight sáng, khách VIP..."
+                  className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                />
+              </div>
+            </div>
+
+            {/* 8 LARGE HOLE TOUCH BUTTONS (2x4 on mobile, 4x2 on sm+) */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#15342d]">
+                Chọn số hố phục vụ (tự quy đổi hệ số fee)
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {FEE_HOLE_OPTIONS.map((opt) => {
+                  const active = selectedHoles === opt.holes;
+                  return (
+                    <button
+                      key={opt.holes}
+                      type="button"
+                      onClick={() => setSelectedHoles(opt.holes)}
+                      className={`min-h-[52px] px-3 py-2.5 rounded-xl border text-center transition flex items-center justify-between gap-2 ${
+                        active
+                          ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
+                          : "bg-white text-[#15342d] border-[#cfe5d8] hover:bg-[#f0f7f2]"
+                      }`}
+                    >
+                      <span className="text-sm font-bold">{opt.label}</span>
+                      <span
+                        className={`text-xs font-mono font-bold px-2 py-0.5 rounded-lg ${
+                          active
+                            ? "bg-white/20 text-[#f6e2b3]"
+                            : "bg-[#f0f7f2] text-[#08634e]"
+                        }`}
+                      >
+                        {opt.shortFee}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+              <p className="text-[11px] text-[#536d64]">
+                Có thể ký nhiều lượt trong cùng 1 ngày (hệ thống tự cộng dồn vào ô ngày đó khi xuất Excel).
+              </p>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#08634e] text-white text-sm font-bold hover:bg-[#0f4c3a] disabled:opacity-60 transition shadow-xs"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {submitting
+                  ? "Đang ghi nhận..."
+                  : `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* LIST & SUMMARY SECTION */}
+      <section className="bg-white rounded-2xl border border-[#dce9e1] shadow-2xs overflow-hidden">
+        {/* Sub-view tabs + Search + Team Filter */}
+        <div className="p-4 border-b border-[#e8f0eb] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex p-1 rounded-xl bg-[#f0f7f2] border border-[#dce9e1]">
+              <button
+                type="button"
+                onClick={() => setSubView("entries")}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  subView === "entries"
+                    ? "bg-white text-[#08634e] shadow-2xs"
+                    : "text-[#536d64] hover:text-[#15342d]"
+                }`}
+              >
+                Nhật ký lượt ký ({filteredEntries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubView("summary")}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  subView === "summary"
+                    ? "bg-white text-[#08634e] shadow-2xs"
+                    : "text-[#536d64] hover:text-[#15342d]"
+                }`}
+              >
+                Tổng hợp theo CD ({filteredSummary.length})
+              </button>
+            </div>
+
+            {subView === "entries" && (
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#536d64]">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showAllCategoriesInLog}
+                    onChange={(e) => setShowAllCategoriesInLog(e.target.checked)}
+                    className="rounded border-[#cfe5d8] text-[#08634e]"
+                  />
+                  Hiện cả 3 loại fee
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showVoided}
+                    onChange={(e) => setShowVoided(e.target.checked)}
+                    className="rounded border-[#cfe5d8] text-[#08634e]"
+                  />
+                  Hiện lượt đã hủy
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <div className="sm:col-span-7 relative">
+              <Search className="w-4 h-4 text-[#536d64] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm theo Số CD, Mã NV hoặc Họ tên..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-xs sm:text-sm text-[#15342d] focus:outline-none focus:border-[#08634e]"
+              />
+            </div>
+
+            {teams.length > 0 && (
+              <div className="sm:col-span-5">
+                <select
+                  value={filterTeamId}
+                  onChange={(e) => handleTeamFilterChange(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-xs sm:text-sm text-[#15342d] focus:outline-none focus:border-[#08634e]"
+                >
+                  <option value="">Tất cả các tổ trong phạm vi</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* SUB-VIEW 1: ENTRIES LOG */}
+        {subView === "entries" && (
+          <>
+            {filteredEntries.length === 0 ? (
+              <div className="p-8 text-center text-xs sm:text-sm text-[#536d64]">
+                Chưa có lượt ký nào khớp điều kiện lọc trong kỳ{" "}
+                <strong>{overview.periodLabel}</strong>.
+              </div>
+            ) : (
+              <>
+                {/* Mobile Cards */}
+                <div className="md:hidden divide-y divide-[#e8f0eb]">
+                  {filteredEntries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`p-4 space-y-2 ${
+                        entry.isVoided ? "bg-stone-50/80 opacity-75" : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CdCodeBadge
+                            code={entry.employeeCdCode}
+                            fallbackLabel={entry.employeeCode}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-sm text-[#15342d] truncate">
+                              {entry.employeeName}
+                            </p>
+                            <p className="text-[11px] text-[#536d64]">
+                              {entry.teamName || "Chưa gán tổ"} ·{" "}
+                              <span className="font-mono">
+                                {formatDateVi(entry.feeDate)}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`inline-block text-xs font-mono font-bold px-2 py-0.5 rounded-lg ${
+                              entry.isVoided
+                                ? "bg-stone-200 text-stone-600 line-through"
+                                : "bg-[#fef9c3] text-[#854d0e]"
+                            }`}
+                          >
+                            {entry.holes} hố ({formatFeeNumber(entry.feeValue)})
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full border font-semibold ${
+                              CATEGORY_BADGE_CLASS[entry.feeCategory]
+                            }`}
+                          >
+                            {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                          </span>
+                          <span className="text-[#536d64]">
+                            Ký bởi: {entry.recordedByName}
+                          </span>
+                        </div>
+
+                        {entry.canVoid && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVoidTarget(entry);
+                              setVoidReason("");
+                            }}
+                            className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:underline"
+                          >
+                            <Ban className="w-3.5 h-3.5" /> Hủy lượt
+                          </button>
+                        )}
+                      </div>
+
+                      {entry.note && (
+                        <p className="text-xs text-[#31594c] bg-[#f8fbf9] px-2.5 py-1.5 rounded-lg">
+                          Ghi chú: {entry.note}
+                        </p>
+                      )}
+                      {entry.isVoided && (
+                        <p className="text-[11px] text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded-lg">
+                          Đã hủy: {entry.voidReason}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
+                        <th className="px-4 py-3">Ngày</th>
+                        <th className="px-3 py-3">CD / Họ tên</th>
+                        <th className="px-3 py-3">Tổ</th>
+                        <th className="px-3 py-3">Bảng fee</th>
+                        <th className="px-3 py-3 text-right">Số hố / Hệ số</th>
+                        <th className="px-3 py-3">Người ghi nhận</th>
+                        <th className="px-3 py-3">Ghi chú / Trạng thái</th>
+                        <th className="px-4 py-3 text-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e8f0eb]">
+                      {filteredEntries.map((entry) => (
+                        <tr
+                          key={entry.id}
+                          className={
+                            entry.isVoided
+                              ? "bg-stone-50/80 text-stone-500"
+                              : "hover:bg-[#f6fbf8]"
+                          }
+                        >
+                          <td className="px-4 py-3 font-mono whitespace-nowrap">
+                            {formatDateVi(entry.feeDate)}
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="flex items-center gap-2">
+                              <CdCodeBadge
+                                code={entry.employeeCdCode}
+                                fallbackLabel={entry.employeeCode}
+                                size="sm"
+                              />
+                              <span className="font-semibold text-[#15342d]">
+                                {entry.employeeName}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 font-mono text-[#536d64]">
+                            {entry.teamCode || "—"}
+                          </td>
+                          <td className="px-3 py-3">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${
+                                CATEGORY_BADGE_CLASS[entry.feeCategory]
+                              }`}
+                            >
+                              {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono">
+                            <span
+                              className={`font-bold ${
+                                entry.isVoided
+                                  ? "line-through text-stone-400"
+                                  : "text-[#15342d]"
+                              }`}
+                            >
+                              {entry.holes} hố
+                            </span>
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#fef9c3] text-[#854d0e] font-bold">
+                              {formatFeeNumber(entry.feeValue)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-[#536d64]">
+                            <p>{entry.recordedByName}</p>
+                            <p className="text-[10px] font-mono">
+                              {formatDateTimeVi(entry.createdAt)}
+                            </p>
+                          </td>
+                          <td className="px-3 py-3 max-w-[220px]">
+                            {entry.isVoided ? (
+                              <span className="text-rose-700 font-medium">
+                                Đã hủy: {entry.voidReason}
+                              </span>
+                            ) : (
+                              <span className="text-[#536d64]">
+                                {entry.note || "—"}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {entry.canVoid ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVoidTarget(entry);
+                                  setVoidReason("");
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 font-semibold hover:bg-rose-50"
+                              >
+                                <Ban className="w-3.5 h-3.5" /> Hủy
+                              </button>
+                            ) : (
+                              <span className="text-stone-300">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* SUB-VIEW 2: SUMMARY BY CADDIE */}
+        {subView === "summary" && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
+                  <th className="px-4 py-3 w-12">STT</th>
+                  <th className="px-3 py-3">CD / Họ và tên</th>
+                  <th className="px-3 py-3">Tổ</th>
+                  <th className="px-3 py-3 text-right">Hàng ngày</th>
+                  <th className="px-3 py-3 text-right">Booking</th>
+                  <th className="px-3 py-3 text-right">Đèn đêm</th>
+                  <th className="px-3 py-3 text-right bg-[#fef9c3]/70 text-[#854d0e]">
+                    TỔNG FEE
+                  </th>
+                  <th className="px-4 py-3 text-right">Số hố / Lượt</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e8f0eb]">
+                {filteredSummary.map((row, idx) => (
+                  <tr key={row.employeeId} className="hover:bg-[#f6fbf8]">
+                    <td className="px-4 py-2.5 font-mono text-[#536d64]">
+                      {idx + 1}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <CdCodeBadge
+                          code={row.cdCode}
+                          fallbackLabel={row.employeeCode}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#15342d] truncate">
+                            {row.fullName}
+                          </p>
+                          <p className="text-[10px] text-[#536d64]">
+                            {row.employeeCode} · {row.positionName}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[#536d64]">
+                      {row.teamCode || "—"}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono">
+                      {row.dailyTotal > 0 ? (
+                        <span className="font-semibold text-[#08634e]">
+                          {formatFeeNumber(row.dailyTotal)}
+                        </span>
+                      ) : (
+                        <span className="text-stone-300">0</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono">
+                      {row.bookingTotal > 0 ? (
+                        <span className="font-semibold text-indigo-700">
+                          {formatFeeNumber(row.bookingTotal)}
+                        </span>
+                      ) : (
+                        <span className="text-stone-300">0</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono">
+                      {row.nightTotal > 0 ? (
+                        <span className="font-semibold text-amber-800">
+                          {formatFeeNumber(row.nightTotal)}
+                        </span>
+                      ) : (
+                        <span className="text-stone-300">0</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono font-bold bg-[#fef9c3]/40 text-[#854d0e]">
+                      {formatFeeNumber(row.grandTotal)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono text-[#536d64]">
+                      {row.totalHoles} hố ({row.entryCount})
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* SOFT VOID MODAL */}
+      {voidTarget && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmVoid}
+            className="bg-white rounded-2xl border border-[#dce9e1] max-w-md w-full p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-rose-800">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-base font-bold">Xác nhận hủy lượt ký fee</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVoidTarget(null)}
+                className="text-stone-400 hover:text-stone-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#f8fbf9] border border-[#dce9e1] text-xs space-y-1">
+              <p className="font-bold text-[#15342d]">
+                CD {voidTarget.employeeCdCode ?? voidTarget.employeeCode} ·{" "}
+                {voidTarget.employeeName}
+              </p>
+              <p className="text-[#536d64]">
+                {FEE_CATEGORY_META[voidTarget.feeCategory].label} · Ngày{" "}
+                {formatDateVi(voidTarget.feeDate)} ·{" "}
+                <strong>
+                  {voidTarget.holes} hố ({formatFeeNumber(voidTarget.feeValue)} fee)
+                </strong>
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#15342d]">
+                Lý do hủy (bắt buộc lưu vết Audit Log) *
+              </label>
+              <textarea
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                required
+                minLength={3}
+                maxLength={300}
+                rows={3}
+                placeholder="VD: CD bấm nhầm 36 hố thay vì 18 hố, hủy để ký lại..."
+                className="w-full p-3 rounded-xl border border-[#cfe5d8] text-xs sm:text-sm focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setVoidTarget(null)}
+                className="px-4 py-2 rounded-xl border border-[#dce9e1] text-xs font-semibold text-[#536d64] hover:bg-[#f8fbf9]"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                disabled={voidSubmitting || voidReason.trim().length < 3}
+                className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold hover:bg-rose-800 disabled:opacity-60"
+              >
+                {voidSubmitting ? "Đang hủy..." : "Xác nhận hủy lượt"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* LOCK / UNLOCK PERIOD MODAL */}
+      {lockModalAction && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmLockAction}
+            className="bg-white rounded-2xl border border-[#dce9e1] max-w-md w-full p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-base font-bold text-[#15342d]">
+                {lockModalAction === "lock"
+                  ? `Khóa chốt kỳ ${overview.periodLabel}`
+                  : `Mở khóa kỳ ${overview.periodLabel}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLockModalAction(null)}
+                className="text-stone-400 hover:text-stone-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#536d64]">
+              {lockModalAction === "lock"
+                ? `Sau khi khóa chốt kỳ ${overview.rangeLabel}, không ai có thể ký bổ sung hoặc hủy lượt ký trong kỳ này để đảm bảo số liệu khớp file Excel gửi Kế toán.`
+                : `Mở khóa lại kỳ ${overview.rangeLabel} cho phép điều chỉnh lượt ký. Thao tác này sẽ được ghi nhận vào Nhật ký hệ thống.`}
+            </p>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#15342d]">
+                {lockModalAction === "unlock"
+                  ? "Lý do mở khóa (bắt buộc) *"
+                  : "Ghi chú chốt kỳ (tùy chọn)"}
+              </label>
+              <textarea
+                value={lockReason}
+                onChange={(e) => setLockReason(e.target.value)}
+                required={lockModalAction === "unlock"}
+                minLength={lockModalAction === "unlock" ? 3 : undefined}
+                maxLength={300}
+                rows={3}
+                placeholder={
+                  lockModalAction === "unlock"
+                    ? "VD: Bổ sung 1 lượt đèn đêm CD 45 ngày 24..."
+                    : "VD: Đã đối chiếu xong 3 tổ và bàn giao Thư ký xuất bảng lương."
+                }
+                className="w-full p-3 rounded-xl border border-[#cfe5d8] text-xs sm:text-sm focus:outline-none focus:border-[#08634e]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setLockModalAction(null)}
+                className="px-4 py-2 rounded-xl border border-[#dce9e1] text-xs font-semibold text-[#536d64]"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  lockSubmitting ||
+                  (lockModalAction === "unlock" && lockReason.trim().length < 3)
+                }
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold disabled:opacity-60 ${
+                  lockModalAction === "lock"
+                    ? "bg-rose-700 hover:bg-rose-800"
+                    : "bg-[#08634e] hover:bg-[#0f4c3a]"
+                }`}
+              >
+                {lockSubmitting
+                  ? "Đang lưu..."
+                  : lockModalAction === "lock"
+                    ? "Xác nhận khóa chốt"
+                    : "Xác nhận mở khóa"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

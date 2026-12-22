@@ -32,6 +32,7 @@ INSERT INTO public.positions (code, name, track, level_order, is_key_succession_
   ('CADDIE_B',         'CD Hạng B',                    'specialist', 2, false, true,  'CD hạng B — thực hiện độc lập, ổn định, ngoại ngữ cơ bản'),
   ('CADDIE_A',         'CD Hạng A (Senior CD)',        'specialist', 3, false, true,  'CD hạng A — chuyên môn cao, phục vụ khách VIP/quốc tế'),
   ('CADDIE_ASSISTANT', 'Caddie Assistant',             'management', 4, true,  true,  'Đội hỗ trợ vận hành, điều phối và đánh dấu nghỉ/đổi ca/phạt'),
+  ('SECRETARY',        'Thư ký Bộ phận',               'management', 4, false, false, 'Thư ký bộ phận — giữ mã CD, xem và xuất báo cáo toàn bộ phận, không thuộc diện đánh giá định kỳ'),
   ('CADDIE_TRAINER',   'Caddie Trainer',               'training',   5, true,  true,  'Đội đào tạo nghiệp vụ sân golf, kiểm tra kỹ năng & kèm cặp'),
   ('TEAM_LEADER',      'Tổ trưởng',                    'management', 6, true,  true,  'Quản lý trực tiếp 1 Tổ (Tổ 1–4, ~50 CD), kiêm HR cấp tổ'),
   ('CADDIE_MASTER',    'Caddie Master (Trần lộ trình)','management', 7, true,  true,  'Trưởng bộ phận Caddie (Nguyễn Hoài Nam) — Trần cao nhất của Career Path & Cán bộ nguồn'),

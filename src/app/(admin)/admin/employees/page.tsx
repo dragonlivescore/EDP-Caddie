@@ -1,6 +1,7 @@
 import { requireAdminSession } from "@/lib/auth/session";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getDataRepository } from "@/lib/data/provider";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import {
   canCreateEmployee,
   canManageAssessmentCycles,
@@ -17,10 +18,11 @@ export const dynamic = "force-dynamic";
 export default async function AdminEmployeesPage() {
   const session = await requireAdminSession();
   const repo = getDataRepository();
+  const edpEnabled = isEdpModulesEnabled();
   const canBulkTransfer = getPermissionScope(session, "employees:write") === "all";
   const canManagePeriodic = canManageAssessmentCycles(session);
   const canManageNewCaddie = canManageNewCaddieAssessments(session);
-  const canBulkAssignCycle = canManagePeriodic || canManageNewCaddie;
+  const canBulkAssignCycle = edpEnabled && (canManagePeriodic || canManageNewCaddie);
   const canReviewProfileRequests = hasPermission(session, "employees:write");
 
   const [employees, { teams, positions }, cycles, profileRequests] =
@@ -51,10 +53,8 @@ export default async function AdminEmployeesPage() {
 
   const canCreate = canCreateEmployee(session);
   const canImportExport = hasPermission(session, "employees:import_export");
-  const canSeeTotalScore = hasPermission(
-    session,
-    "assessment_total_score:read"
-  );
+  const canSeeTotalScore =
+    edpEnabled && hasPermission(session, "assessment_total_score:read");
 
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">

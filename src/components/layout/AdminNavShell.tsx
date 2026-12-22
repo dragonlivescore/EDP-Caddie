@@ -4,12 +4,15 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Cake,
   CalendarClock,
   ClipboardCheck,
   FileSpreadsheet,
   GraduationCap,
+  Languages,
   LayoutDashboard,
   Menu,
+  ReceiptText,
   ScrollText,
   Search,
   Shield,
@@ -31,7 +34,10 @@ export interface AdminNavItem {
   shortLabel: string;
   iconKey:
     | "dashboard"
+    | "fees"
     | "employees"
+    | "birthdays"
+    | "languages"
     | "ops"
     | "assessments"
     | "idp"
@@ -44,7 +50,10 @@ export interface AdminNavItem {
 
 const ICONS = {
   dashboard: LayoutDashboard,
+  fees: ReceiptText,
   employees: Users,
+  birthdays: Cake,
+  languages: Languages,
   ops: CalendarClock,
   assessments: ClipboardCheck,
   idp: GraduationCap,
@@ -84,11 +93,19 @@ export function AdminNavShell({
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
-  // 4 mục chính trên thanh điều hướng đáy Mobile (thao tác 1 tay)
+  // Các mục chính trên thanh điều hướng đáy Mobile (thao tác 1 tay)
   const mobileBottomPrimary = navItems.slice(0, 4);
+  const mobileGridCols =
+    mobileBottomPrimary.length === 1
+      ? "grid-cols-2"
+      : mobileBottomPrimary.length === 2
+        ? "grid-cols-3"
+        : mobileBottomPrimary.length === 3
+          ? "grid-cols-4"
+          : "grid-cols-5";
 
   return (
-    <div className="min-h-screen bg-[#f7f8f5] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#f4f7f5] flex flex-col lg:flex-row">
       {/* MOBILE TOP BAR (< lg) */}
       <header className="lg:hidden sticky top-0 z-30 bg-[#092c22] text-white border-b border-white/10">
         <div className="px-3.5 h-14 flex items-center justify-between gap-2">
@@ -243,7 +260,7 @@ export function AdminNavShell({
                     Dragon Golf Links
                   </p>
                   <p className="text-[11px] text-emerald-200/75 truncate">
-                    Quản trị Caddie
+                    Bộ phận Điều hành gôn
                   </p>
                 </div>
               </Link>
@@ -362,7 +379,7 @@ export function AdminNavShell({
         aria-label="Điều hướng nhanh di động"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-[#d6ddd5] shadow-[0_-4px_16px_rgba(9,44,34,0.08)]"
       >
-        <div className="grid grid-cols-5 h-16 px-1">
+        <div className={cn("grid h-16 px-1", mobileGridCols)}>
           {mobileBottomPrimary.map((item) => {
             const Icon = ICONS[item.iconKey];
             const active = isActive(item.href);

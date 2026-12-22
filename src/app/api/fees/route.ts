@@ -1,0 +1,94 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getSessionUser } from "@/lib/auth/session";
+import { getFeeRepository } from "@/lib/fees/provider";
+import { VALID_FEE_HOLES } from "@/lib/fees/period";
+import type { FeeCategory } from "@/types/domain";
+
+const SignFeeSchema = z.object({
+  employeeId: z.string().trim().min(1).optional(),
+  cdCode: z.string().trim().min(1).max(20).optional(),
+  feeDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phục vụ không hợp lệ (YYYY-MM-DD)"),
+  feeCategory: z.enum(["daily", "booking", "night"]),
+  holes: z.coerce
+    .number()
+    .refine((v) => VALID_FEE_HOLES.has(v), {
+      message:
+        "Số hố không hợp lệ (chỉ chấp nhận 9, 18, 27, 36, 45, 54, 63 hoặc 72 hố).",
+    }),
+  note: z.string().max(300).nullable().optional(),
+  clientRequestId: z.string().trim().min(4).max(100).nullable().optional(),
+});
+
+export async function GET(request: Request) {
+  const session = await getSessionUser();
+  if (!session) {
+    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  }
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const periodCode = searchParams.get("periodCode") || undefined;
+    const teamId = searchParams.get("teamId") || undefined;
+    const employeeId = searchParams.get("employeeId") || undefined;
+    const categoryRaw = searchParams.get("category");
+    const category =
+      categoryRaw === "daily" ||
+      categoryRaw === "booking" ||
+      categoryRaw === "night"
+        ? (categoryRaw as FeeCategory)
+        : undefined;
+    const includeVoided = searchParams.get("includeVoided") !== "false";
+
+    const overview = await getFeeRepository().getFeePeriodOverviewForUser(
+      session,
+      {
+        periodCode,
+        teamId,
+        employeeId,
+        category,
+        includeVoided,
+      }
+    );
+    return NextResponse.json({ data: overview }, { status: 200 });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : "Không thể tải dữ liệu bảng Ký fee";
+    const status = msg.startsWith("FORBIDDEN") ? 403 : 400;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}
+
+export async function POST(request: Request) {
+  const session = await getSessionUser();
+  if (!session) {
+    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  }
+
+  try {
+    const body = await request.json();
+    const parsed = SignFeeSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message || "Dữ liệu ký fee không hợp lệ",
+        },
+        { status: 400 }
+      );
+    }
+
+    const created = await getFeeRepository().signFeeForUser(
+      session,
+      parsed.data
+    );
+    return NextResponse.json({ data: created }, { status: 201 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Không thể ghi nhận ký fee";
+    const status =
+      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền") ? 403 : 400;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}

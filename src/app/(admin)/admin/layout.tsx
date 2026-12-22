@@ -1,4 +1,5 @@
 import { requireAdminSession } from "@/lib/auth/session";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import {
   canViewTalent9Box,
   hasPermission,
@@ -18,6 +19,7 @@ export default async function AdminLayout({
 }) {
   const session = await requireAdminSession();
   const roleMeta = ROLE_META[session.primaryRole];
+  const edpEnabled = isEdpModulesEnabled();
 
   const navItems: AdminNavItem[] = [
     {
@@ -26,6 +28,16 @@ export default async function AdminLayout({
       shortLabel: "Tổng quan",
       iconKey: "dashboard",
     },
+    ...(hasPermission(session, "fee_records:read")
+      ? [
+          {
+            href: "/admin/fees",
+            label: "Ký fee & Excel 3 bảng",
+            shortLabel: "Ký fee",
+            iconKey: "fees" as const,
+          },
+        ]
+      : []),
     ...(hasPermission(session, "ops_records:read")
       ? [
           {
@@ -36,7 +48,39 @@ export default async function AdminLayout({
           },
         ]
       : []),
-    ...(hasPermission(session, "assessments:read")
+    ...(hasPermission(session, "employees:read")
+      ? [
+          {
+            href: "/admin/employees",
+            label: "Hồ sơ nhân sự",
+            shortLabel: "Hồ sơ",
+            iconKey: "employees" as const,
+          },
+          {
+            href: "/admin/birthdays",
+            label: "Sinh nhật 12 tháng",
+            shortLabel: "Sinh nhật",
+            iconKey: "birthdays" as const,
+          },
+          {
+            href: "/admin/languages",
+            label: "Bảng Ngoại ngữ (4 tiếng)",
+            shortLabel: "Ngoại ngữ",
+            iconKey: "languages" as const,
+          },
+        ]
+      : []),
+    ...(hasPermission(session, "employees:import_export")
+      ? [
+          {
+            href: "/admin/employees/import",
+            label: "Import / Export Excel",
+            shortLabel: "Excel",
+            iconKey: "import" as const,
+          },
+        ]
+      : []),
+    ...(edpEnabled && hasPermission(session, "assessments:read")
       ? [
           {
             href: "/admin/assessments",
@@ -60,26 +104,6 @@ export default async function AdminLayout({
                 },
               ]
             : []),
-        ]
-      : []),
-    ...(hasPermission(session, "employees:read")
-      ? [
-          {
-            href: "/admin/employees",
-            label: "Danh bạ Caddie",
-            shortLabel: "Danh bạ",
-            iconKey: "employees" as const,
-          },
-        ]
-      : []),
-    ...(hasPermission(session, "employees:import_export")
-      ? [
-          {
-            href: "/admin/employees/import",
-            label: "Import / Export Excel",
-            shortLabel: "Excel",
-            iconKey: "import" as const,
-          },
         ]
       : []),
     ...(hasPermission(session, "users:manage") ||

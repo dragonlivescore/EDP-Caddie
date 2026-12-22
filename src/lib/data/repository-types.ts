@@ -22,10 +22,13 @@ export interface UpsertEmployeeInput {
   employeeCode?: string;
   cdCode?: string | null;
   fullName: string;
+  avatarUrl?: string | null;
   hireDate: string;
   teamId: string | null;
   positionId: string;
   contractType: ContractType;
+  contractEndDate?: string | null;
+  contractLabel?: string | null;
   caddieGrade: CaddieGrade | null;
   employmentStatus: EmploymentStatus;
   educationLevel?: string | null;
@@ -119,5 +122,37 @@ export interface AdminDashboardStats {
   opsMonthlyTrend: OpsStatisticsResult["monthlyTrend"];
   pendingPenaltySupplementsCount: number;
   topAlertCaddies: OpsStatisticsResult["byCaddie"];
+  birthdaysThisMonth: {
+    monthNumber: number;
+    totalWithDob: number;
+    missingDobCount: number;
+    items: Array<{
+      employeeId: string;
+      cdCode: string | null;
+      employeeCode: string;
+      fullName: string;
+      teamName: string | null;
+      day: number;
+      month: number;
+      isToday: boolean;
+    }>;
+  };
+  contractsExpiring: {
+    expiredCount: number;
+    expiringSoonCount: number;
+    upcomingCount: number;
+    totalWithEndDate: number;
+    items: Array<{
+      employeeId: string;
+      cdCode: string | null;
+      employeeCode: string;
+      fullName: string;
+      teamName: string | null;
+      contractLabel: string | null;
+      contractEndDate: string;
+      daysLeft: number;
+      status: "expired" | "expiring_soon" | "upcoming";
+    }>;
+  };
   recentAuditCount: number | null;
 }

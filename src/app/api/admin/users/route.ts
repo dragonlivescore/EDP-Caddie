@@ -13,6 +13,7 @@ const UpdateUserSchema = z.object({
         "caddy_supervisor",
         "caddy_assistant",
         "caddy_trainer",
+        "department_secretary",
         "system_admin",
         "caddy_employee",
       ])

@@ -4,6 +4,7 @@ export type RoleCode =
   | "caddy_supervisor"
   | "caddy_assistant"
   | "caddy_trainer"
+  | "department_secretary"
   | "system_admin"
   | "caddy_employee";
 
@@ -19,6 +20,11 @@ export type PermissionCode =
   | "ops_records:read"
   | "ops_records:write"
   | "ops_records:void"
+  | "fee_records:read"
+  | "fee_records:sign_self"
+  | "fee_records:sign_any"
+  | "fee_records:void"
+  | "fee_periods:manage"
   | "assessment_total_score:read"
   | "talent_9box:read"
   | "users:manage"
@@ -113,6 +119,8 @@ export interface Employee {
   teamId: string | null;
   positionId: string;
   contractType: ContractType;
+  contractEndDate?: string | null;
+  contractLabel?: string | null;
   caddieGrade: CaddieGrade | null;
   employmentStatus: EmploymentStatus;
   educationLevel: string | null;
@@ -296,6 +304,103 @@ export interface OpsAlertThresholds {
   penaltyDaysPerMonth: number;
   leaveCountPerMonth: number;
   shiftSwapCountPerMonth: number;
+}
+
+// =============================================================================
+// Module Ký fee (FEE HÀNG NGÀY, FEE BOOKING, FEE ĐÈN ĐÊM · Chu kỳ 26–25)
+// =============================================================================
+export type FeeCategory = "daily" | "booking" | "night";
+export type FeeHoles = 9 | 18 | 27 | 36 | 45 | 54 | 63 | 72;
+export type FeePeriodStatus = "open" | "locked";
+
+export interface FeeEntry {
+  id: string;
+  employeeId: string;
+  cdCodeSnapshot: string | null;
+  feeDate: string; // YYYY-MM-DD
+  feeCategory: FeeCategory;
+  holes: FeeHoles;
+  feeValue: number; // holes / 18 (0.5 -> 4.0)
+  note: string | null;
+  recordedBy: string | null;
+  recordedByName: string;
+  recordedByRole: RoleCode | "system";
+  isVoided: boolean;
+  voidReason: string | null;
+  voidedBy: string | null;
+  voidedAt: string | null;
+  clientRequestId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeeEntryView extends FeeEntry {
+  employeeCode: string;
+  employeeName: string;
+  employeeCdCode: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  canVoid: boolean;
+}
+
+export interface FeePeriodRecord {
+  id: string;
+  periodCode: string; // YYYY-MM (VD: 2026-12)
+  startDate: string; // YYYY-MM-DD (26 tháng trước)
+  endDate: string; // YYYY-MM-DD (25 tháng chốt)
+  status: FeePeriodStatus;
+  lockedBy: string | null;
+  lockedByName: string | null;
+  lockedAt: string | null;
+  unlockReason: string | null;
+  updatedAt: string;
+}
+
+export interface FeeCaddiePeriodSummary {
+  employeeId: string;
+  employeeCode: string;
+  cdCode: string | null;
+  fullName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  gender: string | null;
+  positionCode: string;
+  positionName: string;
+  contractType: ContractType;
+  dailyByDate: Record<string, number>;
+  bookingByDate: Record<string, number>;
+  nightByDate: Record<string, number>;
+  dailyTotal: number;
+  bookingTotal: number;
+  nightTotal: number;
+  grandTotal: number;
+  totalHoles: number;
+  entryCount: number;
+}
+
+export interface FeePeriodOverview {
+  periodCode: string;
+  periodLabel: string;
+  startDate: string;
+  endDate: string;
+  rangeLabel: string;
+  dates: Array<{ iso: string; day: number; isPrevMonth: boolean }>;
+  periodRecord: FeePeriodRecord;
+  totals: {
+    entryCount: number;
+    totalHoles: number;
+    totalFee: number;
+    dailyEntries: number;
+    dailyFee: number;
+    bookingEntries: number;
+    bookingFee: number;
+    nightEntries: number;
+    nightFee: number;
+    todayEntries: number;
+  };
+  entries: FeeEntryView[];
+  byCaddie: FeeCaddiePeriodSummary[];
 }
 
 export interface OpsCaddieSummary {

@@ -4,17 +4,30 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar,
+  Camera,
   CheckCircle2,
   Clock,
+  Globe2,
   Lock,
   Plus,
   Save,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
+import {
+  CONTRACT_LABEL_PRESETS,
+  CORE_LANGUAGES,
+  CORE_LANGUAGE_LEVELS,
+  applyFourLanguageLevels,
+  getContractExpiryStatus,
+  getCoreLanguageLevel,
+  validateAvatarFile,
+  type CoreLanguageCode,
+} from "@/lib/hr/ops-insights";
 import {
   requiresCdCodeForPosition,
   shouldDisplayCaddieStars,
@@ -67,6 +80,8 @@ export function EmployeeDetailClient({
     "work" | "pii" | "history" | "reporting" | "penalties" | "attendance"
   >("work");
   const [saving, setSaving] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(employee.avatarUrl);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
@@ -78,9 +93,15 @@ export function EmployeeDetailClient({
     teamId: employee.teamId ?? "",
     positionId: employee.positionId,
     contractType: employee.contractType,
+    contractEndDate: employee.contractEndDate ?? "",
+    contractLabel: employee.contractLabel ?? "",
     caddieGrade: (employee.caddieGrade ?? "") as CaddieGrade | "",
     employmentStatus: employee.employmentStatus,
     personalityTags: employee.personalityTags.join(", "),
+    langEn: getCoreLanguageLevel(employee.languages, "en"),
+    langZh: getCoreLanguageLevel(employee.languages, "zh"),
+    langKo: getCoreLanguageLevel(employee.languages, "ko"),
+    langJa: getCoreLanguageLevel(employee.languages, "ja"),
     changeReason: "",
     // PII
     dateOfBirth: employee.privateDetails?.dateOfBirth ?? "",
@@ -91,6 +112,64 @@ export function EmployeeDetailClient({
     emergencyContactPhone: employee.privateDetails?.emergencyContactPhone ?? "",
     adminNotes: employee.privateDetails?.adminNotes ?? "",
   });
+
+  const contractExpiry = getContractExpiryStatus(
+    form.contractEndDate || employee.contractEndDate
+  );
+
+  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setMsg(null);
+    const check = validateAvatarFile({ type: file.type, size: file.size });
+    if (!check.ok) {
+      setMsg({ type: "err", text: check.error || "Ảnh không hợp lệ" });
+      return;
+    }
+    setAvatarUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`/api/employees/${employee.id}/avatar`, {
+        method: "POST",
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        data?: { avatarUrl?: string | null };
+        error?: string;
+      };
+      if (!res.ok) {
+        setMsg({ type: "err", text: json.error || "Tải ảnh thất bại" });
+        return;
+      }
+      setAvatarUrl(json.data?.avatarUrl ?? null);
+      setMsg({ type: "ok", text: "Đã cập nhật ảnh chân dung thành công." });
+      router.refresh();
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
+
+  async function handleAvatarRemove() {
+    setMsg(null);
+    setAvatarUploading(true);
+    try {
+      const res = await fetch(`/api/employees/${employee.id}/avatar`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const json = (await res.json()) as { error?: string };
+        setMsg({ type: "err", text: json.error || "Không thể gỡ ảnh" });
+        return;
+      }
+      setAvatarUrl(null);
+      setMsg({ type: "ok", text: "Đã gỡ ảnh chân dung." });
+      router.refresh();
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
 
   const [histForm, setHistForm] = useState({
     eventType: "achievement" as HistoryEventType,
@@ -104,6 +183,12 @@ export function EmployeeDetailClient({
     setMsg(null);
     setSaving(true);
     try {
+      const nextLanguages = applyFourLanguageLevels(employee.languages, {
+        en: form.langEn,
+        zh: form.langZh,
+        ko: form.langKo,
+        ja: form.langJa,
+      });
       const payload: Record<string, unknown> = {
         fullName: form.fullName,
         cdCode: form.cdCode || null,
@@ -111,8 +196,11 @@ export function EmployeeDetailClient({
         teamId: form.teamId || null,
         positionId: form.positionId,
         contractType: form.contractType,
+        contractEndDate: form.contractEndDate || null,
+        contractLabel: form.contractLabel.trim() || null,
         caddieGrade: form.caddieGrade || null,
         employmentStatus: form.employmentStatus,
+        languages: nextLanguages,
         personalityTags: form.personalityTags
           .split(",")
           .map((s) => s.trim())
@@ -188,8 +276,44 @@ export function EmployeeDetailClient({
       {/* Header Banner — Mã số CD nổi bật ĐẦU TIÊN */}
       <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5 sm:gap-4">
-          <div className="hidden sm:flex w-16 h-16 rounded-2xl bg-[#0f4c3a] text-[#e7cf96] items-center justify-center font-bold text-xl shrink-0">
-            {getInitials(employee.fullName)}
+          <div className="flex flex-col items-center gap-1.5 shrink-0">
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={employee.fullName}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[#cfe5d8] shadow-2xs"
+              />
+            ) : (
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#0f4c3a] text-[#e7cf96] flex items-center justify-center font-bold text-xl">
+                {getInitials(employee.fullName)}
+              </div>
+            )}
+            {employee.canEdit && (
+              <div className="flex items-center gap-1">
+                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#08634e] bg-[#eef7f2] border border-[#cfe5d8] px-2 py-1 rounded-lg hover:bg-[#dff1e7] cursor-pointer">
+                  <Camera className="w-3 h-3" />
+                  <span>{avatarUploading ? "Đang tải..." : "Đổi ảnh"}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={avatarUploading}
+                    onChange={handleAvatarUpload}
+                    className="hidden"
+                  />
+                </label>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={avatarUploading}
+                    onClick={handleAvatarRemove}
+                    title="Gỡ ảnh chân dung"
+                    className="p-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -208,6 +332,19 @@ export function EmployeeDetailClient({
                   ? "Full-time"
                   : "Part-time"}
               </span>
+              {contractExpiry.status !== "none" && (
+                <span
+                  className={`text-[11px] font-semibold px-2 py-1 rounded-lg border ${
+                    contractExpiry.status === "expired"
+                      ? "bg-rose-50 text-rose-800 border-rose-200"
+                      : contractExpiry.status === "expiring_soon"
+                        ? "bg-amber-50 text-amber-900 border-amber-200"
+                        : "bg-[#f0f7f2] text-[#08634e] border-[#cfe5d8]"
+                  }`}
+                >
+                  HĐ: {contractExpiry.label}
+                </span>
+              )}
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-1.5">
               {employee.fullName}
@@ -471,6 +608,86 @@ export function EmployeeDetailClient({
                 }
                 className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
               />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">
+                Loại hợp đồng hiện tại
+              </label>
+              <input
+                list="contract-label-presets"
+                disabled={!employee.canEdit}
+                value={form.contractLabel}
+                onChange={(e) =>
+                  setForm({ ...form, contractLabel: e.target.value })
+                }
+                placeholder="VD: HĐLĐ 1 năm, Không xác định thời hạn..."
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+              />
+              <datalist id="contract-label-presets">
+                {CONTRACT_LABEL_PRESETS.map((preset) => (
+                  <option key={preset} value={preset} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">
+                Ngày hết hạn HĐ hiện tại
+              </label>
+              <input
+                type="date"
+                disabled={!employee.canEdit}
+                value={form.contractEndDate}
+                onChange={(e) =>
+                  setForm({ ...form, contractEndDate: e.target.value })
+                }
+                className="w-full px-3 py-2.5 rounded-lg border border-[#d6ddd5] disabled:bg-stone-50"
+              />
+            </div>
+          </div>
+
+          {/* Ngoại ngữ 4 thứ tiếng (Anh / Trung / Hàn / Nhật) */}
+          <div className="pt-3 border-t border-[#eef1ed] space-y-2.5">
+            <div className="flex items-center gap-1.5 text-[#0f4c3a] font-bold">
+              <Globe2 className="w-4 h-4" />
+              <span>Trình độ Ngoại ngữ 4 thứ tiếng (Anh · Trung · Hàn · Nhật)</span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {CORE_LANGUAGES.map((lang) => {
+                const fieldKey =
+                  lang.code === "en"
+                    ? "langEn"
+                    : lang.code === "zh"
+                      ? "langZh"
+                      : lang.code === "ko"
+                        ? "langKo"
+                        : "langJa";
+                const _codeCheck: CoreLanguageCode = lang.code;
+                void _codeCheck;
+                return (
+                  <div key={lang.code}>
+                    <label className="block font-semibold mb-1 text-[#15342d]">
+                      {lang.label}
+                    </label>
+                    <select
+                      disabled={!employee.canEdit}
+                      value={form[fieldKey]}
+                      onChange={(e) =>
+                        setForm({ ...form, [fieldKey]: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                    >
+                      <option value="">Chưa có</option>
+                      {CORE_LANGUAGE_LEVELS.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {lvl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

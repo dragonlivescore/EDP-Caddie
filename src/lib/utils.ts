@@ -144,6 +144,67 @@ export function formatMonthLabelVi(monthKey: string): string {
   return `Tháng ${Number(match[2])}/${match[1]}`;
 }
 
+export interface FeePeriodInfo {
+  periodKey: string;
+  periodLabel: string;
+  startDate: string;
+  endDate: string;
+  rangeLabel: string;
+}
+
+/**
+ * Xác định kỳ tính fee hiện tại theo quy ước 26 tháng trước → 25 tháng chốt.
+ * - Ngày >= 26: kỳ chốt thuộc tháng kế tiếp (26/MM – 25/MM+1).
+ * - Ngày <= 25: kỳ chốt thuộc tháng hiện tại (26/MM-1 – 25/MM).
+ */
+export function getCurrentFeePeriod(reference: Date = new Date()): FeePeriodInfo {
+  const year = reference.getFullYear();
+  const month = reference.getMonth() + 1;
+  const day = reference.getDate();
+
+  let startYear = year;
+  let startMonth = month;
+  let endYear = year;
+  let endMonth = month;
+
+  if (day >= 26) {
+    startYear = year;
+    startMonth = month;
+    if (month === 12) {
+      endYear = year + 1;
+      endMonth = 1;
+    } else {
+      endYear = year;
+      endMonth = month + 1;
+    }
+  } else {
+    endYear = year;
+    endMonth = month;
+    if (month === 1) {
+      startYear = year - 1;
+      startMonth = 12;
+    } else {
+      startYear = year;
+      startMonth = month - 1;
+    }
+  }
+
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const startDate = `${startYear}-${pad2(startMonth)}-26`;
+  const endDate = `${endYear}-${pad2(endMonth)}-25`;
+  const periodKey = `${endYear}-${pad2(endMonth)}`;
+  const periodLabel = `Tháng ${endMonth}/${endYear}`;
+  const rangeLabel = `26/${pad2(startMonth)}/${startYear} – 25/${pad2(endMonth)}/${endYear}`;
+
+  return {
+    periodKey,
+    periodLabel,
+    startDate,
+    endDate,
+    rangeLabel,
+  };
+}
+
 export function getInitials(fullName: string): string {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "CD";

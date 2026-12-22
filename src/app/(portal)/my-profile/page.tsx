@@ -13,16 +13,29 @@ import {
 } from "lucide-react";
 import { requireSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
+import { getFeeRepository } from "@/lib/fees/provider";
+import {
+  SELF_SIGN_LOOKBACK_DAYS,
+  addDaysIso,
+  getTodayIsoVietnam,
+} from "@/lib/fees/period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { MyIdpPanel } from "@/components/portal/MyIdpPanel";
+import { MyFeeSigningPanel } from "@/components/portal/MyFeeSigningPanel";
 import { MyProfileSelfEditCard } from "@/components/portal/MyProfileSelfEditCard";
 import { CareerPathCard } from "@/components/portal/CareerPathCard";
-import { canAccessAdminPortal, ROLE_META } from "@/lib/rbac/permissions";
+import {
+  canAccessAdminPortal,
+  canSignSelfFee,
+  ROLE_META,
+} from "@/lib/rbac/permissions";
 import {
   formatDateVi,
   formatExperienceLabel,
+  getCurrentFeePeriod,
   getCurrentMonthKey,
   getInitials,
 } from "@/lib/utils";
@@ -45,11 +58,17 @@ export default async function MyProfilePage({
   const detail = session.employeeId
     ? await dataRepo.getEmployeeDetailForUser(session, session.employeeId)
     : null;
+  const edpEnabled = isEdpModulesEnabled();
+  const feePeriod = getCurrentFeePeriod();
+  const todayIso = getTodayIsoVietnam();
+  const minSelfFeeDate = addDaysIso(todayIso, -SELF_SIGN_LOOKBACK_DAYS);
   const currentMonth = getCurrentMonthKey();
   const idpRepo = getIdpRepository();
   const talentRepo = getTalentRepository();
+  const feeRepo = getFeeRepository();
   const [
     personalOpsStats,
+    personalFeeOverview,
     myAssessments,
     myIdpHub,
     myCourses,
@@ -62,22 +81,35 @@ export default async function MyProfilePage({
           month: currentMonth,
           employeeId: detail.employee.id,
         }),
-        getAssessmentRepository().listMyAssessmentsForUser(session),
-        idpRepo.listIdpHubForUser(session, {
+        feeRepo.getFeePeriodOverviewForUser(session, {
           employeeId: detail.employee.id,
         }),
-        idpRepo.listCoursesAndEnrollmentsForUser(session, {
-          employeeId: detail.employee.id,
-        }),
-        idpRepo.listOnboardingChecklistsForUser(session, {
-          employeeId: detail.employee.id,
-        }),
-        talentRepo.getCareerPathForUser(session, detail.employee.id),
+        edpEnabled
+          ? getAssessmentRepository().listMyAssessmentsForUser(session)
+          : Promise.resolve([]),
+        edpEnabled
+          ? idpRepo.listIdpHubForUser(session, {
+              employeeId: detail.employee.id,
+            })
+          : Promise.resolve(null),
+        edpEnabled
+          ? idpRepo.listCoursesAndEnrollmentsForUser(session, {
+              employeeId: detail.employee.id,
+            })
+          : Promise.resolve(null),
+        edpEnabled
+          ? idpRepo.listOnboardingChecklistsForUser(session, {
+              employeeId: detail.employee.id,
+            })
+          : Promise.resolve([]),
+        edpEnabled
+          ? talentRepo.getCareerPathForUser(session, detail.employee.id)
+          : Promise.resolve(null),
         dataRepo.listProfileChangeRequestsForUser(session, {
           employeeId: detail.employee.id,
         }),
       ])
-    : [null, [], null, null, [], null, []];
+    : [null, null, [], null, null, [], null, []];
 
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
@@ -146,9 +178,17 @@ export default async function MyProfilePage({
               <div className="absolute inset-0 bg-gradient-to-r from-[#07241c]/92 via-[#0f4c3a]/85 to-[#145a44]/80 pointer-events-none" />
               <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start sm:items-center gap-3.5 sm:gap-4">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/15 border border-white/25 text-[#e7cf96] flex items-center justify-center font-bold text-lg sm:text-xl shrink-0">
-                    {getInitials(detail.employee.fullName)}
-                  </div>
+                  {detail.employee.avatarUrl ? (
+                    <img
+                      src={detail.employee.avatarUrl}
+                      alt={detail.employee.fullName}
+                      className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border border-white/25 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-white/15 border border-white/25 text-[#e7cf96] flex items-center justify-center font-bold text-lg sm:text-xl shrink-0">
+                      {getInitials(detail.employee.fullName)}
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <CdCodeBadge
@@ -179,25 +219,53 @@ export default async function MyProfilePage({
                   </div>
                 </div>
 
-                <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-left sm:text-right shrink-0">
-                  <p className="text-[11px] uppercase tracking-wider text-emerald-100/80">
-                    Điểm EDP công bố gần nhất
-                  </p>
-                  <div className="flex items-center sm:justify-end gap-1.5 mt-1">
-                    <Star className="w-5 h-5 fill-[#e7cf96] text-[#e7cf96]" />
-                    <span className="text-2xl font-bold font-mono text-[#e7cf96]">
-                      {detail.employee.edpTotalScore !== null
-                        ? detail.employee.edpTotalScore.toFixed(2)
-                        : "—"}
-                    </span>
-                    <span className="text-xs text-emerald-100/80">/ 5.00</span>
+                {edpEnabled ? (
+                  <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-left sm:text-right shrink-0">
+                    <p className="text-[11px] uppercase tracking-wider text-emerald-100/80">
+                      Điểm EDP công bố gần nhất
+                    </p>
+                    <div className="flex items-center sm:justify-end gap-1.5 mt-1">
+                      <Star className="w-5 h-5 fill-[#e7cf96] text-[#e7cf96]" />
+                      <span className="text-2xl font-bold font-mono text-[#e7cf96]">
+                        {detail.employee.edpTotalScore !== null
+                          ? detail.employee.edpTotalScore.toFixed(2)
+                          : "—"}
+                      </span>
+                      <span className="text-xs text-emerald-100/80">/ 5.00</span>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-left sm:text-right shrink-0">
+                    <p className="text-[11px] uppercase tracking-wider text-emerald-100/80">
+                      Kỳ fee hiện tại
+                    </p>
+                    <p className="text-sm sm:text-base font-bold font-mono text-[#e7cf96] mt-1">
+                      {feePeriod.rangeLabel}
+                    </p>
+                    <p className="text-[11px] text-emerald-100/80 mt-0.5">
+                      {feePeriod.periodLabel}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
+            {/* Personal Fee Signing Section (1-tap 8-button mobile UI) */}
+            {personalFeeOverview && (
+              <MyFeeSigningPanel
+                initialOverview={personalFeeOverview}
+                employeeId={detail.employee.id}
+                cdCode={detail.employee.cdCode}
+                fullName={detail.employee.fullName}
+                canSignSelf={canSignSelfFee(session)}
+                isSecretary={session.primaryRole === "department_secretary"}
+                todayIso={todayIso}
+                minDateIso={minSelfFeeDate}
+              />
+            )}
+
             {/* Personal Assessments Section (Phase 3) */}
-            {myAssessments.length > 0 && (
+            {edpEnabled && myAssessments.length > 0 && (
               <section className="space-y-2.5">
                 <div className="flex items-center gap-2">
                   <ClipboardCheck className="w-4 h-4 text-[#0f4c3a]" />
@@ -268,7 +336,7 @@ export default async function MyProfilePage({
             {/* Personal Phạt / Xin nghỉ / Xin đổi ca moved to bottom */}
 
             {/* Detail Grid */}
-            <div className="grid md:grid-cols-3 gap-4 sm:gap-5">
+            <div className={`grid gap-4 sm:gap-5 ${edpEnabled ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
               <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 space-y-3">
                 <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-[#0f4c3a]" />
@@ -357,34 +425,36 @@ export default async function MyProfilePage({
                 </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 space-y-3">
-                <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
-                  Lộ trình Phát triển (Trần đến CD Master)
-                </h2>
-                <div className="space-y-2 text-xs text-[#54665f]">
-                  <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
-                    <p className="font-semibold text-[#13221d]">
-                      Chuỗi thăng tiến chuẩn bộ phận CD
-                    </p>
-                    <p className="mt-0.5">
-                      Hạng C → Hạng B → Hạng A → Assistant → Trainer → Tổ trưởng →{" "}
-                      <strong>Caddie Master</strong>.
-                    </p>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
-                    <p className="font-semibold text-[#13221d]">
-                      Tự đánh giá &amp; IDP
-                    </p>
-                    <p className="mt-0.5">
-                      Tự đánh giá định kỳ 6 tháng, đối chiếu chuyên cần &amp; kỷ luật và theo dõi kế hoạch phát triển cá nhân.
-                    </p>
+              {edpEnabled && (
+                <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 space-y-3">
+                  <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
+                    Lộ trình Phát triển (Trần đến CD Master)
+                  </h2>
+                  <div className="space-y-2 text-xs text-[#54665f]">
+                    <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
+                      <p className="font-semibold text-[#13221d]">
+                        Chuỗi thăng tiến chuẩn bộ phận CD
+                      </p>
+                      <p className="mt-0.5">
+                        Hạng C → Hạng B → Hạng A → Assistant → Trainer → Tổ trưởng →{" "}
+                        <strong>Caddie Master</strong>.
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
+                      <p className="font-semibold text-[#13221d]">
+                        Tự đánh giá &amp; IDP
+                      </p>
+                      <p className="mt-0.5">
+                        Tự đánh giá định kỳ 6 tháng, đối chiếu chuyên cần &amp; kỷ luật và theo dõi kế hoạch phát triển cá nhân.
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            {careerPath && <CareerPathCard profile={careerPath} />}
+            {edpEnabled && careerPath && <CareerPathCard profile={careerPath} />}
 
             <MyProfileSelfEditCard
               initialRequests={profileRequests}
@@ -435,7 +505,7 @@ export default async function MyProfilePage({
             </div>
 
             {/* Cuối hồ sơ: Tách riêng 2 mục Phạt / Vi phạm và Xin nghỉ & Đổi ca (Tiêu chí phụ) */}
-            {myIdpHub && (
+            {edpEnabled && myIdpHub && (
               <MyIdpPanel
                 initialGoals={myIdpHub.goals}
                 enrollments={myCourses?.enrollments ?? []}

@@ -41,6 +41,7 @@ import {
   rowToSuccessionPlan,
 } from "@/lib/talent/supabase-mappers";
 import { rowToNotification } from "@/lib/notifications/supabase-mappers";
+import { rowToFeeEntry, rowToFeePeriod } from "@/lib/fees/supabase-mappers";
 import type { SandboxDatabase } from "./seed-200";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import type { PenaltySupplement } from "@/types/domain";
@@ -60,6 +61,7 @@ export interface CoreSnapshotScope {
   talent?: boolean;
   notifications?: boolean;
   profileChangeRequests?: boolean;
+  fees?: boolean;
 }
 
 export function formatSupabaseError(context: string, err: { message: string; code?: string }): Error {
@@ -177,6 +179,8 @@ export async function loadSnapshotFromSupabase(
     successionRows,
     notificationRows,
     profileChangeRequestRows,
+    feeEntryRows,
+    feePeriodRows,
   ] = await Promise.all([
     scope.org
       ? selectAllRows(client, "departments", { orderBy: { column: "code", ascending: true } })
@@ -342,6 +346,16 @@ export async function loadSnapshotFromSupabase(
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
+    scope.fees
+      ? selectAllRows(client, "fee_entries", {
+          orderBy: { column: "created_at", ascending: false },
+        })
+      : Promise.resolve([]),
+    scope.fees
+      ? selectAllRows(client, "fee_periods", {
+          orderBy: { column: "period_code", ascending: false },
+        })
+      : Promise.resolve([]),
   ]);
 
   db.departments = deptRows.map(rowToDepartment);
@@ -441,6 +455,11 @@ export async function loadSnapshotFromSupabase(
     db.profileChangeRequests = profileChangeRequestRows.map(
       rowToProfileChangeRequest
     );
+  }
+
+  if (scope.fees) {
+    db.feeEntries = feeEntryRows.map(rowToFeeEntry);
+    db.feePeriods = feePeriodRows.map(rowToFeePeriod);
   }
 
   return db;

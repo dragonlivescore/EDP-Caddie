@@ -14,6 +14,12 @@ const CreateEmployeeSchema = z.object({
   teamId: z.string().nullable(),
   positionId: z.string().min(1, "Vui lòng chọn vị trí"),
   contractType: z.enum(["full_time", "part_time"]),
+  contractEndDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày hết hạn HĐ không hợp lệ (YYYY-MM-DD)")
+    .nullable()
+    .optional(),
+  contractLabel: z.string().max(120).nullable().optional(),
   caddieGrade: z.enum(["A", "B", "C"]).nullable(),
   employmentStatus: z.enum(["active", "probation", "on_leave", "resigned"]),
   educationLevel: z.string().nullable().optional(),

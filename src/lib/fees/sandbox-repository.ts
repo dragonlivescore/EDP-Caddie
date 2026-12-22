@@ -1,0 +1,59 @@
+import type {
+  FeePeriodQueryFilters,
+  FeeRepository,
+  SetFeePeriodStatusInput,
+  SignFeeInput,
+  VoidFeeInput,
+} from "./interface";
+import {
+  getFeePeriodOverviewForUser,
+  recordFeeExportAudit,
+  setFeePeriodStatusForUser,
+  signFeeForUser,
+  voidFeeEntryForUser,
+} from "./repository";
+import type {
+  FeeEntryView,
+  FeePeriodOverview,
+  FeePeriodRecord,
+  SessionUser,
+} from "@/types/domain";
+
+export class SandboxFeeRepository implements FeeRepository {
+  readonly mode = "sandbox" as const;
+
+  async getFeePeriodOverviewForUser(
+    actor: SessionUser,
+    filters?: FeePeriodQueryFilters
+  ): Promise<FeePeriodOverview> {
+    return getFeePeriodOverviewForUser(actor, filters);
+  }
+
+  async signFeeForUser(
+    actor: SessionUser,
+    input: SignFeeInput
+  ): Promise<FeeEntryView> {
+    return signFeeForUser(actor, input);
+  }
+
+  async voidFeeEntryForUser(
+    actor: SessionUser,
+    input: VoidFeeInput
+  ): Promise<FeeEntryView> {
+    return voidFeeEntryForUser(actor, input);
+  }
+
+  async setFeePeriodStatusForUser(
+    actor: SessionUser,
+    input: SetFeePeriodStatusInput
+  ): Promise<FeePeriodRecord> {
+    return setFeePeriodStatusForUser(actor, input);
+  }
+
+  async recordFeeExportAudit(
+    actor: SessionUser,
+    meta: { periodCode: string; teamId?: string | null; rowCount: number }
+  ): Promise<void> {
+    recordFeeExportAudit(actor, meta);
+  }
+}
