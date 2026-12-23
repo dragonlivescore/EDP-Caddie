@@ -170,6 +170,10 @@ export function rowToUserAccount(params: {
     employeeId,
     isActive: bool(userRow.is_active, true),
     lastLoginAt: nullableStr(userRow.last_login_at),
+    mustChangePassword: bool(userRow.must_change_password, false),
+    passwordChangedAt: nullableStr(userRow.password_changed_at),
+    passwordResetBy: nullableStr(userRow.password_reset_by),
+    passwordResetAt: nullableStr(userRow.password_reset_at),
     createdAt: str(userRow.created_at),
   };
 }

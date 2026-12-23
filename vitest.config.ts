@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
-    pool: "threads",
+    pool: "vmThreads",
     fileParallelism: false,
     testTimeout: 15000,
   },

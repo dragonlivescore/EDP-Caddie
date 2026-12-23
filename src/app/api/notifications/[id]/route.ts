@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { getNotificationRepository } from "@/lib/notifications/provider";
 
 export async function PATCH(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
 
   try {
     const { id } = await context.params;

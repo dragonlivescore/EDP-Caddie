@@ -7,7 +7,9 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   const isProtected =
-    pathname.startsWith("/admin") || pathname.startsWith("/my-profile");
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/my-profile") ||
+    pathname.startsWith("/change-password");
 
   if (!isProtected) {
     return NextResponse.next();
@@ -46,5 +48,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/my-profile/:path*"],
+  matcher: ["/admin/:path*", "/my-profile/:path*", "/change-password/:path*"],
 };

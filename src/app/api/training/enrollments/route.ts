@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { getIdpRepository } from "@/lib/idp/provider";
 
 const EnrollmentSchema = z.object({
@@ -13,10 +13,9 @@ const EnrollmentSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   try {
     const body = await request.json();
     const parsed = EnrollmentSchema.safeParse(body);

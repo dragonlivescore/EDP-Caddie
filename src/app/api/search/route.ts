@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { canAccessAdminPortal } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   if (!canAccessAdminPortal(session)) {
     return NextResponse.json(
       { error: "Bạn không có quyền tìm kiếm nhân sự quản trị." },

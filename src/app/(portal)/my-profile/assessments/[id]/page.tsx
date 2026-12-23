@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireSession } from "@/lib/auth/session";
+import { requireActivePasswordSession } from "@/lib/auth/session";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { LogoutButton } from "@/components/layout/LogoutButton";
@@ -13,7 +13,7 @@ export default async function MyProfileAssessmentPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await requireSession();
+  const session = await requireActivePasswordSession();
   const { id } = await params;
 
   let detail;

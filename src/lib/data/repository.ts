@@ -2,10 +2,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { validatePasswordStrength } from "@/lib/auth/password-policy";
 import {
+  canAssignRole,
   canCreateEmployee,
   canEditEmployee,
   canEditPii,
+  canManageTargetAccount,
+  canManageUserAccounts,
+  canManageUserRoles,
   canReadOpsForEmployee,
   canViewEmployee,
   canViewPii,
@@ -13,6 +18,7 @@ import {
   canVoidOpsRecord,
   canWriteOpsForEmployee,
   getPermissionScope,
+  getPrimaryRole,
   hasPermission,
   resolveUserPrimaryTeamId,
   sanitizePrivateDetailsForUser,
@@ -2082,6 +2088,53 @@ export function listUsersForAdmin(
   });
 }
 
+export function changeSandboxUserPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): void {
+  const db = loadDb();
+  const user = db.users.find((u) => u.id === userId);
+  if (!user || !user.isActive) {
+    throw new Error("FORBIDDEN: Tài khoản không tồn tại hoặc đã bị khóa.");
+  }
+  const expected = user.passwordPlainDemo || DEMO_PASSWORD;
+  if (currentPassword !== expected) {
+    throw new Error("Mật khẩu hiện tại không chính xác.");
+  }
+  if (newPassword === expected) {
+    throw new Error("Mật khẩu mới phải khác mật khẩu hiện tại.");
+  }
+  const strength = validatePasswordStrength(newPassword);
+  if (!strength.ok) {
+    throw new Error(strength.errors[0]);
+  }
+
+  user.passwordPlainDemo = newPassword;
+  user.mustChangePassword = false;
+  user.passwordChangedAt = new Date().toISOString();
+  saveDb(db);
+
+  appendAuditLog({
+    actor: {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      roles: user.roles,
+      primaryRole: getPrimaryRole(user.roles),
+      scopedTeamIds: user.scopedTeamIds,
+      employeeId: user.employeeId,
+      mode: "sandbox",
+    },
+    action: "CHANGE_PASSWORD",
+    entityType: "user",
+    entityId: user.id,
+    oldData: null,
+    newData: { mustChangePassword: false, passwordChangedAt: user.passwordChangedAt },
+    reason: "Người dùng tự đổi mật khẩu cá nhân",
+  });
+}
+
 export function updateUserAccountForAdmin(
   actor: SessionUser,
   targetUserId: string,
@@ -2092,12 +2145,87 @@ export function updateUserAccountForAdmin(
   },
   reason?: string
 ): Omit<UserAccount, "passwordPlainDemo"> {
-  if (!hasPermission(actor, "users:manage")) {
-    throw new Error("Chỉ System Admin mới có quyền cập nhật phân quyền người dùng.");
+  const changingRoles =
+    payload.roles !== undefined || payload.scopedTeamIds !== undefined;
+  const changingActive = payload.isActive !== undefined;
+
+  if (changingRoles && !canManageUserRoles(actor)) {
+    throw new Error("FORBIDDEN: Bạn không có quyền cập nhật phân quyền người dùng.");
   }
+  if (changingActive && !canManageUserAccounts(actor)) {
+    throw new Error(
+      "FORBIDDEN: Chỉ System Admin hoặc Caddie Master mới có quyền khóa/mở khóa tài khoản."
+    );
+  }
+  if (!changingRoles && !changingActive && !canManageUserRoles(actor)) {
+    throw new Error("FORBIDDEN: Bạn không có quyền cập nhật tài khoản người dùng.");
+  }
+
   const db = loadDb();
   const target = db.users.find((u) => u.id === targetUserId);
   if (!target) throw new Error("Không tìm thấy tài khoản.");
+
+  // Bảo vệ tài khoản system_admin trước mọi thao tác của role không phải system_admin
+  if (target.roles.includes("system_admin") && !actor.roles.includes("system_admin")) {
+    throw new Error(
+      "FORBIDDEN: Chỉ System Admin mới có quyền chỉnh sửa hoặc khóa/mở khóa tài khoản System Admin."
+    );
+  }
+
+  // Bảo vệ tài khoản system_admin khi khóa/mở khóa
+  if (changingActive && !canManageTargetAccount(actor, target.roles)) {
+    throw new Error(
+      "FORBIDDEN: Chỉ System Admin mới có quyền khóa/mở khóa tài khoản System Admin."
+    );
+  }
+
+  // Chống tự khóa chính mình
+  if (changingActive && payload.isActive === false && actor.id === target.id) {
+    throw new Error("Không thể tự khóa tài khoản đang đăng nhập của chính mình.");
+  }
+
+  // Kiểm tra quyền gán / gỡ từng vai trò thay đổi (ngăn GOM gán system_admin hoặc caddy_master)
+  if (payload.roles && payload.roles.length > 0) {
+    const nextRoles = Array.from(new Set(payload.roles));
+    const oldSet = new Set(target.roles);
+    const nextSet = new Set(nextRoles);
+    const changedRoles = new Set<RoleCode>();
+    for (const r of oldSet) {
+      if (!nextSet.has(r)) changedRoles.add(r);
+    }
+    for (const r of nextSet) {
+      if (!oldSet.has(r)) changedRoles.add(r);
+    }
+    for (const rc of changedRoles) {
+      if (!canAssignRole(actor, rc)) {
+        throw new Error(
+          rc === "system_admin"
+            ? "FORBIDDEN: Chỉ System Admin mới có quyền gán hoặc gỡ vai trò System Admin."
+            : `FORBIDDEN: Bạn không có quyền gán hoặc gỡ vai trò "${rc}".`
+        );
+      }
+    }
+  }
+
+  // Bảo vệ tài khoản System Admin hoạt động cuối cùng
+  const targetIsActiveAdmin =
+    target.isActive && target.roles.includes("system_admin");
+  const wouldRemoveActiveAdmin =
+    targetIsActiveAdmin &&
+    (payload.isActive === false ||
+      (payload.roles !== undefined &&
+        !payload.roles.includes("system_admin")));
+  if (wouldRemoveActiveAdmin) {
+    const otherActiveAdmins = db.users.filter(
+      (u) =>
+        u.id !== target.id && u.isActive && u.roles.includes("system_admin")
+    );
+    if (otherActiveAdmins.length === 0) {
+      throw new Error(
+        "Không thể khóa hoặc gỡ quyền của tài khoản System Admin đang hoạt động cuối cùng."
+      );
+    }
+  }
 
   const oldSnap = {
     roles: [...target.roles],
@@ -2105,15 +2233,34 @@ export function updateUserAccountForAdmin(
     isActive: target.isActive,
   };
 
-  if (payload.roles && payload.roles.length > 0) target.roles = payload.roles;
-  if (payload.scopedTeamIds !== undefined) target.scopedTeamIds = payload.scopedTeamIds;
+  if (payload.roles && payload.roles.length > 0) {
+    target.roles = Array.from(new Set(payload.roles));
+  }
+  if (!target.roles.includes("caddy_supervisor")) {
+    target.scopedTeamIds = [];
+  } else if (payload.scopedTeamIds !== undefined) {
+    const validTeamIds = new Set(db.teams.map((t) => t.id));
+    const cleaned = Array.from(
+      new Set(payload.scopedTeamIds.map((id) => id.trim()).filter(Boolean))
+    );
+    for (const tid of cleaned) {
+      if (!validTeamIds.has(tid)) {
+        throw new Error(`Không tìm thấy tổ phụ trách: ${tid}`);
+      }
+    }
+    target.scopedTeamIds = cleaned;
+  }
   if (payload.isActive !== undefined) target.isActive = payload.isActive;
 
   saveDb(db);
 
   appendAuditLog({
     actor,
-    action: "UPDATE_USER_RBAC",
+    action: changingActive && !changingRoles
+      ? payload.isActive
+        ? "UNLOCK_USER_ACCOUNT"
+        : "LOCK_USER_ACCOUNT"
+      : "UPDATE_USER_RBAC",
     entityType: "user",
     entityId: target.id,
     oldData: oldSnap,
@@ -2122,7 +2269,7 @@ export function updateUserAccountForAdmin(
       scopedTeamIds: target.scopedTeamIds,
       isActive: target.isActive,
     },
-    reason: reason || "Cập nhật vai trò / phạm vi tài khoản",
+    reason: reason || "Cập nhật vai trò / phạm vi / trạng thái tài khoản",
   });
 
   const { passwordPlainDemo: _pw, ...safe } = target;

@@ -64,11 +64,11 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     } = await supabase.auth.getUser();
     if (!user) return null;
 
-    const [{ data: profile }, { data: roleRows }, { data: empRow }] =
+    const [{ data: profile, error: profileError }, { data: roleRows }, { data: empRow }] =
       await Promise.all([
         supabase
           .from("users")
-          .select("id, email, full_name, is_active")
+          .select("id, email, full_name, is_active, must_change_password")
           .eq("id", user.id)
           .maybeSingle(),
         supabase
@@ -82,7 +82,8 @@ export async function getSessionUser(): Promise<SessionUser | null> {
           .maybeSingle(),
       ]);
 
-    if (profile && !profile.is_active) return null;
+    // Fail-closed: nếu không đọc được hồ sơ hoặc tài khoản đã bị khóa -> từ chối phiên
+    if (profileError || !profile || profile.is_active === false) return null;
 
     const roles: RoleCode[] = [];
     const scopedTeamIds: string[] = [];
@@ -107,6 +108,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       primaryTeamId: (empRow?.team_id as string | null) ?? null,
       employeeId: empRow?.id || null,
       cdCode: (empRow?.cd_code as string | null) ?? null,
+      mustChangePassword: Boolean(profile?.must_change_password),
       mode: "supabase",
     };
   }
@@ -137,6 +139,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     primaryTeamId: getSandboxEmployeeTeamId(account.employeeId),
     employeeId: account.employeeId,
     cdCode: getSandboxEmployeeCdCode(account.employeeId),
+    mustChangePassword: Boolean(account.mustChangePassword),
     mode: "sandbox",
   };
 }
@@ -147,8 +150,45 @@ export async function requireSession(): Promise<SessionUser> {
   return session;
 }
 
-export async function requireAdminSession(): Promise<SessionUser> {
+export async function requireActivePasswordSession(): Promise<SessionUser> {
   const session = await requireSession();
+  if (session.mustChangePassword) {
+    redirect("/change-password?forced=1");
+  }
+  return session;
+}
+
+/**
+ * Guard cho API routes: chặn chưa đăng nhập (401) và tài khoản đang bắt buộc đổi mật khẩu (403).
+ */
+export async function requireActiveApiSession(): Promise<
+  { session: SessionUser; errorResponse: null } | { session: null; errorResponse: Response }
+> {
+  const session = await getSessionUser();
+  if (!session) {
+    return {
+      session: null,
+      errorResponse: Response.json({ error: "Chưa đăng nhập" }, { status: 401 }),
+    };
+  }
+  if (session.mustChangePassword) {
+    return {
+      session: null,
+      errorResponse: Response.json(
+        {
+          error: "Vui lòng đổi mật khẩu trước khi tiếp tục sử dụng hệ thống.",
+          code: "MUST_CHANGE_PASSWORD",
+          redirectTo: "/change-password?forced=1",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+  return { session, errorResponse: null };
+}
+
+export async function requireAdminSession(): Promise<SessionUser> {
+  const session = await requireActivePasswordSession();
   if (!canAccessAdminPortal(session)) {
     redirect("/my-profile?denied=admin");
   }
@@ -158,7 +198,7 @@ export async function requireAdminSession(): Promise<SessionUser> {
 export async function requirePermissionSession(
   permission: PermissionCode
 ): Promise<SessionUser> {
-  const session = await requireSession();
+  const session = await requireActivePasswordSession();
   if (!hasPermission(session, permission)) {
     redirect(canAccessAdminPortal(session) ? "/admin?denied=permission" : "/my-profile?denied=permission");
   }

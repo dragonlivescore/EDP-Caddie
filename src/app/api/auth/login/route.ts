@@ -178,7 +178,48 @@ export async function POST(request: Request) {
         );
       }
 
+      const adminClient = createSupabaseAdminClient();
+      const userReadClient = adminClient ?? supabase;
+      const { data: userProfile, error: profileErr } = await userReadClient
+        .from("users")
+        .select("is_active, must_change_password")
+        .eq("id", data.user.id)
+        .maybeSingle();
+
+      if (profileErr || !userProfile) {
+        await supabase.auth.signOut();
+        return NextResponse.json(
+          {
+            error: "Không thể xác minh trạng thái tài khoản. Vui lòng thử lại sau.",
+          },
+          { status: 503 }
+        );
+      }
+
+      if (userProfile.is_active === false) {
+        await supabase.auth.signOut();
+        recordLoginFailure({ clientIp, identifier });
+        return NextResponse.json(
+          {
+            error:
+              "Tài khoản đã bị khóa. Vui lòng liên hệ System Admin hoặc Caddie Master.",
+            code: "ACCOUNT_LOCKED",
+          },
+          { status: 403 }
+        );
+      }
+
       clearLoginFailureOnSuccess({ clientIp, identifier });
+
+      if (adminClient) {
+        const { error: lastLoginErr } = await adminClient
+          .from("users")
+          .update({ last_login_at: new Date().toISOString() })
+          .eq("id", data.user.id);
+        if (lastLoginErr) {
+          console.warn("[auth/login] Failed to update last_login_at:", lastLoginErr.message);
+        }
+      }
 
       const { data: roleRows } = await supabase
         .from("user_roles")
@@ -194,9 +235,12 @@ export async function POST(request: Request) {
       }
       if (roles.length === 0) roles.push("caddy_employee");
       const primaryRole = getPrimaryRole(roles);
-      const redirectTo = ROLE_META[primaryRole].defaultPath;
+      const mustChangePassword = Boolean(userProfile?.must_change_password);
+      const redirectTo = mustChangePassword
+        ? "/change-password?forced=1"
+        : ROLE_META[primaryRole].defaultPath;
 
-      return NextResponse.json({ ok: true, redirectTo });
+      return NextResponse.json({ ok: true, redirectTo, mustChangePassword });
     }
 
     const account = authenticateSandboxUser(identifier, password);
@@ -214,7 +258,10 @@ export async function POST(request: Request) {
     clearLoginFailureOnSuccess({ clientIp, identifier });
 
     const primaryRole = getPrimaryRole(account.roles);
-    const redirectTo = ROLE_META[primaryRole].defaultPath;
+    const mustChangePassword = Boolean(account.mustChangePassword);
+    const redirectTo = mustChangePassword
+      ? "/change-password?forced=1"
+      : ROLE_META[primaryRole].defaultPath;
 
     await getDataRepository().appendAuditLog({
       actor: {
@@ -237,6 +284,7 @@ export async function POST(request: Request) {
     const response = NextResponse.json({
       ok: true,
       redirectTo,
+      mustChangePassword,
       user: {
         id: account.id,
         email: account.email,

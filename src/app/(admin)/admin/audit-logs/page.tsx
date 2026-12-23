@@ -67,6 +67,16 @@ export default async function AdminAuditLogsPage({
           <option value="IMPORT_EXCEL_EMPLOYEES">IMPORT_EXCEL_EMPLOYEES</option>
           <option value="EXPORT_EXCEL_EMPLOYEES">EXPORT_EXCEL_EMPLOYEES</option>
           <option value="UPDATE_USER_RBAC">UPDATE_USER_RBAC</option>
+          <option value="CHANGE_PASSWORD">CHANGE_PASSWORD (Đổi mật khẩu)</option>
+          <option value="ADMIN_CREATE_USER">ADMIN_CREATE_USER (Tạo tài khoản)</option>
+          <option value="ADMIN_RESET_PASSWORD">ADMIN_RESET_PASSWORD (Reset mật khẩu)</option>
+          <option value="LOCK_USER_ACCOUNT">LOCK_USER_ACCOUNT (Khóa tài khoản)</option>
+          <option value="UNLOCK_USER_ACCOUNT">UNLOCK_USER_ACCOUNT (Mở khóa tài khoản)</option>
+          <option value="ADMIN_UPDATE_USER_PROFILE">ADMIN_UPDATE_USER_PROFILE (Sửa TK)</option>
+          <option value="ADMIN_BULK_ACCOUNT_ACTION">ADMIN_BULK_ACCOUNT_ACTION (Hàng loạt)</option>
+          <option value="ADMIN_IMPORT_USERS">ADMIN_IMPORT_USERS (Nhập Excel TK)</option>
+          <option value="ADMIN_EXPORT_USERS">ADMIN_EXPORT_USERS (Xuất Excel TK)</option>
+          <option value="ADMIN_LOCK_RESIGNED_ACCOUNTS">ADMIN_LOCK_RESIGNED_ACCOUNTS (Khóa NV nghỉ)</option>
         </select>
         <button
           type="submit"
@@ -78,12 +88,17 @@ export default async function AdminAuditLogsPage({
 
       {/* Mobile Cards */}
       <div className="md:hidden space-y-2.5">
+        {logs.length === 0 && (
+          <div className="bg-white rounded-2xl border border-[#e3e8e2] p-6 text-center text-xs text-[#54665f]">
+            Không có nhật ký nào khớp bộ lọc hiện tại.
+          </div>
+        )}
         {logs.map((log) => (
           <div
             key={log.id}
             className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5 text-xs space-y-1.5"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#0f4c3a]/10 text-[#0f4c3a]">
                 {log.action}
               </span>

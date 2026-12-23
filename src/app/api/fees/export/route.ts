@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { buildFeePeriodWorkbook } from "@/lib/excel/fees-excel";
 import { getFeeRepository } from "@/lib/fees/provider";
 import { canExportFeeWorkbook } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   if (!canExportFeeWorkbook(session)) {
     return NextResponse.json(
       { error: "Bạn không có quyền xuất file Excel bảng tổng hợp Ký fee." },

@@ -62,7 +62,10 @@ import {
   createSupabasePublicClient,
   type SupabaseLikeClient,
 } from "@/lib/supabase/query-client";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+} from "@/lib/supabase/server";
 import type {
   AttendanceMarkType,
   AttendanceMarkView,
@@ -787,20 +790,50 @@ export class SupabaseDataRepository implements DataRepository {
   ): Promise<Omit<UserAccount, "passwordPlainDemo">> {
     const client = await this.getClient();
     const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
       users: true,
       employees: true,
     });
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const prevUser = snapshot.users.find((u) => u.id === targetUserId);
+    const prevIsActive = prevUser?.isActive;
 
     const updated = runWithDbSnapshot(snapshot, () =>
       updateUserAccountForAdmin(actor, targetUserId, payload, reason)
     );
 
-    if (payload.isActive !== undefined) {
-      await updateRowById(client, "users", targetUserId, {
-        is_active: updated.isActive,
-        updated_at: new Date().toISOString(),
-      });
+    if (
+      payload.isActive !== undefined &&
+      prevIsActive !== undefined &&
+      prevIsActive !== updated.isActive
+    ) {
+      const adminClient = createSupabaseAdminClient();
+      if (!adminClient) {
+        throw new Error(
+          "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY trên máy chủ để đồng bộ khóa/mở khóa Supabase Auth."
+        );
+      }
+      const { error: authErr } = await adminClient.auth.admin.updateUserById(
+        targetUserId,
+        { ban_duration: updated.isActive ? "none" : "876000h" }
+      );
+      if (authErr) {
+        throw new Error(
+          `Không thể đồng bộ trạng thái khóa trên Supabase Auth: ${authErr.message}`
+        );
+      }
+      try {
+        await updateRowById(client, "users", targetUserId, {
+          is_active: updated.isActive,
+          updated_at: new Date().toISOString(),
+        });
+      } catch (dbErr) {
+        // Rollback về đúng trạng thái trước đó (prevIsActive)
+        await adminClient.auth.admin.updateUserById(targetUserId, {
+          ban_duration: prevIsActive ? "none" : "876000h",
+        });
+        throw dbErr;
+      }
     }
 
     if (payload.roles !== undefined || payload.scopedTeamIds !== undefined) {
@@ -814,21 +847,13 @@ export class SupabaseDataRepository implements DataRepository {
         }
       }
 
-      const { error: delErr } = await client
-        .from("user_roles")
-        .delete()
-        .eq("user_id", targetUserId);
-      if (delErr) {
-        throw formatSupabaseError("Lỗi cập nhật vai trò người dùng", delErr);
-      }
-
-      const inserts: SqlRow[] = [];
+      const desiredRows: SqlRow[] = [];
       for (const roleCode of updated.roles) {
         const roleId = roleIdByCode.get(roleCode);
         if (!roleId) continue;
         if (roleCode === "caddy_supervisor" && updated.scopedTeamIds.length > 0) {
           for (const teamId of updated.scopedTeamIds) {
-            inserts.push({
+            desiredRows.push({
               user_id: targetUserId,
               role_id: roleId,
               scope_team_id: teamId,
@@ -836,7 +861,7 @@ export class SupabaseDataRepository implements DataRepository {
             });
           }
         } else {
-          inserts.push({
+          desiredRows.push({
             user_id: targetUserId,
             role_id: roleId,
             scope_team_id: null,
@@ -844,7 +869,41 @@ export class SupabaseDataRepository implements DataRepository {
           });
         }
       }
-      await insertRows(client, "user_roles", inserts);
+
+      // Diff insert-then-delete để không bao giờ để user mất sạch vai trò nếu insert lỗi
+      const { data: existingRoleRows, error: readRoleErr } = await client
+        .from("user_roles")
+        .select("id, role_id, scope_team_id")
+        .eq("user_id", targetUserId);
+      if (readRoleErr) {
+        throw formatSupabaseError("Lỗi đọc vai trò hiện tại", readRoleErr);
+      }
+      const keyOf = (r: { role_id?: unknown; scope_team_id?: unknown }) =>
+        `${String(r.role_id ?? "")}::${r.scope_team_id == null ? "null" : String(r.scope_team_id)}`;
+      const existingByKey = new Map<string, string>();
+      for (const row of existingRoleRows ?? []) {
+        if (typeof row.id === "string") {
+          existingByKey.set(keyOf(row), row.id);
+        }
+      }
+      const desiredKeys = new Set(desiredRows.map(keyOf));
+      const toInsert = desiredRows.filter((row) => !existingByKey.has(keyOf(row)));
+      const toDeleteIds = Array.from(existingByKey.entries())
+        .filter(([k]) => !desiredKeys.has(k))
+        .map(([, id]) => id);
+
+      if (toInsert.length > 0) {
+        await insertRows(client, "user_roles", toInsert);
+      }
+      if (toDeleteIds.length > 0) {
+        const { error: delErr } = await client
+          .from("user_roles")
+          .delete()
+          .in("id", toDeleteIds);
+        if (delErr) {
+          throw formatSupabaseError("Lỗi gỡ vai trò cũ của người dùng", delErr);
+        }
+      }
     }
 
     const newAudits = snapshot.auditLogs.filter(

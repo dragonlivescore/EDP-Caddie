@@ -28,6 +28,7 @@ export type PermissionCode =
   | "assessment_total_score:read"
   | "talent_9box:read"
   | "users:manage"
+  | "users:manage_accounts"
   | "audit_logs:read"
   | "frameworks:read"
   | "frameworks:write"
@@ -198,6 +199,10 @@ export interface UserAccount {
   employeeId: string | null;
   isActive: boolean;
   lastLoginAt: string | null;
+  mustChangePassword?: boolean;
+  passwordChangedAt?: string | null;
+  passwordResetBy?: string | null;
+  passwordResetAt?: string | null;
   createdAt: string;
   /** Demo sandbox password (never exposed to client) */
   passwordPlainDemo?: string;
@@ -213,6 +218,7 @@ export interface SessionUser {
   primaryTeamId?: string | null;
   employeeId: string | null;
   cdCode?: string | null;
+  mustChangePassword?: boolean;
   mode: "supabase" | "sandbox";
 }
 

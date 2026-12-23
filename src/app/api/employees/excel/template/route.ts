@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { buildEmployeeTemplateWorkbook } from "@/lib/excel/employees-excel";
 import { hasPermission } from "@/lib/rbac/permissions";
 
 export async function GET() {
-  const session = await getSessionUser();
-  if (!session || !hasPermission(session, "employees:import_export")) {
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
+  if (!hasPermission(session, "employees:import_export")) {
     return NextResponse.json(
       { error: "Bạn không có quyền tải file mẫu Import." },
       { status: 403 }

@@ -48,13 +48,15 @@ export function LoginClient({
       const json = (await res.json()) as {
         error?: string;
         redirectTo?: string;
+        mustChangePassword?: boolean;
       };
       if (!res.ok) {
         setError(json.error || "Đăng nhập thất bại");
         return;
       }
-      const destination =
-        nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
+      const destination = json.mustChangePassword
+        ? json.redirectTo || "/change-password?forced=1"
+        : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
           ? nextPath
           : json.redirectTo || "/admin";
       router.push(destination);

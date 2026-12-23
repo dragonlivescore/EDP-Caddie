@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { getTalentRepository } from "@/lib/talent/provider";
 
 const NominateSchema = z.object({
@@ -18,10 +18,9 @@ const ReviewSchema = z.object({
 });
 
 export async function GET() {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   try {
     const data = await getTalentRepository().getSuccessionOverviewForUser(session);
     return NextResponse.json({ data });
@@ -35,10 +34,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   try {
     const body = await request.json();
     const parsed = NominateSchema.safeParse(body);
@@ -63,10 +61,9 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   try {
     const body = await request.json();
     const parsed = ReviewSchema.safeParse(body);

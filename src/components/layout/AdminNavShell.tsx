@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   FileSpreadsheet,
   GraduationCap,
+  KeyRound,
   Languages,
   LayoutDashboard,
   Menu,
@@ -24,6 +25,7 @@ import {
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { GlobalCommandSearch } from "@/components/layout/GlobalCommandSearch";
+import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { cn } from "@/lib/utils";
@@ -87,6 +89,7 @@ export function AdminNavShell({
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const isActive = (href: string) => {
     if (href === "/admin") return pathname === "/admin";
@@ -231,6 +234,17 @@ export function AdminNavShell({
                   Hồ sơ Cá nhân
                 </Link>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setPasswordModalOpen(true);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-medium bg-white/10 text-white hover:bg-white/15 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-[#e7cf96]" />
+                Đổi mật khẩu
+              </button>
               <div className="flex items-center justify-between pt-1">
                 {mode === "sandbox" ? (
                   <span className="text-[11px] font-mono text-emerald-200/70">
@@ -361,6 +375,14 @@ export function AdminNavShell({
               Hồ sơ Cá nhân
             </Link>
           )}
+          <button
+            type="button"
+            onClick={() => setPasswordModalOpen(true)}
+            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-emerald-100/85 hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#e7cf96]" />
+            Đổi mật khẩu
+          </button>
           <div className="pt-1 flex items-center justify-end px-2">
             <div className="bg-white/95 rounded-lg">
               <LogoutButton />
@@ -413,6 +435,10 @@ export function AdminNavShell({
         open={searchOpen}
         onOpenChange={setSearchOpen}
         navItems={navItems}
+      />
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
       />
     </div>
   );

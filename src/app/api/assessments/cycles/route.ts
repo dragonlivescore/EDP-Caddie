@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 
@@ -28,10 +28,9 @@ const CreateCycleSchema = z.object({
 });
 
 export async function GET() {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   try {
     const data = await getAssessmentRepository().listCyclesForUser(session);
     return NextResponse.json({ data });
@@ -41,10 +40,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   try {
     const body = await request.json();
     const parsed = CreateCycleSchema.safeParse(body);

@@ -173,6 +173,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "assessment_total_score:read": "all",
     "talent_9box:read": "all",
     "users:manage": "all",
+    "users:manage_accounts": "all",
     "audit_logs:read": "all",
     "frameworks:read": "all",
     "frameworks:write": "all",
@@ -258,6 +259,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "fee_periods:manage": "all",
     "assessment_total_score:read": "all",
     "users:manage": "all",
+    "users:manage_accounts": "all",
     "audit_logs:read": "all",
     "frameworks:read": "all",
     "frameworks:write": "all",
@@ -310,6 +312,59 @@ export function canAccessAdminPortal(
   user: Pick<SessionUser, "roles"> | null
 ): boolean {
   return hasPermission(user, "admin_portal:access");
+}
+
+/**
+ * Xem danh sách tài khoản & phân quyền vai trò / phạm vi tổ (GOM, CD Master, System Admin).
+ */
+export function canManageUserRoles(
+  user: Pick<SessionUser, "roles"> | null
+): boolean {
+  return hasPermission(user, "users:manage");
+}
+
+/**
+ * Tạo/sửa thông tin tài khoản, khóa/mở khóa, reset mật khẩu, nhập/xuất Excel, kiểm tra đồng bộ.
+ * CHỈ dành cho System Admin và Caddie Master (KHÔNG cấp cho GOM).
+ */
+export function canManageUserAccounts(
+  user: Pick<SessionUser, "roles"> | null
+): boolean {
+  return hasPermission(user, "users:manage_accounts");
+}
+
+/**
+ * Chỉ System Admin được gán hoặc gỡ vai trò system_admin.
+ * Chỉ người có quyền users:manage_accounts (System Admin, Caddie Master) mới được gán hoặc gỡ
+ * các vai trò mang quyền quản lý tài khoản (như caddy_master), ngăn GOM tự nâng quyền.
+ */
+export function canAssignRole(
+  actor: Pick<SessionUser, "roles"> | null,
+  roleCode: RoleCode
+): boolean {
+  if (!actor || !canManageUserRoles(actor)) return false;
+  if (roleCode === "system_admin") {
+    return actor.roles.includes("system_admin");
+  }
+  if (ROLE_PERMISSIONS[roleCode]?.["users:manage_accounts"]) {
+    return canManageUserAccounts(actor);
+  }
+  return true;
+}
+
+/**
+ * Kiểm tra quyền thực hiện tác vụ vòng đời tài khoản (sửa thông tin, khóa/mở khóa, reset MK) lên mục tiêu.
+ * Nếu tài khoản đích có vai trò system_admin thì chỉ system_admin mới được thao tác.
+ */
+export function canManageTargetAccount(
+  actor: Pick<SessionUser, "roles"> | null,
+  targetRoles: RoleCode[]
+): boolean {
+  if (!actor || !canManageUserAccounts(actor)) return false;
+  if (targetRoles.includes("system_admin")) {
+    return actor.roles.includes("system_admin");
+  }
+  return true;
 }
 
 export function resolveUserPrimaryTeamId(

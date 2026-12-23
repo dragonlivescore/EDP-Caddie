@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { buildOpsStatisticsWorkbook } from "@/lib/excel/ops-excel";
 import { hasPermission } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   if (!hasPermission(session, "ops_records:read")) {
     return NextResponse.json(
       { error: "Bạn không có quyền xuất báo cáo thống kê Phạt, Nghỉ, Đổi ca." },

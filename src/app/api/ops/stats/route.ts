@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { hasPermission } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
-  const session = await getSessionUser();
-  if (!session) {
-    return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  }
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
   if (!hasPermission(session, "ops_records:read")) {
     return NextResponse.json(
       { error: "Bạn không có quyền xem thống kê Phạt, Xin nghỉ, Đổi ca." },
