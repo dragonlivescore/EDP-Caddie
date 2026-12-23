@@ -21,7 +21,7 @@ import { formatFeeNumber, getTodayIsoVietnam } from "@/lib/fees/period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
-import { isEdpModulesEnabled } from "@/lib/feature-flags";
+import { isEdpDashboardWidgetsEnabled } from "@/lib/feature-flags";
 import {
   canViewTalent9Box,
   hasPermission,
@@ -44,7 +44,7 @@ export default async function AdminDashboardPage({
 }) {
   const session = await requireAdminSession();
   const params = await searchParams;
-  const edpEnabled = isEdpModulesEnabled();
+  const edpEnabled = isEdpDashboardWidgetsEnabled();
   const isExecutive9Box = edpEnabled && canViewTalent9Box(session);
   const feePeriod = getCurrentFeePeriod();
   const todayLabel = formatDateVi(getTodayIsoVietnam());
@@ -748,7 +748,7 @@ export default async function AdminDashboardPage({
         </div>
       </section>
 
-      {/* EDP-ONLY SECTIONS (chỉ hiển thị khi bật NEXT_PUBLIC_ENABLE_EDP_MODULES=true) */}
+      {/* EDP-ONLY SECTIONS (ẩn khỏi trang Tổng quan để giữ gọn 4 khối vận hành; chỉ bật khi đặt NEXT_PUBLIC_SHOW_EDP_ON_DASHBOARD=true) */}
       {edpEnabled && idpHub && (
         <>
           <ExecutiveDashboardCharts

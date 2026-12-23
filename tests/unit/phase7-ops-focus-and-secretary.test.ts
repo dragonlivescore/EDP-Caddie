@@ -12,7 +12,10 @@ import {
   resetSandboxDatabase,
   updateEmployeeForUser,
 } from "@/lib/data/repository";
-import { isEdpModulesEnabled } from "@/lib/feature-flags";
+import {
+  isEdpDashboardWidgetsEnabled,
+  isEdpModulesEnabled,
+} from "@/lib/feature-flags";
 import {
   canAccessAdminPortal,
   canCreateEmployee,
@@ -50,6 +53,8 @@ const SECRETARY_USER: SessionUser = {
 };
 
 const ORIGINAL_EDP_FLAG = process.env.NEXT_PUBLIC_ENABLE_EDP_MODULES;
+const ORIGINAL_DASHBOARD_EDP_FLAG =
+  process.env.NEXT_PUBLIC_SHOW_EDP_ON_DASHBOARD;
 
 describe("Phase 1 — Feature Flag, Fee Period 26–25, Thư ký Bộ phận & Dashboard Birthdays", () => {
   afterEach(() => {
@@ -58,20 +63,30 @@ describe("Phase 1 — Feature Flag, Fee Period 26–25, Thư ký Bộ phận & D
     } else {
       process.env.NEXT_PUBLIC_ENABLE_EDP_MODULES = ORIGINAL_EDP_FLAG;
     }
+    if (ORIGINAL_DASHBOARD_EDP_FLAG === undefined) {
+      delete process.env.NEXT_PUBLIC_SHOW_EDP_ON_DASHBOARD;
+    } else {
+      process.env.NEXT_PUBLIC_SHOW_EDP_ON_DASHBOARD =
+        ORIGINAL_DASHBOARD_EDP_FLAG;
+    }
   });
 
-  it("keeps EDP modules hidden by default and enables them when flag is 'true'", () => {
+  it("enables EDP modules by default while keeping Dashboard EDP widgets hidden unless opted in", () => {
     delete process.env.NEXT_PUBLIC_ENABLE_EDP_MODULES;
-    expect(isEdpModulesEnabled()).toBe(false);
+    delete process.env.NEXT_PUBLIC_SHOW_EDP_ON_DASHBOARD;
+    expect(isEdpModulesEnabled()).toBe(true);
+    expect(isEdpDashboardWidgetsEnabled()).toBe(false);
+
+    process.env.NEXT_PUBLIC_SHOW_EDP_ON_DASHBOARD = "true";
+    expect(isEdpDashboardWidgetsEnabled()).toBe(true);
 
     process.env.NEXT_PUBLIC_ENABLE_EDP_MODULES = "false";
     expect(isEdpModulesEnabled()).toBe(false);
-
-    process.env.NEXT_PUBLIC_ENABLE_EDP_MODULES = "true";
-    expect(isEdpModulesEnabled()).toBe(true);
+    expect(isEdpDashboardWidgetsEnabled()).toBe(false);
 
     process.env.NEXT_PUBLIC_ENABLE_EDP_MODULES = " TRUE ";
     expect(isEdpModulesEnabled()).toBe(true);
+    expect(isEdpDashboardWidgetsEnabled()).toBe(true);
   });
 
   it("computes the 26–25 fee period accurately across boundary dates, year wrap, and leap years", () => {
