@@ -5,7 +5,8 @@ import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { AssessmentValidationError } from "@/lib/assessments/repository";
 
 const BulkAssignSchema = z.object({
-  employeeIds: z.array(z.string().min(1)).min(1).max(200),
+  employeeIds: z.array(z.string().min(1)).max(300).optional(),
+  assignAllEligible: z.boolean().optional(),
 });
 
 export async function POST(
@@ -31,11 +32,18 @@ export async function POST(
       );
     }
 
+    const ids = parsed.data.assignAllEligible ? [] : (parsed.data.employeeIds ?? []);
+    if (!parsed.data.assignAllEligible && ids.length === 0) {
+      return NextResponse.json(
+        { error: "Vui lòng chọn danh sách nhân sự hoặc bật phân công tự động toàn bộ." },
+        { status: 400 }
+      );
+    }
     const result =
       await getAssessmentRepository().bulkAssignEmployeesToCycleForUser(
         session,
         id,
-        parsed.data.employeeIds
+        ids
       );
     return NextResponse.json({ data: result });
   } catch (err) {

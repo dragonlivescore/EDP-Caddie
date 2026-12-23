@@ -13,6 +13,13 @@ import {
   getSuccessionOverviewForUser,
 } from "@/lib/talent/repository";
 import { getActionableSelfAssessments } from "@/lib/assessments/self-assessment-helpers";
+import {
+  createCycleForUser,
+  deleteCycleForUser,
+  listCyclesForUser,
+  updateCycleDetailsForUser,
+  updateCycleStatusForUser,
+} from "@/lib/assessments/repository";
 import type {
   AssessmentAssignmentListItem,
   AssessmentCycle,
@@ -161,5 +168,49 @@ describe("Ops caddie change tracking, clean career labels & self-assessment CTA"
     ]);
 
     expect(actionable.map((x) => x.assignment.id)).toEqual(["asg-1", "asg-4"]);
+  });
+
+  it("supports cycle edit, step-back transitions, and deletion cleanly", () => {
+    const created = createCycleForUser(MASTER_USER, {
+      code: "EDP-TEST-EDIT",
+      name: "Kỳ thử nghiệm sửa xóa",
+      periodType: "semi_annual",
+      startDate: "2026-07-01",
+      endDate: "2026-12-31",
+      initialStatus: "self_review",
+    });
+    expect(created.totalAssignments).toBeGreaterThan(0);
+
+    // Step forward then step back
+    const mgrStage = updateCycleStatusForUser(
+      MASTER_USER,
+      created.id,
+      "manager_review"
+    );
+    expect(mgrStage.status).toBe("manager_review");
+
+    const backToSelf = updateCycleStatusForUser(
+      MASTER_USER,
+      created.id,
+      "self_review",
+      "Lùi về tự đánh giá"
+    );
+    expect(backToSelf.status).toBe("self_review");
+
+    // Edit metadata
+    const edited = updateCycleDetailsForUser(MASTER_USER, created.id, {
+      code: "EDP-TEST-EDITED",
+      name: "Kỳ đã cập nhật tên",
+      selfReviewDeadline: "2026-12-20",
+    });
+    expect(edited.code).toBe("EDP-TEST-EDITED");
+    expect(edited.name).toBe("Kỳ đã cập nhật tên");
+    expect(edited.selfReviewDeadline).toBe("2026-12-20");
+
+    // Delete cycle
+    const del = deleteCycleForUser(MASTER_USER, created.id, "Xóa kỳ thử nghiệm");
+    expect(del.deletedCycleId).toBe(created.id);
+    expect(del.deletedAssignmentsCount).toBe(created.totalAssignments);
+    expect(listCyclesForUser(MASTER_USER).some((c) => c.id === created.id)).toBe(false);
   });
 });

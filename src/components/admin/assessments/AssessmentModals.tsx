@@ -18,6 +18,17 @@ export interface NewCycleFormState {
   frameworkId: string;
 }
 
+export interface EditCycleFormState {
+  id: string;
+  code: string;
+  name: string;
+  periodType: "quarterly" | "semi_annual" | "annual";
+  startDate: string;
+  endDate: string;
+  selfReviewDeadline: string;
+  managerReviewDeadline: string;
+}
+
 export function AssessmentModals({
   showCreateModal,
   onCloseCreateModal,
@@ -27,6 +38,15 @@ export function AssessmentModals({
   frameworks,
   loading,
   onCreateCycle,
+  editCycleForm,
+  setEditCycleForm,
+  onCloseEditCycle,
+  onUpdateCycle,
+  deleteCycleTarget,
+  deleteCycleReason,
+  setDeleteCycleReason,
+  onCloseDeleteCycle,
+  onDeleteCycle,
   showUnlockModal,
   onCloseUnlockModal,
   unlockTarget,
@@ -50,6 +70,15 @@ export function AssessmentModals({
   frameworks: CompetencyFramework[];
   loading: boolean;
   onCreateCycle: (e: React.FormEvent) => void;
+  editCycleForm: EditCycleFormState | null;
+  setEditCycleForm: React.Dispatch<React.SetStateAction<EditCycleFormState | null>>;
+  onCloseEditCycle: () => void;
+  onUpdateCycle: (e: React.FormEvent) => void;
+  deleteCycleTarget: { id: string; code: string; name: string; totalAssignments: number } | null;
+  deleteCycleReason: string;
+  setDeleteCycleReason: (v: string) => void;
+  onCloseDeleteCycle: () => void;
+  onDeleteCycle: (e: React.FormEvent) => void;
   showUnlockModal: boolean;
   onCloseUnlockModal: () => void;
   unlockTarget: "published" | "calibration";
@@ -180,6 +209,34 @@ export function AssessmentModals({
                   className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
                 />
               </div>
+              <div>
+                <label className="block font-semibold mb-1">Hạn tự đánh giá</label>
+                <input
+                  type="date"
+                  value={newCycleForm.selfReviewDeadline}
+                  onChange={(e) =>
+                    setNewCycleForm((p) => ({
+                      ...p,
+                      selfReviewDeadline: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Hạn quản lý chấm</label>
+                <input
+                  type="date"
+                  value={newCycleForm.managerReviewDeadline}
+                  onChange={(e) =>
+                    setNewCycleForm((p) => ({
+                      ...p,
+                      managerReviewDeadline: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
               <div className="sm:col-span-2">
                 <label className="block font-semibold mb-1">
                   Khung năng lực áp dụng
@@ -216,6 +273,198 @@ export function AssessmentModals({
                 className="px-4 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Tạo kỳ &amp; Gán tuyến tự động
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EDIT CYCLE MODAL */}
+      {editCycleForm && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={onUpdateCycle}
+            className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-[#13221d]">
+              Chỉnh sửa Kỳ Đánh giá
+            </h3>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">Mã kỳ</label>
+                <input
+                  required
+                  value={editCycleForm.code}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p ? { ...p, code: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Chu kỳ</label>
+                <select
+                  value={editCycleForm.periodType}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p
+                        ? {
+                            ...p,
+                            periodType: e.target.value as
+                              | "quarterly"
+                              | "semi_annual"
+                              | "annual",
+                          }
+                        : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                >
+                  <option value="semi_annual">6 Tháng</option>
+                  <option value="quarterly">Hằng Quý</option>
+                  <option value="annual">Hằng Năm</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1">
+                  Tên kỳ đánh giá
+                </label>
+                <input
+                  required
+                  value={editCycleForm.name}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p ? { ...p, name: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Từ ngày</label>
+                <input
+                  type="date"
+                  required
+                  value={editCycleForm.startDate}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p ? { ...p, startDate: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Đến ngày</label>
+                <input
+                  type="date"
+                  required
+                  value={editCycleForm.endDate}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p ? { ...p, endDate: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Hạn tự đánh giá</label>
+                <input
+                  type="date"
+                  value={editCycleForm.selfReviewDeadline}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p ? { ...p, selfReviewDeadline: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Hạn quản lý chấm</label>
+                <input
+                  type="date"
+                  value={editCycleForm.managerReviewDeadline}
+                  onChange={(e) =>
+                    setEditCycleForm((p) =>
+                      p ? { ...p, managerReviewDeadline: e.target.value } : null
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={onCloseEditCycle}
+                className="px-4 py-2 rounded-xl border border-[#d6ddd5] text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-4 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Lưu thay đổi
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* DELETE CYCLE CONFIRM MODAL */}
+      {deleteCycleTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={onDeleteCycle}
+            className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <h3 className="text-base font-bold text-red-800">
+              Xác nhận Xóa Kỳ Đánh giá
+            </h3>
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+              <p>
+                Bạn sắp xóa kỳ{" "}
+                <strong className="font-mono">{deleteCycleTarget.code}</strong> —{" "}
+                <strong>{deleteCycleTarget.name}</strong>.
+              </p>
+              <p>
+                Toàn bộ <strong>{deleteCycleTarget.totalAssignments}</strong> phiếu
+                đánh giá và điểm chấm thuộc kỳ này sẽ bị xóa vĩnh viễn và được ghi vào
+                Nhật ký hệ thống.
+              </p>
+            </div>
+            <div className="text-xs">
+              <label className="block font-semibold mb-1">
+                Lý do xóa kỳ (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={deleteCycleReason}
+                onChange={(e) => setDeleteCycleReason(e.target.value)}
+                placeholder="VD: Tạo nhầm kỳ / thử nghiệm..."
+                className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onCloseDeleteCycle}
+                className="px-4 py-2 rounded-xl border border-[#d6ddd5] text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-4 py-2 rounded-xl bg-red-700 text-white text-xs font-bold hover:bg-red-800 cursor-pointer disabled:opacity-50"
+              >
+                {loading ? "Đang xóa..." : "Xác nhận Xóa kỳ"}
               </button>
             </div>
           </form>

@@ -20,6 +20,7 @@ import type {
 } from "@/types/domain";
 import {
   AssessmentModals,
+  type EditCycleFormState,
   type NewCycleFormState,
 } from "./assessments/AssessmentModals";
 import { CalibrationTab } from "./assessments/CalibrationTab";
@@ -101,6 +102,18 @@ export function AssessmentsHubClient({
       initialFrameworks[0]?.id ||
       "",
   });
+
+  // Edit & Delete Cycle modals
+  const [editCycleForm, setEditCycleForm] = useState<EditCycleFormState | null>(
+    null
+  );
+  const [deleteCycleTarget, setDeleteCycleTarget] = useState<{
+    id: string;
+    code: string;
+    name: string;
+    totalAssignments: number;
+  } | null>(null);
+  const [deleteCycleReason, setDeleteCycleReason] = useState("");
 
   // Unlock modal (GOM only)
   const [showUnlockModal, setShowUnlockModal] = useState(false);
@@ -218,6 +231,135 @@ export function AssessmentsHubClient({
         type: "ok",
         text: `Đã tạo ${json.data.name} và tự động phân công ${json.data.totalAssignments} phiếu đánh giá.`,
       });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUpdateCycle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editCycleForm) return;
+    setLoading(true);
+    setBannerMsg(null);
+    try {
+      const res = await fetch(`/api/assessments/cycles/${editCycleForm.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: editCycleForm.code,
+          name: editCycleForm.name,
+          periodType: editCycleForm.periodType,
+          startDate: editCycleForm.startDate,
+          endDate: editCycleForm.endDate,
+          selfReviewDeadline: editCycleForm.selfReviewDeadline || null,
+          managerReviewDeadline: editCycleForm.managerReviewDeadline || null,
+        }),
+      });
+      const json = (await res.json()) as {
+        data?: AssessmentCycleView;
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        setBannerMsg({
+          type: "err",
+          text: json.error || "Không thể cập nhật kỳ đánh giá.",
+        });
+        return;
+      }
+      setCycles((prev) =>
+        prev.map((c) => (c.id === json.data!.id ? json.data! : c))
+      );
+      setEditCycleForm(null);
+      setBannerMsg({
+        type: "ok",
+        text: `Đã cập nhật kỳ đánh giá ${json.data.code} — ${json.data.name}.`,
+      });
+      router.refresh();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteCycle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!deleteCycleTarget) return;
+    setLoading(true);
+    setBannerMsg(null);
+    try {
+      const res = await fetch(
+        `/api/assessments/cycles/${deleteCycleTarget.id}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: deleteCycleReason }),
+        }
+      );
+      const json = (await res.json()) as {
+        data?: { deletedCycleId: string; deletedCode: string; deletedAssignmentsCount: number };
+        error?: string;
+      };
+      if (!res.ok) {
+        setBannerMsg({
+          type: "err",
+          text: json.error || "Không thể xóa kỳ đánh giá.",
+        });
+        return;
+      }
+      const remaining = cycles.filter((c) => c.id !== deleteCycleTarget.id);
+      setCycles(remaining);
+      setDeleteCycleTarget(null);
+      setDeleteCycleReason("");
+      if (remaining[0]) {
+        setSelectedCycleId(remaining[0].id);
+        await refreshCycleData(remaining[0].id);
+      } else {
+        setSelectedCycleId("");
+        setAssignments([]);
+        setCalibration(null);
+      }
+      setBannerMsg({
+        type: "ok",
+        text: `Đã xóa kỳ đánh giá ${json.data?.deletedCode ?? deleteCycleTarget.code} (${json.data?.deletedAssignmentsCount ?? 0} phiếu).`,
+      });
+      router.refresh();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAutoAssignCycle() {
+    if (!currentCycle) return;
+    setLoading(true);
+    setBannerMsg(null);
+    try {
+      const res = await fetch(
+        `/api/assessments/cycles/${currentCycle.id}/bulk-assign`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assignAllEligible: true }),
+        }
+      );
+      const json = (await res.json()) as {
+        data?: { added: number; skipped: number };
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        setBannerMsg({
+          type: "err",
+          text: json.error || "Không thể phân công nhân sự cho kỳ đánh giá.",
+        });
+        return;
+      }
+      await refreshCycleData(currentCycle.id);
+      setBannerMsg({
+        type: "ok",
+        text:
+          json.data.added > 0
+            ? `Đã phân công tự động thêm ${json.data.added} phiếu đánh giá cho kỳ ${currentCycle.code}.`
+            : `Tất cả nhân sự đủ điều kiện đã có phiếu trong kỳ ${currentCycle.code}.`,
+      });
+      router.refresh();
     } finally {
       setLoading(false);
     }
@@ -549,7 +691,7 @@ export function AssessmentsHubClient({
         </div>
       )}
 
-      {activeTab === "cycles" && currentCycle && (
+      {activeTab === "cycles" && currentCycle ? (
         <CyclesTab
           cycles={cycles}
           currentCycle={currentCycle}
@@ -570,8 +712,39 @@ export function AssessmentsHubClient({
           onSelectCycle={(id) => void handleSelectCycle(id)}
           onTransitionStatus={(s, note) => void handleTransitionStatus(s, note)}
           onOpenUnlockModal={() => setShowUnlockModal(true)}
+          onOpenEditCycle={() =>
+            setEditCycleForm({
+              id: currentCycle.id,
+              code: currentCycle.code,
+              name: currentCycle.name,
+              periodType: currentCycle.periodType,
+              startDate: currentCycle.startDate,
+              endDate: currentCycle.endDate,
+              selfReviewDeadline: currentCycle.selfReviewDeadline || "",
+              managerReviewDeadline: currentCycle.managerReviewDeadline || "",
+            })
+          }
+          onOpenDeleteCycle={() => {
+            setDeleteCycleReason("");
+            setDeleteCycleTarget({
+              id: currentCycle.id,
+              code: currentCycle.code,
+              name: currentCycle.name,
+              totalAssignments: currentCycle.totalAssignments,
+            });
+          }}
+          onAutoAssignCycle={() => void handleAutoAssignCycle()}
         />
-      )}
+      ) : activeTab === "cycles" ? (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-10 text-center space-y-2">
+          <p className="text-sm font-bold text-[#13221d]">
+            Chưa có kỳ đánh giá năng lực nào.
+          </p>
+          <p className="text-xs text-[#54665f]">
+            Nhấn nút &ldquo;Tạo Kỳ Đánh giá mới&rdquo; ở góc phải trên để mở kỳ và tự động phân công phiếu cho nhân sự.
+          </p>
+        </div>
+      ) : null}
 
       {activeTab === "calibration" &&
         permissions.canCalibrate &&
@@ -626,6 +799,15 @@ export function AssessmentsHubClient({
         frameworks={frameworks}
         loading={loading}
         onCreateCycle={(e) => void handleCreateCycle(e)}
+        editCycleForm={editCycleForm}
+        setEditCycleForm={setEditCycleForm}
+        onCloseEditCycle={() => setEditCycleForm(null)}
+        onUpdateCycle={(e) => void handleUpdateCycle(e)}
+        deleteCycleTarget={deleteCycleTarget}
+        deleteCycleReason={deleteCycleReason}
+        setDeleteCycleReason={setDeleteCycleReason}
+        onCloseDeleteCycle={() => setDeleteCycleTarget(null)}
+        onDeleteCycle={(e) => void handleDeleteCycle(e)}
         showUnlockModal={showUnlockModal}
         onCloseUnlockModal={() => setShowUnlockModal(false)}
         unlockTarget={unlockTarget}

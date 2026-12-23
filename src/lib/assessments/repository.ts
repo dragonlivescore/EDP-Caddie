@@ -678,13 +678,27 @@ export function createCycleForUser(
     }
   }
 
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
+  const isExcludedEmployee = (emp: Employee) => {
+    const pos = posMap.get(emp.positionId);
+    const posCode = pos?.code?.toUpperCase() || "";
+    return (
+      emp.employmentStatus === "resigned" ||
+      emp.positionId === "pos-gom" ||
+      emp.positionId === "pos-master" ||
+      emp.positionId === "pos-secretary" ||
+      posCode === "GOM" ||
+      posCode === "CADDIE_MASTER" ||
+      posCode === "SECRETARY"
+    );
+  };
+  const { defaultMasterEmployeeId, defaultTrainerEmployeeId } =
+    resolveDefaultEvaluators(db, posMap);
+
   const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
-  // CD Master & GOM không có phiếu đánh giá (quản lý mức cao, đánh giá ở hệ thống khác)
+  // CD Master, GOM & Thư ký không có phiếu đánh giá
   const targetEmployees = db.employees.filter((emp) => {
-    if (emp.employmentStatus === "resigned") return false;
-    if (emp.positionId === "pos-gom" || emp.positionId === "pos-master") {
-      return false;
-    }
+    if (isExcludedEmployee(emp)) return false;
     if (
       actor.roles.includes("caddy_supervisor") &&
       !isTopMgmtOrAdmin(actor) &&
@@ -730,6 +744,8 @@ export function createCycleForUser(
         primaryLineMap,
         primaryRelMap,
         trainerLineMap,
+        defaultMasterEmployeeId,
+        defaultTrainerEmployeeId,
         initialMilestones,
         now,
       })
@@ -756,6 +772,29 @@ export function createCycleForUser(
   return listCyclesForUser(actor).find((c) => c.id === cycleId)!;
 }
 
+function resolveDefaultEvaluators(
+  db: ReturnType<typeof loadSandboxDb>,
+  posMap: Map<string, { code: string }>
+): {
+  defaultMasterEmployeeId: string | null;
+  defaultTrainerEmployeeId: string | null;
+} {
+  const masterEmp = db.employees.find((e) => {
+    if (e.employmentStatus === "resigned") return false;
+    const code = posMap.get(e.positionId)?.code?.toUpperCase() || "";
+    return code === "CADDIE_MASTER" || e.positionId === "pos-master";
+  });
+  const trainerEmp = db.employees.find((e) => {
+    if (e.employmentStatus === "resigned") return false;
+    const code = posMap.get(e.positionId)?.code?.toUpperCase() || "";
+    return code === "CADDIE_TRAINER";
+  });
+  return {
+    defaultMasterEmployeeId: masterEmp?.id ?? null,
+    defaultTrainerEmployeeId: trainerEmp?.id ?? null,
+  };
+}
+
 function buildAssignmentForEmployee(params: {
   actor: SessionUser;
   cycleId: string;
@@ -766,6 +805,8 @@ function buildAssignmentForEmployee(params: {
   primaryLineMap: Map<string, string>;
   primaryRelMap: Map<string, string>;
   trainerLineMap: Map<string, string>;
+  defaultMasterEmployeeId: string | null;
+  defaultTrainerEmployeeId: string | null;
   initialMilestones: TrainingMilestoneCode[];
   now: string;
 }): AssessmentAssignment {
@@ -779,18 +820,40 @@ function buildAssignmentForEmployee(params: {
     primaryLineMap,
     primaryRelMap,
     trainerLineMap,
+    defaultMasterEmployeeId,
+    defaultTrainerEmployeeId,
     initialMilestones,
     now,
   } = params;
   const team = emp.teamId ? teamMap.get(emp.teamId) : null;
   const applicableGroups = getApplicableGroups(fw, team?.teamType ?? null);
-  let evaluatorEmployeeId: string | null = primaryLineMap.get(emp.id) ?? "emp-cm-1";
+  const teamLeadFallback =
+    team?.leadEmployeeId && team.leadEmployeeId !== emp.id
+      ? team.leadEmployeeId
+      : null;
+  const masterFallback =
+    defaultMasterEmployeeId && defaultMasterEmployeeId !== emp.id
+      ? defaultMasterEmployeeId
+      : null;
+  const trainerFallback =
+    defaultTrainerEmployeeId && defaultTrainerEmployeeId !== emp.id
+      ? defaultTrainerEmployeeId
+      : null;
+
+  let evaluatorEmployeeId: string | null =
+    primaryLineMap.get(emp.id) ?? teamLeadFallback ?? masterFallback;
   let evaluatorRoleType: AssessmentAssignment["evaluatorRoleType"] = "direct_supervisor";
   if (cycleType === "new_caddie_onboarding") {
     evaluatorEmployeeId =
-      trainerLineMap.get(emp.id) ?? primaryLineMap.get(emp.id) ?? "emp-tr-1";
+      trainerLineMap.get(emp.id) ??
+      primaryLineMap.get(emp.id) ??
+      trainerFallback ??
+      teamLeadFallback ??
+      masterFallback;
   } else if (primaryRelMap.get(emp.id) === "caddie_master") {
-    evaluatorEmployeeId = "emp-cm-1";
+    evaluatorEmployeeId = masterFallback ?? primaryLineMap.get(emp.id) ?? null;
+    evaluatorRoleType = "caddie_master";
+  } else if (evaluatorEmployeeId && evaluatorEmployeeId === masterFallback && !teamLeadFallback) {
     evaluatorRoleType = "caddie_master";
   }
 
@@ -900,8 +963,20 @@ export function bulkAssignEmployeesToCycleForUser(
     cycle.cycleType === "new_caddie_onboarding"
       ? ["M1_ORIENTATION"]
       : ["M1_ORIENTATION", "M2_GOLF_BASICS", "M3_CART_SAFETY", "M4_FIELD_PRACTICE"];
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
+  const { defaultMasterEmployeeId, defaultTrainerEmployeeId } =
+    resolveDefaultEvaluators(db, posMap);
   const now = new Date().toISOString();
-  const uniqueIds = Array.from(new Set(employeeIds.filter(Boolean)));
+  const uniqueIds =
+    employeeIds.length > 0
+      ? Array.from(new Set(employeeIds.filter(Boolean)))
+      : db.employees
+          .filter((e) =>
+            cycle.cycleType === "new_caddie_onboarding"
+              ? e.employmentStatus === "probation"
+              : e.employmentStatus !== "resigned"
+          )
+          .map((e) => e.id);
 
   let added = 0;
   let skipped = 0;
@@ -909,14 +984,17 @@ export function bulkAssignEmployeesToCycleForUser(
 
   for (const empId of uniqueIds) {
     const emp = db.employees.find((e) => e.id === empId);
-    const pos = emp ? db.positions.find((p) => p.id === emp.positionId) : null;
+    const pos = emp ? posMap.get(emp.positionId) ?? null : null;
+    const posCode = pos?.code?.toUpperCase() || "";
     if (
       !emp ||
       emp.employmentStatus === "resigned" ||
       emp.positionId === "pos-gom" ||
       emp.positionId === "pos-master" ||
       emp.positionId === "pos-secretary" ||
-      pos?.code === "SECRETARY" ||
+      posCode === "GOM" ||
+      posCode === "CADDIE_MASTER" ||
+      posCode === "SECRETARY" ||
       existingEmployeeIds.has(empId)
     ) {
       skipped += 1;
@@ -943,6 +1021,8 @@ export function bulkAssignEmployeesToCycleForUser(
         primaryLineMap,
         primaryRelMap,
         trainerLineMap,
+        defaultMasterEmployeeId,
+        defaultTrainerEmployeeId,
         initialMilestones,
         now,
       })
@@ -1131,6 +1211,180 @@ export function updateCycleStatusForUser(
   });
 
   return listCyclesForUser(actor).find((c) => c.id === cycle.id)!;
+}
+
+export function updateCycleDetailsForUser(
+  actor: SessionUser,
+  cycleId: string,
+  input: {
+    code?: string;
+    name?: string;
+    periodType?: AssessmentPeriodType;
+    startDate?: string;
+    endDate?: string;
+    selfReviewDeadline?: string | null;
+    managerReviewDeadline?: string | null;
+  }
+): AssessmentCycleView {
+  const db = loadSandboxDb();
+  const cycle = db.assessmentCycles.find((c) => c.id === cycleId);
+  if (!cycle) throw new Error("NOT_FOUND");
+
+  if (cycle.cycleType === "new_caddie_onboarding") {
+    if (!canManageNewCaddieAssessments(actor)) {
+      throw new Error("FORBIDDEN");
+    }
+  } else if (!canManageAssessmentCycles(actor)) {
+    throw new Error("FORBIDDEN");
+  }
+
+  if (cycle.status === "locked") {
+    throw new AssessmentValidationError(
+      "Kỳ đánh giá đã khóa. Vui lòng mở khóa kỳ trước khi chỉnh sửa thông tin."
+    );
+  }
+
+  const nextCode =
+    input.code !== undefined ? input.code.trim().toUpperCase() : cycle.code;
+  const nextName = input.name !== undefined ? input.name.trim() : cycle.name;
+  const nextStart = input.startDate ?? cycle.startDate;
+  const nextEnd = input.endDate ?? cycle.endDate;
+
+  if (!nextCode || !nextName) {
+    throw new AssessmentValidationError("Mã kỳ và tên kỳ đánh giá không được để trống.");
+  }
+  if (nextEnd < nextStart) {
+    throw new AssessmentValidationError(
+      "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu."
+    );
+  }
+  if (
+    db.assessmentCycles.some(
+      (c) => c.id !== cycle.id && c.code.toUpperCase() === nextCode
+    )
+  ) {
+    throw new AssessmentValidationError(`Mã kỳ đánh giá "${nextCode}" đã tồn tại.`);
+  }
+
+  const oldSnapshot = clone({
+    code: cycle.code,
+    name: cycle.name,
+    periodType: cycle.periodType,
+    startDate: cycle.startDate,
+    endDate: cycle.endDate,
+    selfReviewDeadline: cycle.selfReviewDeadline,
+    managerReviewDeadline: cycle.managerReviewDeadline,
+  });
+
+  const now = new Date().toISOString();
+  cycle.code = nextCode;
+  cycle.name = nextName;
+  if (input.periodType) cycle.periodType = input.periodType;
+  cycle.startDate = nextStart;
+  cycle.endDate = nextEnd;
+  if (input.selfReviewDeadline !== undefined) {
+    cycle.selfReviewDeadline = input.selfReviewDeadline || null;
+  }
+  if (input.managerReviewDeadline !== undefined) {
+    cycle.managerReviewDeadline = input.managerReviewDeadline || null;
+  }
+  cycle.updatedAt = now;
+
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "UPDATE_ASSESSMENT_CYCLE",
+    entityType: "assessment_cycle",
+    entityId: cycle.id,
+    oldData: oldSnapshot,
+    newData: {
+      code: cycle.code,
+      name: cycle.name,
+      periodType: cycle.periodType,
+      startDate: cycle.startDate,
+      endDate: cycle.endDate,
+      selfReviewDeadline: cycle.selfReviewDeadline,
+      managerReviewDeadline: cycle.managerReviewDeadline,
+    },
+  });
+
+  return listCyclesForUser(actor).find((c) => c.id === cycle.id)!;
+}
+
+export function deleteCycleForUser(
+  actor: SessionUser,
+  cycleId: string,
+  reason?: string
+): { deletedCycleId: string; deletedCode: string; deletedAssignmentsCount: number } {
+  const db = loadSandboxDb();
+  const cycleIdx = db.assessmentCycles.findIndex((c) => c.id === cycleId);
+  if (cycleIdx < 0) throw new Error("NOT_FOUND");
+  const cycle = db.assessmentCycles[cycleIdx];
+
+  if (cycle.cycleType === "new_caddie_onboarding") {
+    if (!canManageNewCaddieAssessments(actor)) {
+      throw new Error("FORBIDDEN");
+    }
+  } else if (!canManageAssessmentCycles(actor)) {
+    throw new Error("FORBIDDEN");
+  }
+
+  if (cycle.status === "locked") {
+    throw new AssessmentValidationError(
+      "Không thể xóa kỳ đánh giá đã khóa. Vui lòng mở khóa kỳ trước nếu thực sự cần xóa."
+    );
+  }
+
+  const removedAssignmentIds = new Set(
+    db.assessmentAssignments
+      .filter((a) => a.cycleId === cycleId)
+      .map((a) => a.id)
+  );
+
+  db.assessmentCycles.splice(cycleIdx, 1);
+  db.assessmentAssignments = db.assessmentAssignments.filter(
+    (a) => a.cycleId !== cycleId
+  );
+  db.assessmentResponses = db.assessmentResponses.filter(
+    (r) => !removedAssignmentIds.has(r.assignmentId)
+  );
+  db.assessmentEvidence = db.assessmentEvidence.filter(
+    (ev) => !removedAssignmentIds.has(ev.assignmentId)
+  );
+  db.calibrationRecords = db.calibrationRecords.filter(
+    (cal) => !removedAssignmentIds.has(cal.assignmentId)
+  );
+  db.assessmentApprovals = db.assessmentApprovals.filter(
+    (ap) => ap.cycleId !== cycleId
+  );
+  db.assessmentAppeals = db.assessmentAppeals.filter(
+    (ap) => !removedAssignmentIds.has(ap.assignmentId)
+  );
+  db.cycleUnlockLogs = db.cycleUnlockLogs.filter((u) => u.cycleId !== cycleId);
+
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "DELETE_ASSESSMENT_CYCLE",
+    entityType: "assessment_cycle",
+    entityId: cycle.id,
+    oldData: {
+      code: cycle.code,
+      name: cycle.name,
+      status: cycle.status,
+      assignmentsCount: removedAssignmentIds.size,
+    },
+    newData: null,
+    reason: reason?.trim() || `Xóa kỳ đánh giá ${cycle.code}`,
+  });
+
+  return {
+    deletedCycleId: cycle.id,
+    deletedCode: cycle.code,
+    deletedAssignmentsCount: removedAssignmentIds.size,
+  };
 }
 
 export function unlockCycleForUser(

@@ -18,6 +18,24 @@ const UpdateCycleStatusSchema = z.object({
   note: z.string().max(500).optional(),
 });
 
+const UpdateCycleDetailsSchema = z.object({
+  code: z.string().trim().min(2, "Mã kỳ tối thiểu 2 ký tự").max(60).optional(),
+  name: z.string().trim().min(3, "Tên kỳ tối thiểu 3 ký tự").max(200).optional(),
+  periodType: z.enum(["quarterly", "semi_annual", "annual"]).optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu không hợp lệ").optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc không hợp lệ").optional(),
+  selfReviewDeadline: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Hạn tự đánh giá không hợp lệ")
+    .nullable()
+    .optional(),
+  managerReviewDeadline: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Hạn quản lý chấm không hợp lệ")
+    .nullable()
+    .optional(),
+});
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -70,6 +88,61 @@ export async function PATCH(
       parsed.data.note
     );
     return NextResponse.json({ data: updated });
+  } catch (err) {
+    return handleAssessmentApiError(err);
+  }
+}
+
+export async function PUT(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
+  try {
+    const { id } = await context.params;
+    const body = await request.json();
+    const parsed = UpdateCycleDetailsSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Thông tin kỳ đánh giá không hợp lệ" },
+        { status: 400 }
+      );
+    }
+    const updated = await getAssessmentRepository().updateCycleDetailsForUser(
+      session,
+      id,
+      parsed.data
+    );
+    return NextResponse.json({ data: updated });
+  } catch (err) {
+    return handleAssessmentApiError(err);
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
+  try {
+    const { id } = await context.params;
+    let reason: string | undefined;
+    try {
+      const body = (await request.json()) as { reason?: string };
+      if (typeof body?.reason === "string") reason = body.reason;
+    } catch {
+      // Body là tùy chọn khi DELETE
+    }
+    const deleted = await getAssessmentRepository().deleteCycleForUser(
+      session,
+      id,
+      reason
+    );
+    return NextResponse.json({ data: deleted });
   } catch (err) {
     return handleAssessmentApiError(err);
   }

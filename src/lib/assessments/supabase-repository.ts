@@ -5,6 +5,7 @@ import {
   calibrateAssignmentForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
+  deleteCycleForUser,
   getActiveCycleDashboardSnippet,
   getAssignmentDetailForUser,
   getCalibrationOverviewForUser,
@@ -17,6 +18,7 @@ import {
   saveAssignmentEvaluationForUser,
   unlockCycleForUser,
   updateAssignmentMilestonesForUser,
+  updateCycleDetailsForUser,
   updateCycleStatusForUser,
   updateFrameworkForUser,
 } from "./repository";
@@ -324,11 +326,19 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       "assessment_cycles",
       newCycles.map(assessmentCycleToRow)
     );
-    await insertRows(
-      client,
-      "assessment_assignments",
-      newAssignments.map(assessmentAssignmentToRow)
-    );
+    try {
+      await insertRows(
+        client,
+        "assessment_assignments",
+        newAssignments.map(assessmentAssignmentToRow)
+      );
+    } catch (asgErr) {
+      // Tránh để lại kỳ đánh giá rỗng 0 phiếu nếu lỗi khi tạo phiếu phân công
+      for (const c of newCycles) {
+        await client.from("assessment_cycles").delete().eq("id", c.id);
+      }
+      throw asgErr;
+    }
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     return view;
   }
@@ -454,6 +464,80 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     await insertRows(client, "idp_goals", newGoals.map(idpGoalToRow));
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     return view;
+  }
+
+  async updateCycleDetailsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      code?: string;
+      name?: string;
+      periodType?: AssessmentPeriodType;
+      startDate?: string;
+      endDate?: string;
+      selfReviewDeadline?: string | null;
+      managerReviewDeadline?: string | null;
+    }
+  ): Promise<AssessmentCycleView> {
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const view = runWithDbSnapshot(snapshot, () =>
+      updateCycleDetailsForUser(actor, cycleId, input)
+    );
+
+    const cycle = snapshot.assessmentCycles.find((c) => c.id === cycleId);
+    if (cycle) {
+      await updateRowById(client, "assessment_cycles", cycle.id, {
+        code: cycle.code,
+        name: cycle.name,
+        period_type: cycle.periodType,
+        start_date: cycle.startDate,
+        end_date: cycle.endDate,
+        self_review_deadline: cycle.selfReviewDeadline,
+        manager_review_deadline: cycle.managerReviewDeadline,
+        updated_at: cycle.updatedAt,
+      });
+    }
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return view;
+  }
+
+  async deleteCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    reason?: string
+  ): Promise<{
+    deletedCycleId: string;
+    deletedCode: string;
+    deletedAssignmentsCount: number;
+  }> {
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      deleteCycleForUser(actor, cycleId, reason)
+    );
+
+    const { error: delErr } = await client
+      .from("assessment_cycles")
+      .delete()
+      .eq("id", cycleId);
+    if (delErr) {
+      throw new Error(`Không thể xóa kỳ đánh giá: ${delErr.message}`);
+    }
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return result;
   }
 
   async unlockCycleForUser(

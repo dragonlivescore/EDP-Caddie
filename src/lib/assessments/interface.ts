@@ -83,6 +83,30 @@ export interface AssessmentRepository {
     note?: string
   ): Promise<AssessmentCycleView>;
 
+  updateCycleDetailsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      code?: string;
+      name?: string;
+      periodType?: AssessmentPeriodType;
+      startDate?: string;
+      endDate?: string;
+      selfReviewDeadline?: string | null;
+      managerReviewDeadline?: string | null;
+    }
+  ): Promise<AssessmentCycleView>;
+
+  deleteCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    reason?: string
+  ): Promise<{
+    deletedCycleId: string;
+    deletedCode: string;
+    deletedAssignmentsCount: number;
+  }>;
+
   unlockCycleForUser(
     actor: SessionUser,
     cycleId: string,

@@ -2,11 +2,15 @@
 
 import Link from "next/link";
 import {
+  ArrowLeft,
   CheckCircle2,
   FileCheck2,
   Lock,
   LockOpen,
+  Pencil,
   Search,
+  Trash2,
+  UserPlus,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
@@ -44,6 +48,9 @@ export function CyclesTab({
   onSelectCycle,
   onTransitionStatus,
   onOpenUnlockModal,
+  onOpenEditCycle,
+  onOpenDeleteCycle,
+  onAutoAssignCycle,
 }: {
   cycles: AssessmentCycleView[];
   currentCycle: AssessmentCycleView;
@@ -62,6 +69,7 @@ export function CyclesTab({
   setSortBy: (v: "cd" | "stars_desc" | "stars_asc") => void;
   permissions: {
     canManageCycles: boolean;
+    canManageNewCaddie?: boolean;
     canApproveFinal: boolean;
     canUnlock: boolean;
     canViewTotalScore: boolean;
@@ -69,8 +77,16 @@ export function CyclesTab({
   onSelectCycle: (cycleId: string) => void;
   onTransitionStatus: (nextStatus: AssessmentCycleStatus, note?: string) => void;
   onOpenUnlockModal: () => void;
+  onOpenEditCycle: () => void;
+  onOpenDeleteCycle: () => void;
+  onAutoAssignCycle: () => void;
 }) {
   const activeStepIdx = getActiveStepIndex(currentCycle.status);
+  const canEditThisCycle =
+    currentCycle.status !== "locked" &&
+    (permissions.canManageCycles ||
+      (currentCycle.cycleType === "new_caddie_onboarding" &&
+        Boolean(permissions.canManageNewCaddie)));
 
   return (
     <div className="space-y-4">
@@ -104,6 +120,47 @@ export function CyclesTab({
               >
                 {CYCLE_STATUS_META[currentCycle.status].label}
               </span>
+              {canEditThisCycle && (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={onOpenEditCycle}
+                    title="Chỉnh sửa thông tin kỳ đánh giá"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#d6ddd5] bg-white text-[11px] font-semibold text-[#13221d] hover:bg-[#f7f8f5] cursor-pointer disabled:opacity-50"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-[#0f4c3a]" />
+                    Sửa kỳ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={onAutoAssignCycle}
+                    title="Tự động tạo phiếu đánh giá cho các nhân sự đủ điều kiện chưa có phiếu"
+                    className={cn(
+                      "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-50",
+                      currentCycle.totalAssignments === 0
+                        ? "bg-amber-50 border-amber-300 text-amber-950 hover:bg-amber-100"
+                        : "bg-white border-[#d6ddd5] text-[#13221d] hover:bg-[#f7f8f5]"
+                    )}
+                  >
+                    <UserPlus className="w-3.5 h-3.5 text-[#0f4c3a]" />
+                    {currentCycle.totalAssignments === 0
+                      ? "Phân công nhân sự ngay"
+                      : "Bổ sung nhân sự"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={onOpenDeleteCycle}
+                    title="Xóa kỳ đánh giá này"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-white text-[11px] font-semibold text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa kỳ
+                  </button>
+                </div>
+              )}
             </div>
             <p className="text-xs text-[#54665f]">
               Giai đoạn: <strong>{formatDateVi(currentCycle.startDate)}</strong>{" "}
@@ -113,40 +170,117 @@ export function CyclesTab({
             </p>
           </div>
 
-          {/* Cycle Governance Actions */}
+          {/* Cycle Governance Actions (Tiến bước & Lùi về bước trước) */}
           <div className="flex flex-wrap items-center gap-2">
             {permissions.canManageCycles &&
-              ["draft", "open", "self_review"].includes(currentCycle.status) && (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => onTransitionStatus("manager_review")}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
-                >
-                  Chuyển sang Quản lý chấm
-                </button>
+              ["draft", "open"].includes(currentCycle.status) && (
+                <>
+                  {currentCycle.status === "open" && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        onTransitionStatus(
+                          "draft",
+                          "Lùi kỳ đánh giá về Bản nháp (Bước 1)."
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Lùi về Nháp
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onTransitionStatus("self_review")}
+                    className="px-3.5 py-2 rounded-xl bg-sky-700 text-white text-xs font-bold hover:bg-sky-800 cursor-pointer disabled:opacity-50"
+                  >
+                    Mở Tự đánh giá (Bước 3)
+                  </button>
+                </>
+              )}
+            {permissions.canManageCycles &&
+              currentCycle.status === "self_review" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      onTransitionStatus(
+                        "open",
+                        "Lùi về bước Đã mở kỳ / Gán tuyến (Bước 2)."
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer disabled:opacity-50"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Lùi về Bước 2
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onTransitionStatus("manager_review")}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                  >
+                    Chuyển sang Quản lý chấm
+                  </button>
+                </>
               )}
             {permissions.canManageCycles &&
               currentCycle.status === "manager_review" && (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => onTransitionStatus("calibration")}
-                  className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer disabled:opacity-50"
-                >
-                  Mở Hiệu chỉnh (Calibration)
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      onTransitionStatus(
+                        "self_review",
+                        "Lùi kỳ đánh giá về bước Tự đánh giá (Bước 3)."
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer disabled:opacity-50"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Lùi về Tự đánh giá
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onTransitionStatus("calibration")}
+                    className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer disabled:opacity-50"
+                  >
+                    Mở Hiệu chỉnh (Calibration)
+                  </button>
+                </>
               )}
             {permissions.canManageCycles &&
               currentCycle.status === "calibration" && (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => onTransitionStatus("pending_gom_approval")}
-                  className="px-3.5 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer disabled:opacity-50"
-                >
-                  Trình CD Master / GOM Phê duyệt (Bước 8)
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      onTransitionStatus(
+                        "manager_review",
+                        "Lùi kỳ đánh giá về bước Quản lý chấm (Bước 4–6)."
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer disabled:opacity-50"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Lùi về Quản lý chấm
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onTransitionStatus("pending_gom_approval")}
+                    className="px-3.5 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer disabled:opacity-50"
+                  >
+                    Trình CD Master / GOM Phê duyệt (Bước 8)
+                  </button>
+                </>
               )}
             {permissions.canApproveFinal &&
               ["calibration", "pending_gom_approval"].includes(
@@ -163,9 +297,10 @@ export function CyclesTab({
                           "CD Master / GOM yêu cầu rà soát lại mặt bằng điểm."
                         )
                       }
-                      className="px-3 py-2 rounded-xl border border-[#d6ddd5] text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer disabled:opacity-50"
                     >
-                      Trả lại Calibration
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Lùi về Hiệu chỉnh
                     </button>
                   )}
                   <button
@@ -181,15 +316,33 @@ export function CyclesTab({
               )}
             {(permissions.canApproveFinal || permissions.canManageCycles) &&
               currentCycle.status === "published" && (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => onTransitionStatus("locked")}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer disabled:opacity-50"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  Khóa kỳ (Bước 11)
-                </button>
+                <>
+                  {permissions.canApproveFinal && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() =>
+                        onTransitionStatus(
+                          "calibration",
+                          "Lùi kỳ đánh giá đã công bố về bước Hiệu chỉnh (Calibration)."
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs font-semibold text-[#13221d] hover:bg-stone-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Lùi về Hiệu chỉnh
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onTransitionStatus("locked")}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Khóa kỳ (Bước 11)
+                  </button>
+                </>
               )}
             {permissions.canUnlock && currentCycle.status === "locked" && (
               <button

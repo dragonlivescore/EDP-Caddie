@@ -5,6 +5,7 @@ import {
   calibrateAssignmentForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
+  deleteCycleForUser,
   getActiveCycleDashboardSnippet,
   getAssignmentDetailForUser,
   getCalibrationOverviewForUser,
@@ -17,6 +18,7 @@ import {
   saveAssignmentEvaluationForUser,
   unlockCycleForUser,
   updateAssignmentMilestonesForUser,
+  updateCycleDetailsForUser,
   updateCycleStatusForUser,
   updateFrameworkForUser,
 } from "./repository";
@@ -119,6 +121,34 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
     note?: string
   ): Promise<AssessmentCycleView> {
     return updateCycleStatusForUser(actor, cycleId, nextStatus, note);
+  }
+
+  async updateCycleDetailsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      code?: string;
+      name?: string;
+      periodType?: AssessmentPeriodType;
+      startDate?: string;
+      endDate?: string;
+      selfReviewDeadline?: string | null;
+      managerReviewDeadline?: string | null;
+    }
+  ): Promise<AssessmentCycleView> {
+    return updateCycleDetailsForUser(actor, cycleId, input);
+  }
+
+  async deleteCycleForUser(
+    actor: SessionUser,
+    cycleId: string,
+    reason?: string
+  ): Promise<{
+    deletedCycleId: string;
+    deletedCode: string;
+    deletedAssignmentsCount: number;
+  }> {
+    return deleteCycleForUser(actor, cycleId, reason);
   }
 
   async unlockCycleForUser(
