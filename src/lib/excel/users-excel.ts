@@ -223,7 +223,7 @@ export function buildUsersImportTemplateWorkbook(teams: Team[]): Buffer {
   const sheet1Rows = [
     [...USERS_TEMPLATE_HEADERS],
     [
-      "caddie999@edpcaddie.vn",
+      "cd999@dgl.vn",
       "Nguyễn Văn Mẫu",
       "NV999",
       "999",
@@ -233,7 +233,7 @@ export function buildUsersImportTemplateWorkbook(teams: Team[]): Buffer {
       "",
     ],
     [
-      "totruong.mau@edpcaddie.vn",
+      "totruong.mau@dgl.vn",
       "Trần Thị Tổ Trưởng Mẫu",
       "",
       "",

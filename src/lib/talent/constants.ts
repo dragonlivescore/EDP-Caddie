@@ -204,7 +204,7 @@ export const CAREER_PATH_LADDER: CareerLadderStepDef[] = [
   {
     stepOrder: 7,
     positionCode: "CADDIE_MASTER",
-    label: "Caddie Master (Trần lộ trình)",
+    label: "Caddie Master",
     minScore: 4.4,
     minTenureMonths: 48,
     maxPenaltyDays6m: 0,

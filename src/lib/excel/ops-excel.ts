@@ -23,6 +23,8 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     "Số lần xin nghỉ",
     "Số lần xin đổi ca",
     "Hỗ trợ đổi ca",
+    "Bị khách đòi đổi CD",
+    "Xin đổi CD (phục vụ khách)",
     "Lưu ý / Cảnh báo",
   ];
 
@@ -36,12 +38,14 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     c.leaveCount,
     c.shiftSwapCount,
     c.swapSupportCount,
+    c.guestRequestedChangeCount,
+    c.selfRequestedChangeCount,
     c.alerts.join("; "),
   ]);
 
   const sheetSummary = XLSX.utils.aoa_to_sheet([
     [
-      `THỐNG KÊ PHẠT, XIN NGHỈ, XIN ĐỔI CA (${formatDateVi(stats.fromDate)} → ${formatDateVi(stats.toDate)})`,
+      `THỐNG KÊ PHẠT, XIN NGHỈ, ĐỔI CA & ĐỔI CD (${formatDateVi(stats.fromDate)} → ${formatDateVi(stats.toDate)})`,
     ],
     [],
     summaryHeader,
@@ -57,6 +61,8 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     { wch: 16 },
     { wch: 18 },
     { wch: 16 },
+    { wch: 20 },
+    { wch: 24 },
     { wch: 30 },
   ];
   XLSX.utils.book_append_sheet(wb, sheetSummary, "TongHop_TheoCD");
@@ -134,7 +140,13 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
       m.employeeName,
       m.teamName ?? "",
       formatDateVi(m.markDate),
-      m.markType === "leave" ? "Xin nghỉ" : "Xin đổi ca",
+      m.markType === "leave"
+        ? "Xin nghỉ"
+        : m.markType === "shift_swap"
+          ? "Xin đổi ca"
+          : m.markType === "caddie_change_guest"
+            ? "Bị khách đòi đổi CD"
+            : "Xin đổi CD (phục vụ khách)",
       m.swapPartnerCdCode
         ? `[${m.swapPartnerCdCode}] ${m.swapPartnerName || ""}`
         : "",

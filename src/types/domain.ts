@@ -225,7 +225,11 @@ export interface SessionUser {
 // =============================================================================
 // Phase 2: Phạt (Vi phạm theo số ngày), Đánh dấu Xin nghỉ & Xin đổi ca
 // =============================================================================
-export type AttendanceMarkType = "leave" | "shift_swap";
+export type AttendanceMarkType =
+  | "leave"
+  | "shift_swap"
+  | "caddie_change_guest"
+  | "caddie_change_self";
 export type PenaltyMode = "days" | "custom";
 export type PenaltyStatus =
   | "pending"
@@ -274,7 +278,7 @@ export interface AttendanceMark {
   id: string;
   employeeId: string;
   cdCodeSnapshot: string | null;
-  markType: AttendanceMarkType; // "leave" (Xin nghỉ) | "shift_swap" (Xin đổi ca)
+  markType: AttendanceMarkType; // "leave" | "shift_swap" | "caddie_change_guest" | "caddie_change_self"
   markDate: string; // YYYY-MM-DD
   /** Tùy chọn khi shift_swap: CD đổi cùng (thống kê riêng là "Hỗ trợ đổi ca") */
   swapPartnerEmployeeId: string | null;
@@ -430,6 +434,9 @@ export interface OpsCaddieSummary {
   leaveCount: number;
   shiftSwapCount: number;
   swapSupportCount: number;
+  guestRequestedChangeCount: number;
+  selfRequestedChangeCount: number;
+  caddieChangeCount: number;
   alerts: string[];
   hasAlert: boolean;
 }
@@ -444,6 +451,9 @@ export interface OpsTeamBreakdown {
   leaveCount: number;
   shiftSwapCount: number;
   swapSupportCount: number;
+  guestRequestedChangeCount: number;
+  selfRequestedChangeCount: number;
+  caddieChangeCount: number;
   alertCaddieCount: number;
 }
 
@@ -454,6 +464,9 @@ export interface OpsMonthlyTrendPoint {
   totalPenaltyDays: number;
   leaveCount: number;
   shiftSwapCount: number;
+  guestRequestedChangeCount: number;
+  selfRequestedChangeCount: number;
+  caddieChangeCount: number;
 }
 
 export interface OpsStatisticsResult {
@@ -469,6 +482,9 @@ export interface OpsStatisticsResult {
     leaveCount: number;
     shiftSwapCount: number;
     swapSupportCount: number;
+    guestRequestedChangeCount: number;
+    selfRequestedChangeCount: number;
+    caddieChangeCount: number;
   };
   byCaddie: OpsCaddieSummary[];
   byTeam: OpsTeamBreakdown[];
@@ -483,6 +499,9 @@ export interface EmployeeOpsQuickSnapshot {
   leaveCount: number;
   shiftSwapCount: number;
   swapSupportCount: number;
+  guestRequestedChangeCount?: number;
+  selfRequestedChangeCount?: number;
+  caddieChangeCount?: number;
   hasAlert: boolean;
 }
 
@@ -683,6 +702,9 @@ export interface OpsReferenceSnapshot {
   leaveCount: number;
   shiftSwapCount: number;
   swapSupportCount: number;
+  guestRequestedChangeCount?: number;
+  selfRequestedChangeCount?: number;
+  caddieChangeCount?: number;
   hasAlert: boolean;
   alerts: string[];
   recentPenalties: Array<{

@@ -42,7 +42,7 @@ export default async function AdminLayout({
       ? [
           {
             href: "/admin/ops",
-            label: "Phạt · Nghỉ · Đổi ca",
+            label: "Phạt · Nghỉ · Đổi ca/CD",
             shortLabel: "Phạt/Nghỉ",
             iconKey: "ops" as const,
           },

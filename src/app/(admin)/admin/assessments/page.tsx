@@ -15,6 +15,7 @@ import {
   ROLE_META,
 } from "@/lib/rbac/permissions";
 import { AssessmentsHubClient } from "@/components/admin/AssessmentsHubClient";
+import { SelfAssessmentBanner } from "@/components/portal/SelfAssessmentBanner";
 
 export const dynamic = "force-dynamic";
 
@@ -42,10 +43,13 @@ export default async function AdminAssessmentsPage() {
   }
   const assessmentRepo = getAssessmentRepository();
   const dataRepo = getDataRepository();
-  const [cycles, frameworks, { teams }] = await Promise.all([
+  const [cycles, frameworks, { teams }, myAssessments] = await Promise.all([
     assessmentRepo.listCyclesForUser(session),
     assessmentRepo.listFrameworksForUser(session),
     dataRepo.getOrgMetadata(),
+    session.employeeId
+      ? assessmentRepo.listMyAssessmentsForUser(session)
+      : Promise.resolve([]),
   ]);
   const selectedCycleId = cycles[0]?.id || "";
   const canCalibrate = canCalibrateAssessments(session);
@@ -71,6 +75,10 @@ export default async function AdminAssessmentsPage() {
           Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự động liên kết dữ liệu Phạt &amp; Nghỉ/Đổi ca vào nhóm Ý thức &amp; Kỷ luật.
         </p>
       </div>
+
+      {myAssessments.length > 0 && (
+        <SelfAssessmentBanner items={myAssessments} />
+      )}
 
       <AssessmentsHubClient
         initialCycles={cycles}

@@ -58,17 +58,17 @@ export function EvaluateOpsReferenceCard({ ops }: { ops: OpsReferenceSnapshot })
           )}
         </div>
 
-        {/* Secondary: Leave & Shift Swap */}
+        {/* Secondary: Leave, Shift Swap & Caddie Change */}
         <div className="rounded-xl bg-[#f7f8f5] border border-[#e3e8e2] p-3 space-y-2">
           <div className="flex items-center justify-between">
             <p className="font-bold text-[#13221d]">
-              Xin nghỉ &amp; Đổi ca (Tiêu chí phụ)
+              Xin nghỉ · Đổi ca · Đổi CD (Tiêu chí phụ)
             </p>
             <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-[#d6ddd5] text-[#54665f]">
               Chỉ tham khảo phụ
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             <div className="rounded-lg bg-white border border-[#e3e8e2] p-2">
               <p className="text-[10px] text-[#54665f]">Xin nghỉ</p>
               <p className="font-bold font-mono text-[#13221d] mt-0.5">
@@ -85,6 +85,18 @@ export function EvaluateOpsReferenceCard({ ops }: { ops: OpsReferenceSnapshot })
               <p className="text-[10px] text-emerald-900">Hỗ trợ ca</p>
               <p className="font-bold font-mono text-emerald-900 mt-0.5">
                 {ops.swapSupportCount} lần
+              </p>
+            </div>
+            <div className="rounded-lg bg-rose-50/70 border border-rose-200 p-2">
+              <p className="text-[10px] text-rose-900">Khách đòi đổi</p>
+              <p className="font-bold font-mono text-rose-900 mt-0.5">
+                {ops.guestRequestedChangeCount ?? 0} lượt
+              </p>
+            </div>
+            <div className="rounded-lg bg-violet-50/70 border border-violet-200 p-2">
+              <p className="text-[10px] text-violet-900">Xin đổi CD</p>
+              <p className="font-bold font-mono text-violet-900 mt-0.5">
+                {ops.selfRequestedChangeCount ?? 0} lượt
               </p>
             </div>
           </div>

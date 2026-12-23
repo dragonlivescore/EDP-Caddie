@@ -6,6 +6,7 @@ import {
   CalendarOff,
   Gavel,
   Handshake,
+  Repeat2,
 } from "lucide-react";
 import { cn, formatDateVi, formatMonthLabelVi, formatPenaltyDays } from "@/lib/utils";
 import type { OpsStatisticsResult } from "@/types/domain";
@@ -35,7 +36,7 @@ export function OpsKpiAndCharts({
       {/* KPI SUMMARY CARDS */}
       <div
         className={cn(
-          "grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 transition",
+          "grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 transition",
           loading && "opacity-60"
         )}
       >
@@ -88,7 +89,23 @@ export function OpsKpiAndCharts({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 shadow-xs">
+        <div className="bg-white rounded-2xl border border-violet-200/80 p-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-[#54665f]">Đổi CD phục vụ</p>
+            <Repeat2 className="w-4 h-4 text-violet-700" />
+          </div>
+          <p className="text-2xl sm:text-3xl font-bold font-mono text-violet-800 mt-1">
+            {stats.totals.caddieChangeCount}
+            <span className="text-xs font-sans font-normal text-[#54665f] ml-1">
+              lượt
+            </span>
+          </p>
+          <p className="text-[11px] text-[#54665f] mt-1">
+            Khách đòi đổi: <strong className="text-rose-700">{stats.totals.guestRequestedChangeCount}</strong> · Xin đổi: <strong className="text-violet-800">{stats.totals.selfRequestedChangeCount}</strong>
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 shadow-xs col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-[#54665f]">Cảnh báo lưu ý</p>
             <AlertTriangle className="w-4 h-4 text-amber-600" />
@@ -158,6 +175,10 @@ export function OpsKpiAndCharts({
                     Nghỉ: <strong>{t.leaveCount}</strong> · Đổi ca:{" "}
                     <strong>{t.shiftSwapCount}</strong>
                   </p>
+                  <p className="text-violet-800">
+                    Đổi CD: <strong>{t.caddieChangeCount}</strong> (K:
+                    {t.guestRequestedChangeCount}/X:{t.selfRequestedChangeCount})
+                  </p>
                 </div>
               </button>
             ))}
@@ -180,11 +201,18 @@ export function OpsKpiAndCharts({
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-sky-500" /> Đổi ca
               </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-violet-500" /> Đổi CD
+              </span>
             </div>
           </div>
           <div className="space-y-2">
             {stats.monthlyTrend.map((pt) => {
-              const total = pt.penaltyCount + pt.leaveCount + pt.shiftSwapCount;
+              const total =
+                pt.penaltyCount +
+                pt.leaveCount +
+                pt.shiftSwapCount +
+                pt.caddieChangeCount;
               return (
                 <button
                   key={pt.month}
@@ -223,6 +251,14 @@ export function OpsKpiAndCharts({
                           width: `${(pt.shiftSwapCount / maxTrendValue) * 100}%`,
                         }}
                         className="bg-sky-500 h-full"
+                      />
+                    )}
+                    {pt.caddieChangeCount > 0 && (
+                      <div
+                        style={{
+                          width: `${(pt.caddieChangeCount / maxTrendValue) * 100}%`,
+                        }}
+                        className="bg-violet-500 h-full"
                       />
                     )}
                   </div>

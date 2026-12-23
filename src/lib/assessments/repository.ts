@@ -176,6 +176,9 @@ function buildLiveOpsSnapshot(
     leaveCount: summary?.leaveCount ?? 0,
     shiftSwapCount: summary?.shiftSwapCount ?? 0,
     swapSupportCount: summary?.swapSupportCount ?? 0,
+    guestRequestedChangeCount: summary?.guestRequestedChangeCount ?? 0,
+    selfRequestedChangeCount: summary?.selfRequestedChangeCount ?? 0,
+    caddieChangeCount: summary?.caddieChangeCount ?? 0,
     hasAlert: summary?.hasAlert ?? false,
     alerts: summary?.alerts ?? [],
     recentPenalties: stats.penalties

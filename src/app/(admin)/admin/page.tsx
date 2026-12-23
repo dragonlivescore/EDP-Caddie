@@ -21,7 +21,11 @@ import { formatFeeNumber, getTodayIsoVietnam } from "@/lib/fees/period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
-import { isEdpDashboardWidgetsEnabled } from "@/lib/feature-flags";
+import {
+  isEdpDashboardWidgetsEnabled,
+  isEdpModulesEnabled,
+} from "@/lib/feature-flags";
+import { SelfAssessmentBanner } from "@/components/portal/SelfAssessmentBanner";
 import {
   canViewTalent9Box,
   hasPermission,
@@ -45,6 +49,7 @@ export default async function AdminDashboardPage({
   const session = await requireAdminSession();
   const params = await searchParams;
   const edpEnabled = isEdpDashboardWidgetsEnabled();
+  const edpModulesEnabled = isEdpModulesEnabled();
   const isExecutive9Box = edpEnabled && canViewTalent9Box(session);
   const feePeriod = getCurrentFeePeriod();
   const todayLabel = formatDateVi(getTodayIsoVietnam());
@@ -54,9 +59,14 @@ export default async function AdminDashboardPage({
   const feeOverviewPromise = hasPermission(session, "fee_records:read")
     ? getFeeRepository().getFeePeriodOverviewForUser(session)
     : Promise.resolve(null);
+  const myAssessmentsPromise =
+    edpModulesEnabled && session.employeeId
+      ? getAssessmentRepository().listMyAssessmentsForUser(session)
+      : Promise.resolve([]);
   const [
     stats,
     feeOverview,
+    myAssessments,
     activeCycleRes,
     idpHub,
     nineBoxOverview,
@@ -65,6 +75,7 @@ export default async function AdminDashboardPage({
     ? await Promise.all([
         statsPromise,
         feeOverviewPromise,
+        myAssessmentsPromise,
         getAssessmentRepository().getActiveCycleDashboardSnippet(session),
         getIdpRepository().listIdpHubForUser(session),
         isExecutive9Box
@@ -75,7 +86,11 @@ export default async function AdminDashboardPage({
           : Promise.resolve(null),
       ])
     : [
-        ...(await Promise.all([statsPromise, feeOverviewPromise])),
+        ...(await Promise.all([
+          statsPromise,
+          feeOverviewPromise,
+          myAssessmentsPromise,
+        ])),
         null,
         null,
         null,
@@ -134,6 +149,10 @@ export default async function AdminDashboardPage({
           <Lock className="w-4 h-4 shrink-0" />
           Vai trò <strong>{roleMeta.label}</strong> không có quyền truy cập chức năng bạn vừa chọn.
         </div>
+      )}
+
+      {edpModulesEnabled && myAssessments.length > 0 && (
+        <SelfAssessmentBanner items={myAssessments} />
       )}
 
       {edpEnabled && idpHub && idpHub.summary.overdueCount > 0 && (

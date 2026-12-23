@@ -35,9 +35,17 @@ export function OpsAttendanceTab({
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                     XIN NGHỈ (Phụ)
                   </span>
-                ) : (
+                ) : m.markType === "shift_swap" ? (
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
                     XIN ĐỔI CA (Phụ)
+                  </span>
+                ) : m.markType === "caddie_change_guest" ? (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-900">
+                    BỊ KHÁCH ĐÒI ĐỔI CD
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-900">
+                    XIN ĐỔI CD (PHỤC VỤ KHÁCH)
                   </span>
                 )}
                 <span className="text-[11px] font-mono text-[#54665f] inline-flex items-center gap-1">
@@ -73,7 +81,15 @@ export function OpsAttendanceTab({
                 onSelectVoid({
                   kind: "attendance",
                   recordId: m.id,
-                  label: `${m.markType === "leave" ? "Xin nghỉ" : "Xin đổi ca"} CD ${m.employeeCdCode ?? ""} ngày ${formatDateVi(m.markDate)}`,
+                  label: `${
+                    m.markType === "leave"
+                      ? "Xin nghỉ"
+                      : m.markType === "shift_swap"
+                        ? "Xin đổi ca"
+                        : m.markType === "caddie_change_guest"
+                          ? "Bị khách đòi đổi CD"
+                          : "Xin đổi CD"
+                  } CD ${m.employeeCdCode ?? ""} ngày ${formatDateVi(m.markDate)}`,
                 })
               }
               className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:bg-red-50 px-2.5 py-1.5 rounded-lg border border-red-200 self-end sm:self-start cursor-pointer shrink-0"
@@ -86,7 +102,7 @@ export function OpsAttendanceTab({
       ))}
       {filteredAttendance.length === 0 && (
         <div className="p-10 text-center text-sm text-[#54665f]">
-          Không có lượt xin nghỉ hoặc xin đổi ca nào trong khoảng thời gian đã chọn.
+          Không có lượt xin nghỉ, đổi ca hoặc đổi CD nào trong khoảng thời gian đã chọn.
         </div>
       )}
     </div>

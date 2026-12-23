@@ -70,7 +70,7 @@ export function OpsSummaryTab({
               </div>
             )}
 
-            <div className="grid grid-cols-4 gap-1.5 text-center pt-1">
+            <div className="grid grid-cols-5 gap-1.5 text-center pt-1">
               <div className="rounded-xl bg-red-50/70 px-1.5 py-2">
                 <p className="text-[10px] text-red-700">Lần phạt</p>
                 <p className="font-mono font-bold text-sm text-red-800">
@@ -95,7 +95,19 @@ export function OpsSummaryTab({
                   {c.shiftSwapCount}
                 </p>
               </div>
+              <div className="rounded-xl bg-violet-50/80 px-1.5 py-2">
+                <p className="text-[10px] text-violet-800">Đổi CD</p>
+                <p className="font-mono font-bold text-sm text-violet-900">
+                  {c.caddieChangeCount}
+                </p>
+              </div>
             </div>
+
+            {c.caddieChangeCount > 0 && (
+              <p className="text-[11px] text-violet-900 font-medium">
+                Đổi CD phục vụ khách: Bị khách đòi đổi <strong>{c.guestRequestedChangeCount}</strong> · Xin đổi <strong>{c.selfRequestedChangeCount}</strong>
+              </p>
+            )}
 
             {c.swapSupportCount > 0 && (
               <p className="text-[11px] text-emerald-700 font-medium flex items-center gap-1">
@@ -125,6 +137,8 @@ export function OpsSummaryTab({
                 <th className="px-3 py-3 text-right">Xin nghỉ</th>
                 <th className="px-3 py-3 text-right">Xin đổi ca</th>
                 <th className="px-3 py-3 text-right">Hỗ trợ đổi ca</th>
+                <th className="px-3 py-3 text-right">Khách đòi đổi</th>
+                <th className="px-3 py-3 text-right">Xin đổi CD</th>
                 <th className="px-3 py-3">Cảnh báo lưu ý</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
               </tr>
@@ -210,6 +224,30 @@ export function OpsSummaryTab({
                       <span className="text-stone-400">0</span>
                     )}
                   </td>
+                  <td className="px-3 py-3 text-right font-mono">
+                    <span
+                      className={cn(
+                        "font-bold",
+                        c.guestRequestedChangeCount > 0
+                          ? "text-rose-700"
+                          : "text-stone-400"
+                      )}
+                    >
+                      {c.guestRequestedChangeCount}
+                    </span>
+                  </td>
+                  <td className="px-3 py-3 text-right font-mono">
+                    <span
+                      className={cn(
+                        "font-bold",
+                        c.selfRequestedChangeCount > 0
+                          ? "text-violet-800"
+                          : "text-stone-400"
+                      )}
+                    >
+                      {c.selfRequestedChangeCount}
+                    </span>
+                  </td>
                   <td className="px-3 py-3">
                     {c.hasAlert ? (
                       <div className="flex flex-wrap gap-1">
@@ -253,7 +291,7 @@ export function OpsSummaryTab({
               {filteredSummary.length === 0 && (
                 <tr>
                   <td
-                    colSpan={9}
+                    colSpan={11}
                     className="px-4 py-10 text-center text-sm text-[#54665f]"
                   >
                     Không có CD nào khớp bộ lọc trong khoảng thời gian đã chọn.

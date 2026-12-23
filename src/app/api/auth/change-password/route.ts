@@ -81,12 +81,31 @@ export async function POST(request: Request) {
     const redirectTo = ROLE_META[session.primaryRole].defaultPath;
 
     if (isSupabaseConfigured()) {
+      const supabase = await createSupabaseServerClient();
+      if (!supabase) {
+        return NextResponse.json(
+          { error: "Lỗi kết nối Supabase." },
+          { status: 500 }
+        );
+      }
+
+      const {
+        data: { user: authUser },
+      } = await supabase.auth.getUser();
+      const authEmail = (authUser?.email || session.email || "").trim().toLowerCase();
+      if (!authEmail) {
+        return NextResponse.json(
+          { error: "Không xác định được email xác thực của tài khoản." },
+          { status: 400 }
+        );
+      }
+
       const { url, anonKey } = getSupabaseEnv();
       const ephemeralClient = createClient(url, anonKey, {
         auth: { autoRefreshToken: false, persistSession: false },
       });
       const { error: verifyErr } = await ephemeralClient.auth.signInWithPassword({
-        email: session.email,
+        email: authEmail,
         password: currentPassword,
       });
       if (verifyErr) {
@@ -107,35 +126,51 @@ export async function POST(request: Request) {
         );
       }
 
-      // Thu hồi phiên phụ vừa tạo để xác minh mật khẩu
+      // CHỈ thu hồi phiên phụ cục bộ (scope: "local"); tuyệt đối không gọi signOut() global
+      // vì global signOut sẽ thu hồi luôn phiên cookie hiện tại của người dùng.
       try {
-        await ephemeralClient.auth.signOut();
+        await ephemeralClient.auth.signOut({ scope: "local" });
       } catch {
         // Bỏ qua lỗi dọn dẹp phiên phụ
       }
 
       clearLoginFailureOnSuccess({ clientIp, identifier: rateIdentifier });
 
-      const supabase = await createSupabaseServerClient();
-      if (!supabase) {
-        return NextResponse.json(
-          { error: "Lỗi kết nối Supabase." },
-          { status: 500 }
-        );
+      const adminClient = createSupabaseAdminClient();
+      if (adminClient) {
+        const { error: adminUpdateErr } =
+          await adminClient.auth.admin.updateUserById(session.id, {
+            password: newPassword,
+          });
+        if (adminUpdateErr) {
+          return NextResponse.json(
+            { error: `Không thể đổi mật khẩu: ${adminUpdateErr.message}` },
+            { status: 400 }
+          );
+        }
+      } else {
+        const { error: updateErr } = await supabase.auth.updateUser({
+          password: newPassword,
+        });
+        if (updateErr) {
+          return NextResponse.json(
+            { error: `Không thể đổi mật khẩu: ${updateErr.message}` },
+            { status: 400 }
+          );
+        }
       }
 
-      const { error: updateErr } = await supabase.auth.updateUser({
-        password: newPassword,
-      });
-      if (updateErr) {
-        return NextResponse.json(
-          { error: `Không thể đổi mật khẩu: ${updateErr.message}` },
-          { status: 400 }
-        );
+      // Làm mới cookie phiên hiện tại với mật khẩu mới để người dùng không bị đăng xuất
+      try {
+        await supabase.auth.signInWithPassword({
+          email: authEmail,
+          password: newPassword,
+        });
+      } catch (refreshErr) {
+        console.warn("[auth/change-password] Session refresh after password change failed:", refreshErr);
       }
 
       const nowIso = new Date().toISOString();
-      const adminClient = createSupabaseAdminClient();
       if (!adminClient) {
         return NextResponse.json(
           {

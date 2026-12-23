@@ -291,7 +291,7 @@ export function CreateAccountModal({
       ? emp.cdCode.toLowerCase().replace(/[^a-z0-9]/g, "")
       : "";
     const cleanCode = emp.employeeCode.toLowerCase().replace(/[^a-z0-9]/g, "");
-    setEmail(`${cleanCd ? `caddie${cleanCd}` : `nv.${cleanCode}`}@edpcaddie.vn`);
+    setEmail(`${cleanCd ? `cd${cleanCd}` : `nv.${cleanCode}`}@dgl.vn`);
   }
 
   function toggleRole(rc: RoleCode) {
@@ -403,7 +403,7 @@ export function CreateAccountModal({
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="caddie12@edpcaddie.vn"
+              placeholder="cd12@dgl.vn"
               className="w-full px-3 py-2 text-base sm:text-xs rounded-xl border border-[#d6ddd5] focus:outline-none focus:border-[#0f4c3a]"
             />
           </div>

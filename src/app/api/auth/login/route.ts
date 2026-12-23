@@ -26,20 +26,78 @@ async function resolveSupabaseLoginEmail(
   identifier: string
 ): Promise<{ email: string } | { error: string; status: number }> {
   const trimmed = identifier.trim();
-  if (trimmed.includes("@")) {
-    return { email: trimmed.toLowerCase() };
+  const lower = trimmed.toLowerCase();
+  const adminClient = createSupabaseAdminClient();
+
+  if (lower.includes("@")) {
+    // Tương thích ngược: nếu người dùng gõ email cũ @edpcaddie.vn (VD: caddie01@edpcaddie.vn)
+    // nhưng tài khoản đã chuyển sang @dgl.vn (cd01@dgl.vn) thì tự động ánh xạ sang email mới.
+    if (adminClient && lower.endsWith("@edpcaddie.vn")) {
+      const { data: exactUser } = await adminClient
+        .from("users")
+        .select("email, is_active")
+        .eq("email", lower)
+        .maybeSingle();
+      if (exactUser?.email) {
+        return { email: String(exactUser.email).toLowerCase() };
+      }
+      const localPart = lower.slice(0, -"@edpcaddie.vn".length);
+      const mappedLocal = /^caddie(\d+)$/.test(localPart)
+        ? localPart.replace(/^caddie(\d+)$/, "cd$1")
+        : localPart;
+      const candidateDgl = `${mappedLocal}@dgl.vn`;
+      const { data: migratedUser } = await adminClient
+        .from("users")
+        .select("email, is_active")
+        .eq("email", candidateDgl)
+        .maybeSingle();
+      if (migratedUser?.email) {
+        return { email: String(migratedUser.email).toLowerCase() };
+      }
+    }
+    return { email: lower };
   }
 
-  const adminClient = createSupabaseAdminClient();
   if (!adminClient) {
     return {
       error:
-        "Đăng nhập bằng Mã số CD trên Supabase yêu cầu cấu hình SUPABASE_SERVICE_ROLE_KEY, hoặc vui lòng đăng nhập bằng Email.",
+        "Đăng nhập bằng Mã số CD / tên viết tắt trên Supabase yêu cầu cấu hình SUPABASE_SERVICE_ROLE_KEY, hoặc vui lòng đăng nhập bằng Email.",
       status: 400,
     };
   }
 
-  const normCd = normalizeCdCode(trimmed);
+  // 1. Hỗ trợ tên viết tắt ngắn không cần @ (VD: cd01, cd31, master, gom, admin, totruong1, tl1, tl01)
+  const shortAliasCandidates = new Set<string>([
+    `${lower}@dgl.vn`,
+    `${lower}@edpcaddie.vn`,
+  ]);
+  const tlMatch = lower.match(/^tl0?([1-9]\d*)$/);
+  if (tlMatch) {
+    shortAliasCandidates.add(`totruong${tlMatch[1]}@dgl.vn`);
+    shortAliasCandidates.add(`totruong${tlMatch[1]}@edpcaddie.vn`);
+  }
+  const cdAliasMatch = lower.match(/^cd(\d+)$/);
+  if (cdAliasMatch) {
+    const rawNum = cdAliasMatch[1];
+    const noZero = String(Number(rawNum));
+    shortAliasCandidates.add(`cd${rawNum}@dgl.vn`);
+    shortAliasCandidates.add(`cd${noZero}@dgl.vn`);
+    shortAliasCandidates.add(`caddie${rawNum}@edpcaddie.vn`);
+    shortAliasCandidates.add(`caddie${noZero}@edpcaddie.vn`);
+  }
+
+  const { data: aliasRows } = await adminClient
+    .from("users")
+    .select("email, is_active")
+    .in("email", Array.from(shortAliasCandidates));
+  const matchedAlias = (aliasRows || []).find((r) => r.email && r.is_active !== false);
+  if (matchedAlias?.email) {
+    return { email: String(matchedAlias.email).toLowerCase() };
+  }
+
+  // 2. Tra cứu theo Mã số CD (VD: 01, 31, 78, cd01) hoặc Mã nhân viên (GF000094, TL04...)
+  const cdInput = cdAliasMatch ? cdAliasMatch[1] : trimmed;
+  const normCd = normalizeCdCode(cdInput);
   const upperCode = trimmed.toUpperCase();
 
   let matchedEmp: { user_id: string | null } | null = null;

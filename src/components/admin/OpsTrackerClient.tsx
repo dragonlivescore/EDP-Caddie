@@ -10,6 +10,7 @@ import {
   Download,
   Gavel,
   RefreshCw,
+  Repeat2,
   Search,
   ShieldAlert,
   WifiOff,
@@ -48,6 +49,7 @@ import { OpsPenaltiesTab } from "./ops/OpsPenaltiesTab";
 import { OpsSummaryTab } from "./ops/OpsSummaryTab";
 import {
   shiftMonth,
+  type CaddieChangeCase,
   type PeriodMode,
   type QuickActionType,
   type ViewTab,
@@ -79,10 +81,16 @@ export function OpsTrackerClient({
   const [onlyAlerts, setOnlyAlerts] = useState(false);
   const [viewTab, setViewTab] = useState<ViewTab>("summary");
   const [attendanceSubFilter, setAttendanceSubFilter] = useState<
-    "all" | "leave" | "shift_swap"
+    "all" | "leave" | "shift_swap" | "caddie_change_guest" | "caddie_change_self"
   >("all");
   const [sortKey, setSortKey] = useState<
-    "cd" | "penaltyDays" | "penaltyCount" | "leaveCount" | "shiftSwapCount"
+    | "cd"
+    | "penaltyDays"
+    | "penaltyCount"
+    | "leaveCount"
+    | "shiftSwapCount"
+    | "caddieChangeCount"
+    | "guestRequestedChangeCount"
   >("cd");
 
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(
@@ -97,6 +105,9 @@ export function OpsTrackerClient({
   // Quick Mark Modal
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickType, setQuickType] = useState<QuickActionType>("leave");
+  const [caddieChangeCase, setCaddieChangeCase] = useState<CaddieChangeCase>(
+    "caddie_change_guest"
+  );
   const [quickCdSearch, setQuickCdSearch] = useState("");
   const [selectedEmpId, setSelectedEmpId] = useState<string>("");
   const [actionDate, setActionDate] = useState(getTodayIsoLocal());
@@ -303,6 +314,7 @@ export function OpsTrackerClient({
 
   function openQuickModal(type: QuickActionType, preselectEmpId?: string) {
     setQuickType(type);
+    setCaddieChangeCase("caddie_change_guest");
     setActionDate(getTodayIsoLocal());
     setViolationContent("");
     setPenaltyMode("days");
@@ -408,7 +420,8 @@ export function OpsTrackerClient({
               createdAt: new Date().toISOString(),
               payload: {
                 employeeId: selectedEmpId,
-                markType: quickType,
+                markType:
+                  quickType === "caddie_change" ? caddieChangeCase : quickType,
                 markDate: actionDate,
                 swapPartnerEmployeeId:
                   quickType === "shift_swap" ? partnerEmpId || null : null,
@@ -463,12 +476,14 @@ export function OpsTrackerClient({
               : `Đã ghi nhận phạt cho CD ${selectedEmp?.cdCode ?? ""} (${penaltyDays} ngày).`,
         });
       } else {
+        const resolvedMarkType =
+          quickType === "caddie_change" ? caddieChangeCase : quickType;
         const res = await fetch("/api/ops/attendance", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             employeeId: selectedEmpId,
-            markType: quickType,
+            markType: resolvedMarkType,
             markDate: actionDate,
             swapPartnerEmployeeId:
               quickType === "shift_swap" ? partnerEmpId || null : null,
@@ -484,9 +499,13 @@ export function OpsTrackerClient({
         setToast({
           type: "ok",
           text:
-            quickType === "leave"
+            resolvedMarkType === "leave"
               ? `Đã đánh dấu Xin nghỉ cho CD ${selectedEmp?.cdCode ?? ""} ngày ${formatDateVi(actionDate)}.`
-              : `Đã đánh dấu Xin đổi ca cho CD ${selectedEmp?.cdCode ?? ""}${selectedPartner?.cdCode ? ` (hỗ trợ: CD ${selectedPartner.cdCode})` : ""} ngày ${formatDateVi(actionDate)}.`,
+              : resolvedMarkType === "shift_swap"
+                ? `Đã đánh dấu Xin đổi ca cho CD ${selectedEmp?.cdCode ?? ""}${selectedPartner?.cdCode ? ` (hỗ trợ: CD ${selectedPartner.cdCode})` : ""} ngày ${formatDateVi(actionDate)}.`
+                : resolvedMarkType === "caddie_change_guest"
+                  ? `Đã ghi nhận Bị khách đòi đổi CD cho CD ${selectedEmp?.cdCode ?? ""} ngày ${formatDateVi(actionDate)}.`
+                  : `Đã ghi nhận Xin đổi CD (phục vụ khách) cho CD ${selectedEmp?.cdCode ?? ""} ngày ${formatDateVi(actionDate)}.`,
         });
       }
       setQuickOpen(false);
@@ -603,7 +622,8 @@ export function OpsTrackerClient({
           c.penaltyCount === 0 &&
           c.leaveCount === 0 &&
           c.shiftSwapCount === 0 &&
-          c.swapSupportCount === 0
+          c.swapSupportCount === 0 &&
+          c.caddieChangeCount === 0
         ) {
           return false;
         }
@@ -629,6 +649,18 @@ export function OpsTrackerClient({
         }
         if (sortKey === "leaveCount") return b.leaveCount - a.leaveCount;
         if (sortKey === "shiftSwapCount") return b.shiftSwapCount - a.shiftSwapCount;
+        if (sortKey === "caddieChangeCount") {
+          return (
+            b.caddieChangeCount - a.caddieChangeCount ||
+            b.guestRequestedChangeCount - a.guestRequestedChangeCount
+          );
+        }
+        if (sortKey === "guestRequestedChangeCount") {
+          return (
+            b.guestRequestedChangeCount - a.guestRequestedChangeCount ||
+            b.caddieChangeCount - a.caddieChangeCount
+          );
+        }
         return 0;
       });
   }, [stats.byCaddie, search, onlyWithActivity, onlyAlerts, sortKey]);
@@ -685,7 +717,7 @@ export function OpsTrackerClient({
 
   const maxTrendValue = useMemo(() => {
     const vals = stats.monthlyTrend.map(
-      (p) => p.penaltyCount + p.leaveCount + p.shiftSwapCount
+      (p) => p.penaltyCount + p.leaveCount + p.shiftSwapCount + p.caddieChangeCount
     );
     return Math.max(1, ...vals);
   }, [stats.monthlyTrend]);
@@ -762,10 +794,10 @@ export function OpsTrackerClient({
                 Đánh dấu nhanh thực địa · Không cần duyệt đơn
               </p>
               <p className="text-xs sm:text-sm text-emerald-100/90 mt-0.5">
-                Tổ trưởng &amp; Assistant đánh dấu trực tiếp ngày xin nghỉ / đổi ca và ghi nhận lỗi phạt (theo số ngày bị phạt) để tổng hợp cuối tháng / cuối năm.
+                Tổ trưởng &amp; Assistant đánh dấu trực tiếp ngày xin nghỉ, đổi ca, đổi CD khi phục vụ khách và ghi nhận lỗi phạt để tổng hợp cuối tháng / cuối năm.
               </p>
             </div>
-            <div className="grid grid-cols-3 sm:flex items-center gap-2 shrink-0">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => openQuickModal("leave")}
@@ -781,6 +813,14 @@ export function OpsTrackerClient({
               >
                 <ArrowLeftRight className="w-4 h-4 text-[#e7cf96] shrink-0" />
                 <span>Đổi ca</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openQuickModal("caddie_change")}
+                className="flex items-center justify-center gap-1.5 px-3 py-3 sm:py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs sm:text-sm font-semibold cursor-pointer active:scale-[0.98] transition"
+              >
+                <Repeat2 className="w-4 h-4 text-[#e7cf96] shrink-0" />
+                <span>Đổi CD (khách)</span>
               </button>
               <button
                 type="button"
@@ -1028,7 +1068,7 @@ export function OpsTrackerClient({
                 : "text-[#54665f] hover:text-[#13221d]"
             )}
           >
-            Nghỉ &amp; Đổi ca · Phụ ({filteredAttendance.length})
+            Nghỉ · Đổi ca · Đổi CD ({filteredAttendance.length})
           </button>
         </div>
 
@@ -1045,6 +1085,8 @@ export function OpsTrackerClient({
               <option value="penaltyCount">Số lần phạt nhiều nhất</option>
               <option value="leaveCount">Xin nghỉ nhiều nhất</option>
               <option value="shiftSwapCount">Xin đổi ca nhiều nhất</option>
+              <option value="caddieChangeCount">Đổi CD phục vụ nhiều nhất</option>
+              <option value="guestRequestedChangeCount">Bị khách đòi đổi nhiều nhất</option>
             </select>
           </div>
         )}
@@ -1061,12 +1103,27 @@ export function OpsTrackerClient({
                 id: "shift_swap",
                 label: `Đổi ca (${stats.attendanceMarks.filter((m) => m.markType === "shift_swap").length})`,
               },
+              {
+                id: "caddie_change_guest",
+                label: `Bị khách đòi đổi (${stats.attendanceMarks.filter((m) => m.markType === "caddie_change_guest").length})`,
+              },
+              {
+                id: "caddie_change_self",
+                label: `Xin đổi CD (${stats.attendanceMarks.filter((m) => m.markType === "caddie_change_self").length})`,
+              },
             ].map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() =>
-                  setAttendanceSubFilter(f.id as "all" | "leave" | "shift_swap")
+                  setAttendanceSubFilter(
+                    f.id as
+                      | "all"
+                      | "leave"
+                      | "shift_swap"
+                      | "caddie_change_guest"
+                      | "caddie_change_self"
+                  )
                 }
                 className={cn(
                   "px-3 py-1.5 rounded-full font-semibold cursor-pointer border transition",
@@ -1117,6 +1174,8 @@ export function OpsTrackerClient({
         onCloseQuick={() => setQuickOpen(false)}
         quickType={quickType}
         setQuickType={setQuickType}
+        caddieChangeCase={caddieChangeCase}
+        setCaddieChangeCase={setCaddieChangeCase}
         quickCdSearch={quickCdSearch}
         setQuickCdSearch={setQuickCdSearch}
         selectedEmpId={selectedEmpId}

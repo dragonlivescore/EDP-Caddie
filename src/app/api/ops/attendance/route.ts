@@ -5,7 +5,12 @@ import { getDataRepository } from "@/lib/data/provider";
 
 const RecordAttendanceSchema = z.object({
   employeeId: z.string().min(1, "Vui lòng chọn CD"),
-  markType: z.enum(["leave", "shift_swap"]),
+  markType: z.enum([
+    "leave",
+    "shift_swap",
+    "caddie_change_guest",
+    "caddie_change_self",
+  ]),
   markDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày đánh dấu không hợp lệ (YYYY-MM-DD)"),

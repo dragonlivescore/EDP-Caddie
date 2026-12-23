@@ -12,6 +12,7 @@ import {
   Gavel,
   Handshake,
   Plus,
+  Repeat2,
   ShieldAlert,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
@@ -73,7 +74,12 @@ export function EmployeeOpsPanel({
   const [loading, setLoading] = useState(false);
 
   // Inline quick-add form
-  const [quickForm, setQuickForm] = useState<"none" | "leave" | "shift_swap" | "penalty">("none");
+  const [quickForm, setQuickForm] = useState<
+    "none" | "leave" | "shift_swap" | "caddie_change" | "penalty"
+  >("none");
+  const [caddieChangeCase, setCaddieChangeCase] = useState<
+    "caddie_change_guest" | "caddie_change_self"
+  >("caddie_change_guest");
   const [dateVal, setDateVal] = useState(getTodayIsoLocal());
   const [violation, setViolation] = useState("");
   const [penaltyMode, setPenaltyMode] = useState<PenaltyMode>("days");
@@ -100,6 +106,9 @@ export function EmployeeOpsPanel({
     leaveCount: 0,
     shiftSwapCount: 0,
     swapSupportCount: 0,
+    guestRequestedChangeCount: 0,
+    selfRequestedChangeCount: 0,
+    caddieChangeCount: 0,
     alerts: [],
     hasAlert: false,
   };
@@ -159,7 +168,8 @@ export function EmployeeOpsPanel({
             }
           : {
               employeeId,
-              markType: quickForm,
+              markType:
+                quickForm === "caddie_change" ? caddieChangeCase : quickForm,
               markDate: dateVal,
               note: note || null,
             };
@@ -181,7 +191,9 @@ export function EmployeeOpsPanel({
             ? penaltyMode === "custom"
               ? `Đã ghi nhận phạt (${customHandling}) cho CD ${cdCode ?? ""}.`
               : `Đã ghi nhận phạt (${days} ngày) cho CD ${cdCode ?? ""}.`
-            : `Đã đánh dấu ${quickForm === "leave" ? "Xin nghỉ" : "Xin đổi ca"} ngày ${formatDateVi(dateVal)}.`,
+            : quickForm === "caddie_change"
+              ? `Đã ghi nhận ${caddieChangeCase === "caddie_change_guest" ? "Bị khách đòi đổi CD" : "Xin đổi CD"} ngày ${formatDateVi(dateVal)}.`
+              : `Đã đánh dấu ${quickForm === "leave" ? "Xin nghỉ" : "Xin đổi ca"} ngày ${formatDateVi(dateVal)}.`,
       });
       setQuickForm("none");
       setViolation("");
@@ -394,6 +406,17 @@ export function EmployeeOpsPanel({
                   >
                     <ArrowLeftRight className="w-3.5 h-3.5" />+ Đổi ca
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickForm("caddie_change");
+                      setCaddieChangeCase("caddie_change_guest");
+                      setDateVal(getTodayIsoLocal());
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-violet-50 text-violet-900 border border-violet-200 hover:bg-violet-100 cursor-pointer"
+                  >
+                    <Repeat2 className="w-3.5 h-3.5" />+ Đổi CD (khách)
+                  </button>
                 </>
               )}
               {showPenalties && (
@@ -427,7 +450,9 @@ export function EmployeeOpsPanel({
                   ? "Ghi nhận Phạt mới"
                   : quickForm === "leave"
                     ? "Đánh dấu Xin nghỉ (Tiêu chí phụ)"
-                    : "Đánh dấu Xin đổi ca (Tiêu chí phụ)"}
+                    : quickForm === "caddie_change"
+                      ? "Đánh dấu Đổi CD khi phục vụ khách"
+                      : "Đánh dấu Xin đổi ca (Tiêu chí phụ)"}
               </p>
               <button
                 type="button"
@@ -551,6 +576,48 @@ export function EmployeeOpsPanel({
               </>
             )}
 
+            {quickForm === "caddie_change" && (
+              <div>
+                <label className="block font-semibold mb-1">
+                  Trường hợp đổi CD khi phục vụ khách (*)
+                </label>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  <label
+                    className={cn(
+                      "flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer select-none",
+                      caddieChangeCase === "caddie_change_guest"
+                        ? "bg-rose-50 border-rose-400 text-rose-950 font-bold"
+                        : "bg-white border-[#d6ddd5] text-[#13221d]"
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={caddieChangeCase === "caddie_change_guest"}
+                      onChange={() => setCaddieChangeCase("caddie_change_guest")}
+                      className="w-4 h-4 rounded accent-rose-700"
+                    />
+                    <span>Bị khách đòi đổi</span>
+                  </label>
+                  <label
+                    className={cn(
+                      "flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer select-none",
+                      caddieChangeCase === "caddie_change_self"
+                        ? "bg-violet-50 border-violet-400 text-violet-950 font-bold"
+                        : "bg-white border-[#d6ddd5] text-[#13221d]"
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={caddieChangeCase === "caddie_change_self"}
+                      onChange={() => setCaddieChangeCase("caddie_change_self")}
+                      className="w-4 h-4 rounded accent-violet-700"
+                    />
+                    <span>Xin đổi</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
             <div>
               <label className="block font-semibold mb-1">Ghi chú (tùy chọn)</label>
               <input
@@ -580,8 +647,8 @@ export function EmployeeOpsPanel({
             section === "penalties"
               ? "grid-cols-2"
               : section === "attendance"
-                ? "grid-cols-3"
-                : "grid-cols-2 sm:grid-cols-5",
+                ? "grid-cols-2 sm:grid-cols-5"
+                : "grid-cols-2 sm:grid-cols-4 lg:grid-cols-7",
             loading && "opacity-60"
           )}
         >
@@ -619,6 +686,18 @@ export function EmployeeOpsPanel({
                 <p className="text-[11px] text-emerald-800">Hỗ trợ đổi ca</p>
                 <p className="text-xl font-bold font-mono text-emerald-900 mt-0.5">
                   +{summary.swapSupportCount}
+                </p>
+              </div>
+              <div className="rounded-xl bg-rose-50/80 border border-rose-100 p-3">
+                <p className="text-[11px] text-rose-800">Bị khách đòi đổi</p>
+                <p className="text-xl font-bold font-mono text-rose-900 mt-0.5">
+                  {summary.guestRequestedChangeCount}
+                </p>
+              </div>
+              <div className="rounded-xl bg-violet-50/80 border border-violet-100 p-3">
+                <p className="text-[11px] text-violet-800">Xin đổi CD</p>
+                <p className="text-xl font-bold font-mono text-violet-900 mt-0.5">
+                  {summary.selfRequestedChangeCount}
                 </p>
               </div>
             </>
@@ -764,7 +843,7 @@ export function EmployeeOpsPanel({
             <div>
               <h3 className="text-sm font-bold text-[#13221d] flex items-center gap-1.5">
                 <ArrowLeftRight className="w-4 h-4 text-[#0f4c3a]" />
-                Xin nghỉ &amp; Xin đổi ca ({stats.attendanceMarks.length})
+                Xin nghỉ · Đổi ca · Đổi CD phục vụ ({stats.attendanceMarks.length})
               </h3>
               <p className="text-[11px] text-[#54665f] mt-0.5">
                 Tiêu chí phụ tham khảo khi đánh giá định kỳ.
@@ -789,9 +868,17 @@ export function EmployeeOpsPanel({
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px]">
                           XIN NGHỈ
                         </span>
-                      ) : (
+                      ) : m.markType === "shift_swap" ? (
                         <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 font-bold text-[10px]">
                           XIN ĐỔI CA
+                        </span>
+                      ) : m.markType === "caddie_change_guest" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 font-bold text-[10px]">
+                          BỊ KHÁCH ĐÒI ĐỔI CD
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 font-bold text-[10px]">
+                          XIN ĐỔI CD
                         </span>
                       )}
                     </div>
@@ -819,7 +906,7 @@ export function EmployeeOpsPanel({
               })}
               {stats.attendanceMarks.length === 0 && (
                 <p className="py-6 text-center text-[#54665f]">
-                  Chưa có lượt xin nghỉ hoặc xin đổi ca nào trong kỳ này.
+                  Chưa có lượt xin nghỉ, đổi ca hoặc đổi CD nào trong kỳ này.
                 </p>
               )}
             </div>

@@ -24,7 +24,7 @@ export default async function AdminOpsPage() {
           Vận hành Bộ phận Caddie
         </p>
         <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
-          Thống kê Phạt, Xin nghỉ &amp; Xin đổi ca
+          Thống kê Phạt, Xin nghỉ, Đổi ca &amp; Đổi CD phục vụ khách
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
           Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tổng hợp mặc định theo tháng và hỗ trợ tùy chọn khoảng thời gian để làm căn cứ đánh giá cuối tháng / cuối năm.

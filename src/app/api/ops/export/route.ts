@@ -44,8 +44,10 @@ export async function GET(request: Request) {
       totalPenaltyDays: stats.totals.totalPenaltyDays,
       leaveCount: stats.totals.leaveCount,
       shiftSwapCount: stats.totals.shiftSwapCount,
+      guestRequestedChangeCount: stats.totals.guestRequestedChangeCount,
+      selfRequestedChangeCount: stats.totals.selfRequestedChangeCount,
     },
-    reason: `Xuất Excel thống kê Phạt – Xin nghỉ – Xin đổi ca (${stats.fromDate} → ${stats.toDate})`,
+    reason: `Xuất Excel thống kê Phạt – Xin nghỉ – Đổi ca – Đổi CD (${stats.fromDate} → ${stats.toDate})`,
   });
 
   return new NextResponse(new Uint8Array(buffer), {

@@ -1,6 +1,7 @@
 export type PeriodMode = "month" | "custom";
 export type ViewTab = "summary" | "penalties" | "attendance";
-export type QuickActionType = "leave" | "shift_swap" | "penalty";
+export type QuickActionType = "leave" | "shift_swap" | "caddie_change" | "penalty";
+export type CaddieChangeCase = "caddie_change_guest" | "caddie_change_self";
 
 export interface VoidTargetState {
   kind: "penalty" | "attendance";

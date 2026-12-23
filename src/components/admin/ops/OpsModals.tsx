@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, CalendarOff, Gavel, X } from "lucide-react";
+import { ArrowLeftRight, CalendarOff, Gavel, Repeat2, X } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { PENALTY_STATUS_OPTIONS } from "@/lib/ops/penalty-status";
 import { cn, formatDateVi, getTodayIsoLocal } from "@/lib/utils";
@@ -10,13 +10,15 @@ import type {
   PenaltyRecordView,
   PenaltyStatus,
 } from "@/types/domain";
-import type { QuickActionType, VoidTargetState } from "./types";
+import type { CaddieChangeCase, QuickActionType, VoidTargetState } from "./types";
 
 export function OpsModals({
   quickOpen,
   onCloseQuick,
   quickType,
   setQuickType,
+  caddieChangeCase,
+  setCaddieChangeCase,
   quickCdSearch,
   setQuickCdSearch,
   selectedEmpId,
@@ -65,6 +67,8 @@ export function OpsModals({
   onCloseQuick: () => void;
   quickType: QuickActionType;
   setQuickType: (t: QuickActionType) => void;
+  caddieChangeCase: CaddieChangeCase;
+  setCaddieChangeCase: (c: CaddieChangeCase) => void;
   quickCdSearch: string;
   setQuickCdSearch: (v: string) => void;
   selectedEmpId: string;
@@ -118,7 +122,7 @@ export function OpsModals({
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#eef1ed]">
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-[#13221d]">
-                  Đánh dấu Phạt · Xin nghỉ · Xin đổi ca
+                  Đánh dấu Phạt · Xin nghỉ · Đổi ca · Đổi CD
                 </h2>
                 <p className="text-[11px] text-[#54665f]">
                   Ghi nhận trực tiếp (không cần duyệt đơn) — Tự động cập nhật thống kê tháng
@@ -134,7 +138,7 @@ export function OpsModals({
             </div>
 
             {/* Type Selector */}
-            <div className="grid grid-cols-3 gap-2 my-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 my-4">
               {[
                 {
                   id: "leave",
@@ -147,6 +151,12 @@ export function OpsModals({
                   label: "Xin đổi ca",
                   icon: ArrowLeftRight,
                   activeCls: "bg-sky-700 text-white",
+                },
+                {
+                  id: "caddie_change",
+                  label: "Đổi CD (khách)",
+                  icon: Repeat2,
+                  activeCls: "bg-violet-700 text-white",
                 },
                 {
                   id: "penalty",
@@ -456,6 +466,60 @@ export function OpsModals({
                 </div>
               )}
 
+              {/* Step 3C: Caddie Change Case checkboxes (when serving guest) */}
+              {quickType === "caddie_change" && (
+                <div>
+                  <label className="block text-xs font-bold text-[#13221d] mb-1.5">
+                    3. Trường hợp đổi Caddie khi đi phục vụ khách (*)
+                  </label>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    <label
+                      className={cn(
+                        "flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition select-none",
+                        caddieChangeCase === "caddie_change_guest"
+                          ? "bg-rose-50 border-rose-400 text-rose-950 ring-1 ring-rose-300"
+                          : "bg-white border-[#d6ddd5] text-[#13221d] hover:bg-stone-50"
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={caddieChangeCase === "caddie_change_guest"}
+                        onChange={() => setCaddieChangeCase("caddie_change_guest")}
+                        className="mt-0.5 w-4 h-4 rounded accent-rose-700 shrink-0"
+                      />
+                      <div>
+                        <p className="text-xs font-bold">Bị khách đòi đổi</p>
+                        <p className="text-[11px] opacity-80">
+                          Khách yêu cầu đổi caddie trong lúc phục vụ
+                        </p>
+                      </div>
+                    </label>
+
+                    <label
+                      className={cn(
+                        "flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition select-none",
+                        caddieChangeCase === "caddie_change_self"
+                          ? "bg-violet-50 border-violet-400 text-violet-950 ring-1 ring-violet-300"
+                          : "bg-white border-[#d6ddd5] text-[#13221d] hover:bg-stone-50"
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={caddieChangeCase === "caddie_change_self"}
+                        onChange={() => setCaddieChangeCase("caddie_change_self")}
+                        className="mt-0.5 w-4 h-4 rounded accent-violet-700 shrink-0"
+                      />
+                      <div>
+                        <p className="text-xs font-bold">Xin đổi</p>
+                        <p className="text-[11px] opacity-80">
+                          Caddie chủ động xin đổi khi đang phục vụ khách
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              )}
+
               {/* Optional Note */}
               <div>
                 <label className="block text-xs font-bold text-[#13221d] mb-1">
@@ -470,7 +534,9 @@ export function OpsModals({
                       ? "VD: Nghỉ ốm, việc gia đình..."
                       : quickType === "shift_swap"
                         ? "VD: Đổi ca sáng sang chiều..."
-                        : "VD: Đã nhắc nhở trực tiếp..."
+                        : quickType === "caddie_change"
+                          ? "VD: Hố số 7 khách yêu cầu đổi / CD bị mệt xin đổi..."
+                          : "VD: Đã nhắc nhở trực tiếp..."
                   }
                   className="w-full px-3 py-2.5 text-base sm:text-sm rounded-xl border border-[#d6ddd5]"
                 />
@@ -493,7 +559,9 @@ export function OpsModals({
                       ? "bg-red-700 hover:bg-red-800"
                       : quickType === "shift_swap"
                         ? "bg-sky-700 hover:bg-sky-800"
-                        : "bg-[#0f4c3a] hover:bg-[#145a44]"
+                        : quickType === "caddie_change"
+                          ? "bg-violet-700 hover:bg-violet-800"
+                          : "bg-[#0f4c3a] hover:bg-[#145a44]"
                   )}
                 >
                   {submitting
@@ -502,7 +570,11 @@ export function OpsModals({
                       ? "Lưu biên bản Phạt"
                       : quickType === "shift_swap"
                         ? "Xác nhận đánh dấu Đổi ca"
-                        : "Xác nhận đánh dấu Xin nghỉ"}
+                        : quickType === "caddie_change"
+                          ? caddieChangeCase === "caddie_change_guest"
+                            ? "Lưu: Bị khách đòi đổi CD"
+                            : "Lưu: Xin đổi CD"
+                          : "Xác nhận đánh dấu Xin nghỉ"}
                 </button>
               </div>
             </form>

@@ -28,6 +28,10 @@ import { MyFeeSigningPanel } from "@/components/portal/MyFeeSigningPanel";
 import { MyProfileSelfEditCard } from "@/components/portal/MyProfileSelfEditCard";
 import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import {
+  getActionableSelfAssessments,
+  SelfAssessmentBanner,
+} from "@/components/portal/SelfAssessmentBanner";
+import {
   canAccessAdminPortal,
   canSignSelfFee,
   ROLE_META,
@@ -113,6 +117,11 @@ export default async function MyProfilePage({
       ])
     : [null, null, [], null, null, [], null, []];
 
+  const actionableAssessments = edpEnabled
+    ? getActionableSelfAssessments(myAssessments)
+    : [];
+  const firstActionableAssessment = actionableAssessments[0] ?? null;
+
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
       <header className="bg-white border-b border-[#e3e8e2] sticky top-0 z-20">
@@ -132,6 +141,15 @@ export default async function MyProfilePage({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {firstActionableAssessment && (
+              <Link
+                href={`/my-profile/assessments/${firstActionableAssessment.assignment.id}`}
+                className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 shadow-2xs transition"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>Tự đánh giá</span>
+              </Link>
+            )}
             {canAccessAdminPortal(session) && (
               <Link
                 href="/admin"
@@ -255,6 +273,11 @@ export default async function MyProfilePage({
                 )}
               </div>
             </div>
+
+            {/* Banner ưu tiên hàng đầu khi có kỳ Tự đánh giá đang mở / chờ xác nhận */}
+            {edpEnabled && actionableAssessments.length > 0 && (
+              <SelfAssessmentBanner items={myAssessments} />
+            )}
 
             {/* Personal Fee Signing Section (1-tap 8-button mobile UI) */}
             {personalFeeOverview && (
@@ -435,7 +458,7 @@ export default async function MyProfilePage({
                 <div className="bg-white rounded-2xl border border-[#e3e8e2] p-5 space-y-3">
                   <h2 className="text-sm font-bold text-[#13221d] flex items-center gap-2">
                     <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
-                    Lộ trình Phát triển (Trần đến CD Master)
+                    Lộ trình Phát triển
                   </h2>
                   <div className="space-y-2 text-xs text-[#54665f]">
                     <div className="p-2.5 rounded-xl bg-[#f7f8f5] border border-[#e3e8e2]">
@@ -542,7 +565,7 @@ export default async function MyProfilePage({
                   <div className="flex items-center gap-2">
                     <ArrowLeftRight className="w-4 h-4 text-[#0f4c3a]" />
                     <h2 className="text-base font-bold text-[#13221d]">
-                      Xin nghỉ &amp; Xin đổi ca của tôi (Tiêu chí phụ)
+                      Xin nghỉ · Đổi ca · Đổi CD của tôi (Tiêu chí phụ)
                     </h2>
                   </div>
                   <EmployeeOpsPanel

@@ -335,7 +335,7 @@ export function getCareerPathForUser(
     caddieGrade: emp.caddieGrade,
     isOutsideLadder,
     ceilingNote:
-      "Lộ trình phát triển nghề nghiệp chuẩn dừng tại trần Caddie Master (GOM nằm ngoài lộ trình CD).",
+      "Lộ trình phát triển nghề nghiệp chuẩn bộ phận Caddie đến Caddie Master.",
     tenureMonths,
     latestEdpScore,
     penaltyDaysLast6Months,
@@ -678,7 +678,7 @@ function toSuccessionPlanView(
     ...clone(plan),
     targetPositionLabel:
       plan.targetPositionCode === "CADDIE_MASTER"
-        ? "Caddie Master (Trần kế nhiệm)"
+        ? "Caddie Master"
         : `Tổ trưởng${targetTeam ? ` — ${targetTeam.name}` : ""}`,
     targetTeamName: targetTeam?.name ?? null,
     candidateCdCode: cand?.cdCode ?? null,
@@ -711,7 +711,7 @@ export function getSuccessionOverviewForUser(
       slotKey: "CADDIE_MASTER",
       targetPositionCode: "CADDIE_MASTER",
       targetTeamId: null,
-      slotLabel: "Caddie Master (Trần lộ trình)",
+      slotLabel: "Caddie Master",
       incumbentName:
         db.employees.find((e) => e.positionId === "pos-master")?.fullName ??
         "Nguyễn Hoài Nam",
@@ -795,7 +795,7 @@ export function nominateSuccessionCandidateForUser(
     input.targetPositionCode !== "CADDIE_SUPERVISOR"
   ) {
     throw new Error(
-      "Trần kế nhiệm chỉ dừng tại Tổ trưởng và Caddie Master (không quy hoạch GOM)."
+      "Chỉ hỗ trợ quy hoạch kế nhiệm cho vị trí Tổ trưởng và Caddie Master."
     );
   }
 

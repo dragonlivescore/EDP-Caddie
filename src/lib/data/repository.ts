@@ -1536,9 +1536,27 @@ export function recordAttendanceMarkForUser(
   db.attendanceMarks.unshift(mark);
   saveDb(db);
 
+  const auditAction =
+    input.markType === "leave"
+      ? "MARK_LEAVE"
+      : input.markType === "shift_swap"
+        ? "MARK_SHIFT_SWAP"
+        : input.markType === "caddie_change_guest"
+          ? "MARK_CADDIE_CHANGE_GUEST"
+          : "MARK_CADDIE_CHANGE_SELF";
+
+  const auditReason =
+    input.markType === "leave"
+      ? `Đánh dấu xin nghỉ CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`
+      : input.markType === "shift_swap"
+        ? `Đánh dấu xin đổi ca CD ${emp.cdCode ?? emp.employeeCode}${partnerEmp?.cdCode ? ` ↔ CD ${partnerEmp.cdCode}` : ""} ngày ${mark.markDate}`
+        : input.markType === "caddie_change_guest"
+          ? `Đánh dấu bị khách đòi đổi CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`
+          : `Đánh dấu xin đổi CD khi phục vụ khách — CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`;
+
   appendAuditLog({
     actor: user,
-    action: input.markType === "leave" ? "MARK_LEAVE" : "MARK_SHIFT_SWAP",
+    action: auditAction,
     entityType: "attendance_mark",
     entityId: mark.id,
     oldData: null,
@@ -1551,10 +1569,7 @@ export function recordAttendanceMarkForUser(
       swapPartnerCdCode: partnerEmp?.cdCode ?? null,
       note: mark.note,
     },
-    reason:
-      input.markType === "leave"
-        ? `Đánh dấu xin nghỉ CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`
-        : `Đánh dấu xin đổi ca CD ${emp.cdCode ?? emp.employeeCode}${partnerEmp?.cdCode ? ` ↔ CD ${partnerEmp.cdCode}` : ""} ngày ${mark.markDate}`,
+    reason: auditReason,
   });
 
   return toAttendanceMarkView(db, user, mark);
@@ -1728,6 +1743,9 @@ export function getOpsStatisticsForUser(
       leaveCount: 0,
       shiftSwapCount: 0,
       swapSupportCount: 0,
+      guestRequestedChangeCount: 0,
+      selfRequestedChangeCount: 0,
+      caddieChangeCount: 0,
       alerts: [],
       hasAlert: false,
     });
@@ -1776,7 +1794,14 @@ export function getOpsStatisticsForUser(
         const s = summaryMap.get(m.employeeId);
         if (s) {
           if (m.markType === "leave") s.leaveCount += 1;
-          else s.shiftSwapCount += 1;
+          else if (m.markType === "shift_swap") s.shiftSwapCount += 1;
+          else if (m.markType === "caddie_change_guest") {
+            s.guestRequestedChangeCount += 1;
+            s.caddieChangeCount += 1;
+          } else if (m.markType === "caddie_change_self") {
+            s.selfRequestedChangeCount += 1;
+            s.caddieChangeCount += 1;
+          }
         }
       }
       if (m.markType === "shift_swap" && partnerVisible && m.swapPartnerEmployeeId) {
@@ -1831,6 +1856,15 @@ export function getOpsStatisticsForUser(
         leaveCount: members.reduce((a, c) => a + c.leaveCount, 0),
         shiftSwapCount: members.reduce((a, c) => a + c.shiftSwapCount, 0),
         swapSupportCount: members.reduce((a, c) => a + c.swapSupportCount, 0),
+        guestRequestedChangeCount: members.reduce(
+          (a, c) => a + c.guestRequestedChangeCount,
+          0
+        ),
+        selfRequestedChangeCount: members.reduce(
+          (a, c) => a + c.selfRequestedChangeCount,
+          0
+        ),
+        caddieChangeCount: members.reduce((a, c) => a + c.caddieChangeCount, 0),
         alertCaddieCount: members.filter((c) => c.hasAlert).length,
       };
     })
@@ -1844,6 +1878,8 @@ export function getOpsStatisticsForUser(
     let totalPenaltyDays = 0;
     let leaveCount = 0;
     let shiftSwapCount = 0;
+    let guestRequestedChangeCount = 0;
+    let selfRequestedChangeCount = 0;
 
     for (const p of db.penaltyRecords) {
       if (p.isVoided || !visibleIds.has(p.employeeId)) continue;
@@ -1856,7 +1892,12 @@ export function getOpsStatisticsForUser(
       if (m.isVoided || !visibleIds.has(m.employeeId)) continue;
       if (m.markDate >= r.fromDate && m.markDate <= r.toDate) {
         if (m.markType === "leave") leaveCount += 1;
-        else shiftSwapCount += 1;
+        else if (m.markType === "shift_swap") shiftSwapCount += 1;
+        else if (m.markType === "caddie_change_guest") {
+          guestRequestedChangeCount += 1;
+        } else if (m.markType === "caddie_change_self") {
+          selfRequestedChangeCount += 1;
+        }
       }
     }
 
@@ -1867,6 +1908,9 @@ export function getOpsStatisticsForUser(
       totalPenaltyDays: Number(totalPenaltyDays.toFixed(1)),
       leaveCount,
       shiftSwapCount,
+      guestRequestedChangeCount,
+      selfRequestedChangeCount,
+      caddieChangeCount: guestRequestedChangeCount + selfRequestedChangeCount,
     };
   });
 
@@ -1877,7 +1921,8 @@ export function getOpsStatisticsForUser(
         c.penaltyCount > 0 ||
         c.leaveCount > 0 ||
         c.shiftSwapCount > 0 ||
-        c.swapSupportCount > 0
+        c.swapSupportCount > 0 ||
+        c.caddieChangeCount > 0
     ).length,
     caddiesWithAlert: byCaddie.filter((c) => c.hasAlert).length,
     penaltyCount: byCaddie.reduce((a, c) => a + c.penaltyCount, 0),
@@ -1887,6 +1932,15 @@ export function getOpsStatisticsForUser(
     leaveCount: byCaddie.reduce((a, c) => a + c.leaveCount, 0),
     shiftSwapCount: byCaddie.reduce((a, c) => a + c.shiftSwapCount, 0),
     swapSupportCount: byCaddie.reduce((a, c) => a + c.swapSupportCount, 0),
+    guestRequestedChangeCount: byCaddie.reduce(
+      (a, c) => a + c.guestRequestedChangeCount,
+      0
+    ),
+    selfRequestedChangeCount: byCaddie.reduce(
+      (a, c) => a + c.selfRequestedChangeCount,
+      0
+    ),
+    caddieChangeCount: byCaddie.reduce((a, c) => a + c.caddieChangeCount, 0),
   };
 
   return {

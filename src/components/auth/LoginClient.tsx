@@ -108,7 +108,7 @@ export function LoginClient({
                     Đăng nhập Nội bộ
                   </h1>
                   <p className="text-xs text-[#54665f]">
-                    Nhập <strong>Mã số CD</strong> (VD: 01, 03, 78) hoặc <strong>Email</strong>
+                    Chỉ cần nhập <strong>Mã số CD</strong> (VD: 01, 78), <strong>cd01</strong> hoặc <strong>Email</strong>
                   </p>
                 </div>
               </div>
@@ -129,14 +129,14 @@ export function LoginClient({
             >
               <div>
                 <label className="block text-xs font-semibold text-[#13221d] mb-1.5">
-                  Mã số CD hoặc Email
+                  Mã số CD / Tên đăng nhập / Email
                 </label>
                 <input
                   type="text"
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="VD: 01, 03 hoặc master@edpcaddie.vn"
+                  placeholder="VD: 01, 78, cd01 hoặc master@dgl.vn"
                   className="w-full px-3.5 py-3 text-base sm:text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25 focus:border-[#0f4c3a]"
                 />
               </div>

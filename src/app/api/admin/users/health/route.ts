@@ -286,14 +286,14 @@ export async function POST(request: Request) {
         : "";
       const cleanCode = emp.employeeCode.toLowerCase().replace(/[^a-z0-9]/g, "");
       const rawLocal = cleanCd
-        ? `caddie${cleanCd}`
+        ? `cd${cleanCd}`
         : cleanCode
           ? `nv.${cleanCode}`
           : `nv.${idx + 1}`;
-      let email = `${rawLocal}@edpcaddie.vn`;
+      let email = `${rawLocal}@dgl.vn`;
       let suffix = 1;
       while (takenEmails.has(email)) {
-        email = `${rawLocal}.${suffix}@edpcaddie.vn`;
+        email = `${rawLocal}.${suffix}@dgl.vn`;
         suffix += 1;
       }
 

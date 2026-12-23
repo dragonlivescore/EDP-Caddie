@@ -278,7 +278,7 @@ function parseExcelRoster(excelPath, requestedSheet) {
       employmentStatus,
       adminNotes: noteParts.length ? noteParts.join(" | ") : null,
       isLeader,
-      email: (isLeader ? `totruong${teamNum}` : `caddie${cdCode}`) + "@edpcaddie.vn",
+      email: (isLeader ? `totruong${teamNum}` : `cd${cdCode}`) + "@dgl.vn",
       displayName: isLeader ? `${fixMissingSpaces(fullName)} (Tổ trưởng Tổ ${teamNum})` : fixMissingSpaces(fullName),
       role: isLeader ? "caddy_supervisor" : "caddy_employee",
       scopeTeam: isLeader ? `T${teamNum}` : null,
