@@ -4,6 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { validatePasswordStrength } from "@/lib/auth/password-policy";
 import {
+  PENALTY_STATUS_META,
+  normalizePenaltyStatus,
+} from "@/lib/ops/penalty-status";
+import {
   canAssignRole,
   canCreateEmployee,
   canEditEmployee,
@@ -57,6 +61,7 @@ import type {
   PenaltyMode,
   PenaltyRecord,
   PenaltyRecordView,
+  PenaltyStatus,
   PenaltySupplement,
   Position,
   ProfileChangeRequest,
@@ -1201,6 +1206,7 @@ function toPenaltyView(
     ...record,
     penaltyMode: record.penaltyMode ?? "days",
     customHandling: record.customHandling ?? null,
+    violationStatus: normalizePenaltyStatus(record.violationStatus),
     supplements: record.supplements ?? [],
     effectivePenaltyDays: getEffectivePenaltyDays(record),
     employeeName: emp?.fullName ?? "Không xác định",
@@ -1249,6 +1255,7 @@ export function recordPenaltyForUser(
     penaltyMode?: PenaltyMode;
     penaltyDays?: number;
     customHandling?: string | null;
+    violationStatus?: PenaltyStatus;
     notes?: string | null;
     clientRequestId?: string | null;
   }
@@ -1300,6 +1307,7 @@ export function recordPenaltyForUser(
     penaltyMode,
     penaltyDays: Math.round(rawDays * 10) / 10,
     customHandling,
+    violationStatus: normalizePenaltyStatus(input.violationStatus),
     supplements: [],
     notes: input.notes?.trim() || null,
     recordedBy: user.id,
@@ -1332,11 +1340,52 @@ export function recordPenaltyForUser(
       penaltyMode: record.penaltyMode,
       penaltyDays: record.penaltyDays,
       customHandling: record.customHandling,
+      violationStatus: record.violationStatus,
     },
     reason:
       penaltyMode === "custom"
         ? `Ghi nhận phạt CD ${emp.cdCode ?? emp.employeeCode} (Khác: ${customHandling}): ${record.violationContent}`
         : `Ghi nhận phạt CD ${emp.cdCode ?? emp.employeeCode} (${record.penaltyDays} ngày): ${record.violationContent}`,
+  });
+
+  return toPenaltyView(db, user, record);
+}
+
+export function updatePenaltyStatusForUser(
+  user: SessionUser,
+  penaltyId: string,
+  violationStatus: PenaltyStatus
+): PenaltyRecordView {
+  const db = loadDb();
+  const record = db.penaltyRecords.find((p) => p.id === penaltyId);
+  if (!record) throw new Error("Không tìm thấy phiếu phạt.");
+  if (record.isVoided) {
+    throw new Error("Không thể cập nhật trạng thái cho phiếu phạt đã hủy.");
+  }
+  const emp = db.employees.find((e) => e.id === record.employeeId);
+  if (!emp || !canWriteOpsForEmployee(user, emp)) {
+    throw new Error("Bạn không có quyền cập nhật trạng thái phiếu phạt này.");
+  }
+
+  const nextStatus = normalizePenaltyStatus(violationStatus);
+  const prevStatus = normalizePenaltyStatus(record.violationStatus);
+  if (prevStatus === nextStatus) {
+    return toPenaltyView(db, user, record);
+  }
+
+  const now = new Date().toISOString();
+  record.violationStatus = nextStatus;
+  record.updatedAt = now;
+  saveDb(db);
+
+  appendAuditLog({
+    actor: user,
+    action: "UPDATE_PENALTY_STATUS",
+    entityType: "penalty_record",
+    entityId: record.id,
+    oldData: { violationStatus: prevStatus },
+    newData: { violationStatus: nextStatus },
+    reason: `Đổi trạng thái lỗi CD ${emp.cdCode ?? emp.employeeCode}: ${PENALTY_STATUS_META[prevStatus].label} → ${PENALTY_STATUS_META[nextStatus].label}`,
   });
 
   return toPenaltyView(db, user, record);

@@ -223,14 +223,15 @@ export function getFeePeriodOverviewForUser(
     summary.totalHoles += entry.holes;
     summary.grandTotal = round2(summary.grandTotal + entry.feeValue);
 
-    if (entry.feeCategory === "daily") {
-      dailyEntries += 1;
-      dailyFee = round2(dailyFee + entry.feeValue);
-      summary.dailyByDate[entry.feeDate] = round2(
-        (summary.dailyByDate[entry.feeDate] ?? 0) + entry.feeValue
-      );
-      summary.dailyTotal = round2(summary.dailyTotal + entry.feeValue);
-    } else if (entry.feeCategory === "booking") {
+    // Fee hàng ngày là mặc định tổng fee trong ngày (bao gồm cả lượt Booking và Đèn đêm)
+    dailyEntries += 1;
+    dailyFee = round2(dailyFee + entry.feeValue);
+    summary.dailyByDate[entry.feeDate] = round2(
+      (summary.dailyByDate[entry.feeDate] ?? 0) + entry.feeValue
+    );
+    summary.dailyTotal = round2(summary.dailyTotal + entry.feeValue);
+
+    if (entry.feeCategory === "booking") {
       bookingEntries += 1;
       bookingFee = round2(bookingFee + entry.feeValue);
       summary.bookingByDate[entry.feeDate] = round2(
@@ -274,7 +275,11 @@ export function getFeePeriodOverviewForUser(
   const entries = visiblePeriodEntries
     .filter((entry) => {
       if (!includeVoided && entry.isVoided) return false;
-      if (filters?.category && entry.feeCategory !== filters.category) {
+      if (
+        filters?.category &&
+        filters.category !== "daily" &&
+        entry.feeCategory !== filters.category
+      ) {
         return false;
       }
       return true;

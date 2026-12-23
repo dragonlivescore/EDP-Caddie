@@ -19,6 +19,9 @@ const RecordPenaltySchema = z.object({
     .max(365, "Số ngày bị phạt tối đa 365 ngày")
     .optional(),
   customHandling: z.string().max(400).nullable().optional(),
+  violationStatus: z
+    .enum(["pending", "resolved", "report_submitted", "report_missing"])
+    .optional(),
   notes: z.string().max(400).nullable().optional(),
   clientRequestId: z.string().trim().min(4).max(100).nullable().optional(),
 });

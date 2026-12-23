@@ -227,6 +227,11 @@ export interface SessionUser {
 // =============================================================================
 export type AttendanceMarkType = "leave" | "shift_swap";
 export type PenaltyMode = "days" | "custom";
+export type PenaltyStatus =
+  | "pending"
+  | "resolved"
+  | "report_submitted"
+  | "report_missing";
 
 export interface PenaltySupplement {
   id: string;
@@ -250,6 +255,7 @@ export interface PenaltyRecord {
   penaltyMode: PenaltyMode;
   penaltyDays: number; // Số ngày bị phạt (VD: 0.5, 1, 2, 3, 5; 0 nếu nhắc nhở hoặc xử lý Khác)
   customHandling: string | null; // Hình thức xử lý thủ công khi chọn "Khác"
+  violationStatus: PenaltyStatus; // Trạng thái lỗi vi phạm
   supplements: PenaltySupplement[]; // Bổ sung xử lý phạt (có lý do, không ghi đè)
   notes: string | null;
   recordedBy: string | null;

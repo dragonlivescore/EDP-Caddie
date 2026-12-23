@@ -2,12 +2,13 @@
 
 import { ArrowLeftRight, CalendarOff, Gavel, X } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
-import { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/data/seed-200";
+import { PENALTY_STATUS_OPTIONS } from "@/lib/ops/penalty-status";
 import { cn, formatDateVi, getTodayIsoLocal } from "@/lib/utils";
 import type {
   EmployeeViewModel,
   PenaltyMode,
   PenaltyRecordView,
+  PenaltyStatus,
 } from "@/types/domain";
 import type { QuickActionType, VoidTargetState } from "./types";
 
@@ -32,6 +33,8 @@ export function OpsModals({
   setPenaltyDays,
   customHandling,
   setCustomHandling,
+  violationStatus,
+  setViolationStatus,
   actionNote,
   setActionNote,
   partnerSearch,
@@ -78,6 +81,8 @@ export function OpsModals({
   setPenaltyDays: (v: string) => void;
   customHandling: string;
   setCustomHandling: (v: string) => void;
+  violationStatus: PenaltyStatus;
+  setViolationStatus: (s: PenaltyStatus) => void;
   actionNote: string;
   setActionNote: (v: string) => void;
   partnerSearch: string;
@@ -342,18 +347,6 @@ export function OpsModals({
                     <label className="block text-xs font-bold text-[#13221d] mb-1.5">
                       4. Nội dung lỗi (*)
                     </label>
-                    <div className="flex flex-wrap gap-1.5 mb-2">
-                      {COMMON_VIOLATION_SUGGESTIONS.slice(0, 5).map((sug) => (
-                        <button
-                          key={sug}
-                          type="button"
-                          onClick={() => setViolationContent(sug)}
-                          className="text-[11px] px-2.5 py-1 rounded-full bg-stone-100 hover:bg-red-50 hover:text-red-800 text-[#13221d] text-left cursor-pointer"
-                        >
-                          {sug}
-                        </button>
-                      ))}
-                    </div>
                     <textarea
                       required
                       rows={3}
@@ -362,6 +355,32 @@ export function OpsModals({
                       placeholder="Ghi rõ nội dung lỗi vi phạm..."
                       className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-[#d6ddd5]"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#13221d] mb-1.5">
+                      5. Trạng thái lỗi vi phạm (*)
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {PENALTY_STATUS_OPTIONS.map((opt) => {
+                        const active = violationStatus === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setViolationStatus(opt.value)}
+                            className={cn(
+                              "px-3 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer text-center",
+                              active
+                                ? `${opt.activeButtonClass} shadow-xs`
+                                : "bg-white border-[#d6ddd5] text-[#13221d] hover:bg-stone-50"
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </>
               )}

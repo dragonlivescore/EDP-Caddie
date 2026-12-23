@@ -1,4 +1,4 @@
-import type { AttendanceMarkType, PenaltyMode } from "@/types/domain";
+import type { AttendanceMarkType, PenaltyMode, PenaltyStatus } from "@/types/domain";
 
 const OFFLINE_OPS_QUEUE_KEY = "dragon_edp_offline_ops_queue_v1";
 const CACHED_OPS_CADDIES_KEY = "dragon_edp_cached_ops_caddies_v1";
@@ -10,6 +10,7 @@ export interface OfflinePenaltyPayload {
   penaltyMode: PenaltyMode;
   penaltyDays: number;
   customHandling: string | null;
+  violationStatus?: PenaltyStatus;
   notes: string | null;
   clientRequestId: string;
 }

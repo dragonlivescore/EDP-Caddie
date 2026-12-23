@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { PENALTY_STATUS_META, normalizePenaltyStatus } from "@/lib/ops/penalty-status";
 import { formatDateVi } from "@/lib/utils";
 import type { OpsStatisticsResult } from "@/types/domain";
 
@@ -67,6 +68,7 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     "Tổ",
     "Ngày mắc lỗi",
     "Nội dung lỗi",
+    "Trạng thái lỗi",
     "Số ngày bị phạt (Tổng)",
     "Hình thức xử lý khác & Bổ sung",
     "Ghi chú",
@@ -92,6 +94,7 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
         p.teamName ?? "",
         formatDateVi(p.incidentDate),
         p.violationContent,
+        PENALTY_STATUS_META[normalizePenaltyStatus(p.violationStatus)].label,
         p.effectivePenaltyDays,
         handlingSummary,
         p.notes ?? "",
@@ -105,6 +108,7 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     { wch: 10 },
     { wch: 14 },
     { wch: 42 },
+    { wch: 22 },
     { wch: 20 },
     { wch: 44 },
     { wch: 24 },

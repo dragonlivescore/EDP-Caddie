@@ -38,6 +38,7 @@ import type {
   OpsStatisticsResult,
   PenaltyMode,
   PenaltyRecordView,
+  PenaltyStatus,
   Team,
 } from "@/types/domain";
 import { OpsAttendanceTab } from "./ops/OpsAttendanceTab";
@@ -103,6 +104,7 @@ export function OpsTrackerClient({
   const [penaltyMode, setPenaltyMode] = useState<PenaltyMode>("days");
   const [penaltyDays, setPenaltyDays] = useState<string>("1");
   const [customHandling, setCustomHandling] = useState("");
+  const [violationStatus, setViolationStatus] = useState<PenaltyStatus>("pending");
   const [actionNote, setActionNote] = useState("");
   const [partnerSearch, setPartnerSearch] = useState("");
   const [partnerEmpId, setPartnerEmpId] = useState<string>("");
@@ -306,6 +308,7 @@ export function OpsTrackerClient({
     setPenaltyMode("days");
     setPenaltyDays("1");
     setCustomHandling("");
+    setViolationStatus("pending");
     setActionNote("");
     setPartnerSearch("");
     setPartnerEmpId("");
@@ -393,6 +396,7 @@ export function OpsTrackerClient({
                     ? Number(penaltyDays || 0)
                     : Number(penaltyDays),
                 customHandling: penaltyMode === "custom" ? customHandling : null,
+                violationStatus,
                 notes: actionNote || null,
                 clientRequestId,
               },
@@ -441,6 +445,7 @@ export function OpsTrackerClient({
                 ? Number(penaltyDays || 0)
                 : Number(penaltyDays),
             customHandling: penaltyMode === "custom" ? customHandling : null,
+            violationStatus,
             notes: actionNote || null,
             clientRequestId,
           }),
@@ -490,6 +495,38 @@ export function OpsTrackerClient({
       queueItemAndToast();
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleUpdatePenaltyStatus(
+    penaltyId: string,
+    nextStatus: PenaltyStatus
+  ) {
+    setToast(null);
+    try {
+      const res = await fetch(`/api/ops/penalties/${penaltyId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ violationStatus: nextStatus }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setToast({
+          type: "err",
+          text: json.error || "Không thể cập nhật trạng thái lỗi vi phạm.",
+        });
+        return;
+      }
+      setToast({
+        type: "ok",
+        text: "Đã cập nhật trạng thái lỗi vi phạm.",
+      });
+      refreshCurrent();
+    } catch {
+      setToast({
+        type: "err",
+        text: "Mất kết nối mạng, không thể cập nhật trạng thái lỗi.",
+      });
     }
   }
 
@@ -1056,6 +1093,7 @@ export function OpsTrackerClient({
       {viewTab === "penalties" && (
         <OpsPenaltiesTab
           filteredPenalties={filteredPenalties}
+          onUpdateStatus={handleUpdatePenaltyStatus}
           onSelectSupplement={(p) => {
             setSuppTarget(p);
             setSuppMode("days");
@@ -1095,6 +1133,8 @@ export function OpsTrackerClient({
         setPenaltyDays={setPenaltyDays}
         customHandling={customHandling}
         setCustomHandling={setCustomHandling}
+        violationStatus={violationStatus}
+        setViolationStatus={setViolationStatus}
         actionNote={actionNote}
         setActionNote={setActionNote}
         partnerSearch={partnerSearch}

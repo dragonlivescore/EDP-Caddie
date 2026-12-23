@@ -17,6 +17,7 @@ import type {
   OpsStatisticsResult,
   PenaltyMode,
   PenaltyRecordView,
+  PenaltyStatus,
   Position,
   ProfileChangeRequestStatus,
   ProfileChangeRequestView,
@@ -94,9 +95,16 @@ export interface DataRepository {
       penaltyMode?: PenaltyMode;
       penaltyDays?: number;
       customHandling?: string | null;
+      violationStatus?: PenaltyStatus;
       notes?: string | null;
       clientRequestId?: string | null;
     }
+  ): Promise<PenaltyRecordView>;
+
+  updatePenaltyStatusForUser(
+    user: SessionUser,
+    penaltyId: string,
+    violationStatus: PenaltyStatus
   ): Promise<PenaltyRecordView>;
 
   addPenaltySupplementForUser(

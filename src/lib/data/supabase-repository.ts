@@ -24,6 +24,7 @@ import {
   runWithDbSnapshot,
   submitProfileChangeRequestForUser,
   updateEmployeeForUser,
+  updatePenaltyStatusForUser,
   updateUserAccountForAdmin,
   voidOpsRecordForUser,
 } from "./repository";
@@ -79,6 +80,7 @@ import type {
   OpsStatisticsResult,
   PenaltyMode,
   PenaltyRecordView,
+  PenaltyStatus,
   Position,
   ProfileChangeRequestStatus,
   ProfileChangeRequestView,
@@ -421,6 +423,7 @@ export class SupabaseDataRepository implements DataRepository {
       penaltyMode?: PenaltyMode;
       penaltyDays?: number;
       customHandling?: string | null;
+      violationStatus?: PenaltyStatus;
       notes?: string | null;
       clientRequestId?: string | null;
     }
@@ -452,6 +455,39 @@ export class SupabaseDataRepository implements DataRepository {
         newPenalties.map(penaltyRecordToRow)
       );
     }
+    if (newAudits.length > 0) {
+      await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    }
+    return view;
+  }
+
+  async updatePenaltyStatusForUser(
+    user: SessionUser,
+    penaltyId: string,
+    violationStatus: PenaltyStatus
+  ): Promise<PenaltyRecordView> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      ops: true,
+    });
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const view = runWithDbSnapshot(snapshot, () =>
+      updatePenaltyStatusForUser(user, penaltyId, violationStatus)
+    );
+
+    const updated = snapshot.penaltyRecords.find((p) => p.id === penaltyId);
+    if (updated) {
+      await updateRowById(client, "penalty_records", updated.id, {
+        violation_status: updated.violationStatus,
+        updated_at: updated.updatedAt,
+      });
+    }
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
     if (newAudits.length > 0) {
       await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     }

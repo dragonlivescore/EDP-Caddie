@@ -1,3 +1,4 @@
+import { normalizePenaltyStatus } from "@/lib/ops/penalty-status";
 import type {
   AssessmentAppeal,
   AssessmentApproval,
@@ -418,6 +419,7 @@ export function rowToPenaltyRecord(
     penaltyMode: str(row.penalty_mode, "days") as PenaltyMode,
     penaltyDays: num(row.penalty_days, 0),
     customHandling: nullableStr(row.custom_handling),
+    violationStatus: normalizePenaltyStatus(row.violation_status),
     supplements: supplementsByPenaltyId?.get(id) ?? [],
     notes: nullableStr(row.notes),
     recordedBy: nullableStr(row.recorded_by),
@@ -445,6 +447,7 @@ export function penaltyRecordToRow(record: PenaltyRecord): SqlRow {
     penalty_mode: record.penaltyMode,
     penalty_days: record.penaltyDays,
     custom_handling: record.customHandling,
+    violation_status: normalizePenaltyStatus(record.violationStatus),
     notes: record.notes,
     recorded_by: record.recordedBy,
     recorded_by_name: record.recordedByName,

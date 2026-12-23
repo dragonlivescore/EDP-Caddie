@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  Check,
   CheckCircle2,
   CloudOff,
   Lock,
@@ -14,7 +15,6 @@ import {
 } from "lucide-react";
 import {
   FEE_CATEGORY_META,
-  FEE_CATEGORY_ORDER,
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
   formatFeeNumber,
@@ -178,9 +178,13 @@ export function MyFeeSigningPanel({
         throw new Error(json.error || "Không thể ghi nhận ký fee");
       }
       setNote("");
+      const signedDesc =
+        category === "daily"
+          ? "FEE HÀNG NGÀY"
+          : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[category].label}`;
       setFeedback({
         type: "success",
-        text: `Đã ký ${FEE_CATEGORY_META[category].label} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}.`,
+        text: `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}.`,
       });
       await refreshOverview();
     } catch (err) {
@@ -288,11 +292,16 @@ export function MyFeeSigningPanel({
       )}
 
       {/* 3 Personal Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="rounded-xl bg-[#f4faf6] border border-[#dce9e1] p-3">
-          <p className="text-[11px] text-[#536d64] font-semibold">Hàng ngày</p>
-          <p className="text-lg font-bold font-mono text-[#08634e] mt-0.5">
-            {formatFeeNumber(mySummary?.dailyTotal ?? 0)}
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="rounded-xl bg-[#fef9c3] border border-amber-300/70 p-3">
+          <p className="text-[11px] text-[#854d0e] font-bold">
+            Hàng ngày (Tổng)
+          </p>
+          <p className="text-lg font-bold font-mono text-[#854d0e] mt-0.5">
+            {formatFeeNumber(mySummary?.dailyTotal ?? 0)}{" "}
+            <span className="text-[11px] font-normal">
+              ({mySummary?.totalHoles ?? 0} hố)
+            </span>
           </p>
         </div>
         <div className="rounded-xl bg-[#f4f6ff] border border-indigo-100 p-3">
@@ -305,15 +314,6 @@ export function MyFeeSigningPanel({
           <p className="text-[11px] text-amber-800 font-semibold">Đèn đêm</p>
           <p className="text-lg font-bold font-mono text-amber-800 mt-0.5">
             {formatFeeNumber(mySummary?.nightTotal ?? 0)}
-          </p>
-        </div>
-        <div className="rounded-xl bg-[#fef9c3] border border-amber-300/70 p-3">
-          <p className="text-[11px] text-[#854d0e] font-bold">Tổng kỳ này</p>
-          <p className="text-lg font-bold font-mono text-[#854d0e] mt-0.5">
-            {formatFeeNumber(mySummary?.grandTotal ?? 0)}{" "}
-            <span className="text-[11px] font-normal">
-              ({mySummary?.totalHoles ?? 0} hố)
-            </span>
           </p>
         </div>
       </div>
@@ -345,25 +345,86 @@ export function MyFeeSigningPanel({
           onSubmit={handleSign}
           className="rounded-2xl border border-[#dce9e1] bg-[#f8fbf9] p-3.5 sm:p-4 space-y-3.5"
         >
-          {/* Category Pills */}
-          <div className="grid grid-cols-3 gap-2">
-            {FEE_CATEGORY_ORDER.map((cat) => {
-              const active = category === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
-                    active
-                      ? "bg-[#08634e] text-white border-[#08634e]"
-                      : "bg-white text-[#15342d] border-[#cfe5d8] hover:bg-[#eef6f1]"
+          {/* Mặc định tính vào Fee hàng ngày + 2 dấu tích lớn Booking & Đèn đêm */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-[#15342d]">
+                Mặc định tính vào{" "}
+                <span className="text-[#08634e] font-bold">Fee hàng ngày</span>.
+                Đánh dấu nếu là lượt đặc biệt:
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={category === "booking"}
+                onClick={() =>
+                  setCategory((prev) => (prev === "booking" ? "daily" : "booking"))
+                }
+                className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border-2 text-left transition flex items-center gap-3 cursor-pointer ${
+                  category === "booking"
+                    ? "bg-[#eef2ff] text-[#1e1b4b] border-indigo-600 ring-2 ring-indigo-500/20 shadow-2xs"
+                    : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-indigo-400"
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
+                    category === "booking"
+                      ? "bg-indigo-600 border-indigo-600 text-white"
+                      : "bg-white border-indigo-300 text-transparent"
                   }`}
+                  aria-hidden="true"
                 >
-                  {FEE_CATEGORY_META[cat].shortLabel}
-                </button>
-              );
-            })}
+                  <Check className="w-4.5 h-4.5 stroke-[3]" />
+                </span>
+                <div>
+                  <p className="text-sm font-extrabold leading-tight">
+                    Fee Booking
+                  </p>
+                  <p className="text-[11px] text-[#536d64] mt-0.5">
+                    {category === "booking"
+                      ? "Đang tích chọn · Đưa vào bảng Booking"
+                      : "Tích chọn nếu là lượt Booking"}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={category === "night"}
+                onClick={() =>
+                  setCategory((prev) => (prev === "night" ? "daily" : "night"))
+                }
+                className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border-2 text-left transition flex items-center gap-3 cursor-pointer ${
+                  category === "night"
+                    ? "bg-[#fff8e6] text-[#78350f] border-amber-500 ring-2 ring-amber-500/25 shadow-2xs"
+                    : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-amber-400"
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
+                    category === "night"
+                      ? "bg-amber-600 border-amber-600 text-white"
+                      : "bg-white border-amber-400 text-transparent"
+                  }`}
+                  aria-hidden="true"
+                >
+                  <Check className="w-4.5 h-4.5 stroke-[3]" />
+                </span>
+                <div>
+                  <p className="text-sm font-extrabold leading-tight">
+                    Fee Đèn đêm
+                  </p>
+                  <p className="text-[11px] text-[#536d64] mt-0.5">
+                    {category === "night"
+                      ? "Đang tích chọn · Đưa vào bảng Đèn đêm"
+                      : "Tích chọn nếu là lượt Đèn đêm"}
+                  </p>
+                </div>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -435,7 +496,9 @@ export function MyFeeSigningPanel({
             <CheckCircle2 className="w-4.5 h-4.5" />
             {submitting
               ? "Đang lưu lượt ký..."
-              : `Xác nhận ký ${FEE_CATEGORY_META[category].shortLabel} · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`}
+              : category === "daily"
+                ? `Xác nhận ký Hàng ngày · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`
+                : `Xác nhận ký Hàng ngày + ${FEE_CATEGORY_META[category].shortLabel} · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`}
           </button>
 
           <p className="text-[11px] text-[#536d64] flex items-start gap-1.5">
@@ -474,12 +537,19 @@ export function MyFeeSigningPanel({
                       {formatDateVi(entry.feeDate)}
                     </span>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                        CATEGORY_PILL_STYLE[entry.feeCategory]
-                      }`}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.daily}`}
                     >
-                      {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                      Hàng ngày
                     </span>
+                    {entry.feeCategory !== "daily" && (
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          CATEGORY_PILL_STYLE[entry.feeCategory]
+                        }`}
+                      >
+                        + {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-[#536d64] truncate">
                     Ký lúc {formatDateTimeVi(entry.createdAt)}

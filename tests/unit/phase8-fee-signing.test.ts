@@ -243,6 +243,8 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       holes: 9,
     });
     const overview = getFeePeriodOverviewForUser(secretaryWithCd);
+    expect(overview.totals.dailyEntries).toBe(1);
+    expect(overview.totals.dailyFee).toBe(0.5);
     expect(overview.totals.nightEntries).toBe(1);
     expect(overview.totals.nightFee).toBe(0.5);
     expect(overview.entries[0].canVoid).toBe(false);
@@ -460,19 +462,28 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       overview.byCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
     expect(rowIdx).toBeGreaterThanOrEqual(3);
 
+    // Sheet 1 (FEE HÀNG NGÀY) = tổng fee trong ngày (1 + 1.5 + 2 + 0.5 = 5)
     const dailyTotalCell = dailySheet.getRow(rowIdx).getCell(38);
     expect(dailyTotalCell.value).toMatchObject({
       formula: `SUM(H${rowIdx}:AK${rowIdx})`,
-      result: 2.5,
+      result: 5,
     });
     expect(
       (dailyTotalCell.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb
     ).toBe("FFFFFF00");
 
+    // Verify dailySheet includes booking (10/12 -> col 22) and night (20/12 -> col 32)
+    expect(dailySheet.getRow(rowIdx).getCell(22).value).toBe(2);
+    expect(dailySheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
+
+    // Sheet 2 (FEE BOOKING) & Sheet 3 (FEE ĐÈN ĐÊM) remain separate sheets
     const bookingTotalCell = bookingSheet.getRow(rowIdx).getCell(38);
     expect(bookingTotalCell.value).toMatchObject({ result: 2 });
+    expect(bookingSheet.getRow(rowIdx).getCell(8).value).toBeNull();
+    expect(bookingSheet.getRow(rowIdx).getCell(22).value).toBe(2);
 
     const nightTotalCell = nightSheet.getRow(rowIdx).getCell(38);
     expect(nightTotalCell.value).toMatchObject({ result: 0.5 });
+    expect(nightSheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
   });
 });

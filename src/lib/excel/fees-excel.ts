@@ -85,9 +85,9 @@ const FILL_SUMMARY_ROW: ExcelJS.Fill = {
 
 /**
  * Xuất workbook Excel 3 bảng khớp 100% mẫu Dragon Golf Links:
- * - Sheet 1: FEE HÀNG NGÀY
- * - Sheet 2: FEE BOOKING (có thêm cột off t5)
- * - Sheet 3: FEE ĐÈN ĐÊM
+ * - Sheet 1: FEE HÀNG NGÀY (tổng fee trong ngày, bao gồm cả Booking & Đèn đêm)
+ * - Sheet 2: FEE BOOKING (sheet riêng các lượt Booking, có thêm cột off t5)
+ * - Sheet 3: FEE ĐÈN ĐÊM (sheet riêng các lượt Đèn đêm)
  */
 export async function buildFeePeriodWorkbook(
   overview: FeePeriodOverview

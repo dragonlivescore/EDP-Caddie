@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   Ban,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -21,7 +22,6 @@ import {
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import {
   FEE_CATEGORY_META,
-  FEE_CATEGORY_ORDER,
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
   formatFeeNumber,
@@ -250,9 +250,18 @@ export function FeeTrackerClient({
       .slice(0, 6);
   }, [canSignAny, caddies, cdInput, matchedCaddie]);
 
+  const isBookingChecked = activeCategory === "booking";
+  const isNightChecked = activeCategory === "night";
+
+  const toggleSpecialCategory = (cat: "booking" | "night") => {
+    setActiveCategory((prev) => (prev === cat ? "daily" : cat));
+  };
+
   const activeCategoryStats = useMemo(() => {
     const activeEntries = overview.entries.filter(
-      (e) => !e.isVoided && e.feeCategory === activeCategory
+      (e) =>
+        !e.isVoided &&
+        (activeCategory === "daily" || e.feeCategory === activeCategory)
     );
     const holes = activeEntries.reduce((acc, e) => acc + e.holes, 0);
     const fee =
@@ -275,7 +284,11 @@ export function FeeTrackerClient({
     const qCd = normalizeCdCode(searchQuery);
     return overview.entries.filter((e) => {
       if (!showVoided && e.isVoided) return false;
-      if (!showAllCategoriesInLog && e.feeCategory !== activeCategory) {
+      if (
+        !showAllCategoriesInLog &&
+        activeCategory !== "daily" &&
+        e.feeCategory !== activeCategory
+      ) {
         return false;
       }
       if (!q) return true;
@@ -372,9 +385,13 @@ export function FeeTrackerClient({
         setCdInput("");
         setSelectedEmployeeId("");
       }
+      const signedCategoryDesc =
+        activeCategory === "daily"
+          ? "FEE HÀNG NGÀY"
+          : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[activeCategory].label}`;
       setFeedback({
         type: "success",
-        text: `Đã ký ${FEE_CATEGORY_META[activeCategory].label} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
+        text: `Đã ký ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
       });
       await fetchPeriodData(periodCode, filterTeamId || undefined);
     } catch (err) {
@@ -635,47 +652,147 @@ export function FeeTrackerClient({
           </div>
         )}
 
-        {/* 3 Category Tabs */}
-        <div className="grid grid-cols-3 gap-2">
-          {FEE_CATEGORY_ORDER.map((cat) => {
-            const meta = FEE_CATEGORY_META[cat];
-            const isActive = activeCategory === cat;
-            const catFee =
-              cat === "daily"
-                ? overview.totals.dailyFee
-                : cat === "booking"
-                  ? overview.totals.bookingFee
-                  : overview.totals.nightFee;
-            const catCount =
-              cat === "daily"
-                ? overview.totals.dailyEntries
-                : cat === "booking"
-                  ? overview.totals.bookingEntries
-                  : overview.totals.nightEntries;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setActiveCategory(cat)}
-                className={`rounded-xl border px-2.5 py-2.5 text-left transition ${
-                  isActive
-                    ? "bg-[#08634e] text-white border-[#08634e] shadow-2xs"
-                    : "bg-[#f8fbf9] text-[#15342d] border-[#dce9e1] hover:bg-[#eef6f1]"
-                }`}
-              >
-                <p className="text-[11px] sm:text-xs font-bold leading-tight truncate">
-                  {meta.shortLabel}
+        {/* Fee hàng ngày mặc định (Tổng trong ngày) + 2 dấu tích lớn Booking & Đèn đêm */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {/* Mặc định: Fee hàng ngày (Tổng fee trong ngày) */}
+          <button
+            type="button"
+            onClick={() => setActiveCategory("daily")}
+            className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center justify-between gap-3 ${
+              activeCategory === "daily"
+                ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
+                : "bg-[#edf8f2] text-[#15342d] border-[#08634e]/40 hover:border-[#08634e]"
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-sm font-extrabold leading-tight">
+                  Fee hàng ngày
                 </p>
-                <p
-                  className={`text-[11px] font-mono mt-1 ${
-                    isActive ? "text-[#e7cf96] font-bold" : "text-[#536d64]"
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    activeCategory === "daily"
+                      ? "bg-white/20 text-[#f6e2b3]"
+                      : "bg-[#08634e]/10 text-[#08634e]"
                   }`}
                 >
-                  {formatFeeNumber(catFee)} fee · {catCount} lượt
+                  Mặc định · Tổng ngày
+                </span>
+              </div>
+              <p
+                className={`text-xs font-mono mt-1.5 ${
+                  activeCategory === "daily"
+                    ? "text-[#e7cf96] font-bold"
+                    : "text-[#31594c] font-semibold"
+                }`}
+              >
+                {formatFeeNumber(overview.totals.dailyFee)} fee ·{" "}
+                {overview.totals.dailyEntries} lượt
+              </p>
+            </div>
+            <span
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                activeCategory === "daily"
+                  ? "bg-white/20 text-white"
+                  : "bg-[#08634e] text-white"
+              }`}
+              aria-hidden="true"
+            >
+              <Check className="w-4 h-4 stroke-[3]" />
+            </span>
+          </button>
+
+          {/* Dấu tích lớn 1: Fee Booking */}
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isBookingChecked}
+            onClick={() => toggleSpecialCategory("booking")}
+            className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center gap-3.5 cursor-pointer ${
+              isBookingChecked
+                ? "bg-[#eef2ff] text-[#1e1b4b] border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs"
+                : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-indigo-400 hover:bg-[#f6f8ff]"
+            }`}
+          >
+            <span
+              className={`w-8 h-8 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
+                isBookingChecked
+                  ? "bg-indigo-600 border-indigo-600 text-white shadow-xs"
+                  : "bg-white border-indigo-300 text-transparent"
+              }`}
+              aria-hidden="true"
+            >
+              <Check className="w-5 h-5 stroke-[3]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm sm:text-base font-extrabold leading-tight">
+                  Fee Booking
                 </p>
-              </button>
-            );
-          })}
+                {isBookingChecked && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white shrink-0">
+                    Đang tích chọn
+                  </span>
+                )}
+              </div>
+              <p
+                className={`text-xs font-mono mt-1 ${
+                  isBookingChecked
+                    ? "text-indigo-800 font-bold"
+                    : "text-[#536d64]"
+                }`}
+              >
+                {formatFeeNumber(overview.totals.bookingFee)} fee ·{" "}
+                {overview.totals.bookingEntries} lượt
+              </p>
+            </div>
+          </button>
+
+          {/* Dấu tích lớn 2: Fee Đèn đêm */}
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isNightChecked}
+            onClick={() => toggleSpecialCategory("night")}
+            className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center gap-3.5 cursor-pointer ${
+              isNightChecked
+                ? "bg-[#fff8e6] text-[#78350f] border-amber-500 ring-2 ring-amber-500/25 shadow-xs"
+                : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-amber-400 hover:bg-[#fffcf2]"
+            }`}
+          >
+            <span
+              className={`w-8 h-8 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
+                isNightChecked
+                  ? "bg-amber-600 border-amber-600 text-white shadow-xs"
+                  : "bg-white border-amber-400 text-transparent"
+              }`}
+              aria-hidden="true"
+            >
+              <Check className="w-5 h-5 stroke-[3]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm sm:text-base font-extrabold leading-tight">
+                  Fee Đèn đêm
+                </p>
+                {isNightChecked && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-600 text-white shrink-0">
+                    Đang tích chọn
+                  </span>
+                )}
+              </div>
+              <p
+                className={`text-xs font-mono mt-1 ${
+                  isNightChecked
+                    ? "text-amber-900 font-bold"
+                    : "text-[#536d64]"
+                }`}
+              >
+                {formatFeeNumber(overview.totals.nightFee)} fee ·{" "}
+                {overview.totals.nightEntries} lượt
+              </p>
+            </div>
+          </button>
         </div>
       </section>
 
@@ -713,7 +830,7 @@ export function FeeTrackerClient({
             {formatFeeNumber(activeCategoryStats.fee)}
           </p>
           <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
-            Cả 3 bảng: {formatFeeNumber(overview.totals.totalFee)}
+            Tổng hàng ngày: {formatFeeNumber(overview.totals.dailyFee)}
           </p>
         </div>
       </section>
@@ -762,19 +879,31 @@ export function FeeTrackerClient({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
             <div>
               <h2 className="text-sm sm:text-base font-bold text-[#15342d]">
-                Ký nhanh · {FEE_CATEGORY_META[activeCategory].label}
+                Ký nhanh ·{" "}
+                {activeCategory === "daily"
+                  ? "FEE HÀNG NGÀY"
+                  : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[activeCategory].label}`}
               </h2>
               <p className="text-xs text-[#536d64]">
                 {canSignAny
-                  ? "Nhập số CD, chọn ngày & chạm số hố để ghi nhận lượt phục vụ."
-                  : `Tự ký fee cho bản thân trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất.`}
+                  ? "Mặc định tính vào tổng Fee hàng ngày. Tích chọn Fee Booking hoặc Fee Đèn đêm ở trên nếu áp dụng."
+                  : `Tự ký fee cho bản thân trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất (mặc định tính vào tổng Fee hàng ngày).`}
               </p>
             </div>
-            <span
-              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS[activeCategory]}`}
-            >
-              {FEE_CATEGORY_META[activeCategory].label}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.daily}`}
+              >
+                FEE HÀNG NGÀY
+              </span>
+              {activeCategory !== "daily" && (
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS[activeCategory]}`}
+                >
+                  + {FEE_CATEGORY_META[activeCategory].label}
+                </span>
+              )}
+            </div>
           </div>
 
           <form onSubmit={handleSignSubmit} className="space-y-4">
@@ -933,7 +1062,9 @@ export function FeeTrackerClient({
                 <CheckCircle2 className="w-4 h-4" />
                 {submitting
                   ? "Đang ghi nhận..."
-                  : `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
+                  : activeCategory === "daily"
+                    ? `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
+                    : `Xác nhận ký fee (+ ${FEE_CATEGORY_META[activeCategory].shortLabel}) · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
               </button>
             </div>
           </form>
@@ -1080,12 +1211,19 @@ export function FeeTrackerClient({
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`px-2 py-0.5 rounded-full border font-semibold ${
-                              CATEGORY_BADGE_CLASS[entry.feeCategory]
-                            }`}
+                            className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.daily}`}
                           >
-                            {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                            Hàng ngày
                           </span>
+                          {entry.feeCategory !== "daily" && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full border font-semibold ${
+                                CATEGORY_BADGE_CLASS[entry.feeCategory]
+                              }`}
+                            >
+                              + {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                            </span>
+                          )}
                           <span className="text-[#536d64]">
                             Ký bởi: {entry.recordedByName}
                           </span>
@@ -1163,13 +1301,22 @@ export function FeeTrackerClient({
                             {entry.teamCode || "—"}
                           </td>
                           <td className="px-3 py-3">
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${
-                                CATEGORY_BADGE_CLASS[entry.feeCategory]
-                              }`}
-                            >
-                              {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.daily}`}
+                              >
+                                Hàng ngày
+                              </span>
+                              {entry.feeCategory !== "daily" && (
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${
+                                    CATEGORY_BADGE_CLASS[entry.feeCategory]
+                                  }`}
+                                >
+                                  + {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-3 text-right font-mono">
                             <span
@@ -1237,12 +1384,11 @@ export function FeeTrackerClient({
                   <th className="px-4 py-3 w-12">STT</th>
                   <th className="px-3 py-3">CD / Họ và tên</th>
                   <th className="px-3 py-3">Tổ</th>
-                  <th className="px-3 py-3 text-right">Hàng ngày</th>
-                  <th className="px-3 py-3 text-right">Booking</th>
-                  <th className="px-3 py-3 text-right">Đèn đêm</th>
                   <th className="px-3 py-3 text-right bg-[#fef9c3]/70 text-[#854d0e]">
-                    TỔNG FEE
+                    Hàng ngày (Tổng)
                   </th>
+                  <th className="px-3 py-3 text-right">Booking (Riêng)</th>
+                  <th className="px-3 py-3 text-right">Đèn đêm (Riêng)</th>
                   <th className="px-4 py-3 text-right">Số hố / Lượt</th>
                 </tr>
               </thead>
@@ -1272,14 +1418,8 @@ export function FeeTrackerClient({
                     <td className="px-3 py-2.5 font-mono text-[#536d64]">
                       {row.teamCode || "—"}
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {row.dailyTotal > 0 ? (
-                        <span className="font-semibold text-[#08634e]">
-                          {formatFeeNumber(row.dailyTotal)}
-                        </span>
-                      ) : (
-                        <span className="text-stone-300">0</span>
-                      )}
+                    <td className="px-3 py-2.5 text-right font-mono font-bold bg-[#fef9c3]/40 text-[#854d0e]">
+                      {formatFeeNumber(row.dailyTotal)}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono">
                       {row.bookingTotal > 0 ? (
@@ -1298,9 +1438,6 @@ export function FeeTrackerClient({
                       ) : (
                         <span className="text-stone-300">0</span>
                       )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-bold bg-[#fef9c3]/40 text-[#854d0e]">
-                      {formatFeeNumber(row.grandTotal)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-[#536d64]">
                       {row.totalHoles} hố ({row.entryCount})

@@ -15,7 +15,11 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
-import { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/data/seed-200";
+import {
+  PENALTY_STATUS_META,
+  PENALTY_STATUS_OPTIONS,
+  normalizePenaltyStatus,
+} from "@/lib/ops/penalty-status";
 import {
   cn,
   formatDateVi,
@@ -25,7 +29,12 @@ import {
   getMonthDateRange,
   getTodayIsoLocal,
 } from "@/lib/utils";
-import type { OpsStatisticsResult, PenaltyMode, PenaltyRecordView } from "@/types/domain";
+import type {
+  OpsStatisticsResult,
+  PenaltyMode,
+  PenaltyRecordView,
+  PenaltyStatus,
+} from "@/types/domain";
 
 function shiftMonth(monthKey: string, delta: number): string {
   const m = monthKey.match(/^(\d{4})-(\d{2})$/);
@@ -70,6 +79,7 @@ export function EmployeeOpsPanel({
   const [penaltyMode, setPenaltyMode] = useState<PenaltyMode>("days");
   const [days, setDays] = useState("1");
   const [customHandling, setCustomHandling] = useState("");
+  const [violationStatus, setViolationStatus] = useState<PenaltyStatus>("pending");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -144,6 +154,7 @@ export function EmployeeOpsPanel({
               penaltyMode,
               penaltyDays: penaltyMode === "custom" ? Number(days || 0) : Number(days),
               customHandling: penaltyMode === "custom" ? customHandling : null,
+              violationStatus,
               notes: note || null,
             }
           : {
@@ -175,10 +186,34 @@ export function EmployeeOpsPanel({
       setQuickForm("none");
       setViolation("");
       setCustomHandling("");
+      setViolationStatus("pending");
       setNote("");
       void loadRange({ m: mode, mk: month, f: fromDate, t: toDate });
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleUpdateStatus(penaltyId: string, nextStatus: PenaltyStatus) {
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/ops/penalties/${penaltyId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ violationStatus: nextStatus }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setMsg({
+          type: "err",
+          text: json.error || "Không thể cập nhật trạng thái lỗi vi phạm.",
+        });
+        return;
+      }
+      setMsg({ type: "ok", text: "Đã cập nhật trạng thái lỗi vi phạm." });
+      void loadRange({ m: mode, mk: month, f: fromDate, t: toDate });
+    } catch {
+      setMsg({ type: "err", text: "Không thể kết nối máy chủ." });
     }
   }
 
@@ -368,6 +403,7 @@ export function EmployeeOpsPanel({
                     setQuickForm("penalty");
                     setPenaltyMode("days");
                     setDays("1");
+                    setViolationStatus("pending");
                     setDateVal(getTodayIsoLocal());
                   }}
                   className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-red-50 text-red-800 border border-red-200 hover:bg-red-100 cursor-pointer"
@@ -479,28 +515,40 @@ export function EmployeeOpsPanel({
             </div>
 
             {quickForm === "penalty" && (
-              <div>
-                <label className="block font-semibold mb-1">Nội dung lỗi (*)</label>
-                <div className="flex flex-wrap gap-1 mb-1.5">
-                  {COMMON_VIOLATION_SUGGESTIONS.slice(0, 3).map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => setViolation(s)}
-                      className="px-2 py-0.5 rounded-full bg-white border border-[#d6ddd5] text-[10px] hover:border-red-300 cursor-pointer"
-                    >
-                      {s}
-                    </button>
-                  ))}
+              <>
+                <div>
+                  <label className="block font-semibold mb-1">Nội dung lỗi (*)</label>
+                  <input
+                    required
+                    value={violation}
+                    onChange={(e) => setViolation(e.target.value)}
+                    placeholder="Nhập nội dung lỗi vi phạm..."
+                    className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                  />
                 </div>
-                <input
-                  required
-                  value={violation}
-                  onChange={(e) => setViolation(e.target.value)}
-                  placeholder="Nhập nội dung lỗi vi phạm..."
-                  className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
-                />
-              </div>
+                <div>
+                  <label className="block font-semibold mb-1">
+                    Trạng thái lỗi vi phạm (*)
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {PENALTY_STATUS_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setViolationStatus(opt.value)}
+                        className={cn(
+                          "px-2.5 py-2 rounded-lg border font-bold cursor-pointer transition",
+                          violationStatus === opt.value
+                            ? opt.activeButtonClass
+                            : "bg-white border-[#d6ddd5] text-[#13221d]"
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
             )}
 
             <div>
@@ -609,7 +657,7 @@ export function EmployeeOpsPanel({
                       <Calendar className="w-3 h-3" />
                       {formatDateVi(p.incidentDate)}
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {p.penaltyMode === "custom" ? (
                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[11px]">
                           Xử lý khác
@@ -622,6 +670,35 @@ export function EmployeeOpsPanel({
                           {formatPenaltyDays(p.effectivePenaltyDays)}
                         </span>
                       )}
+                      {(() => {
+                        const statusKey = normalizePenaltyStatus(p.violationStatus);
+                        const statusMeta = PENALTY_STATUS_META[statusKey];
+                        return canRecord && p.canSupplement ? (
+                          <select
+                            aria-label="Trạng thái lỗi vi phạm"
+                            value={statusKey}
+                            onChange={(e) =>
+                              void handleUpdateStatus(
+                                p.id,
+                                e.target.value as PenaltyStatus
+                              )
+                            }
+                            className="px-2 py-0.5 rounded-lg border border-[#d6ddd5] bg-white text-[11px] font-semibold text-[#13221d] cursor-pointer"
+                          >
+                            {PENALTY_STATUS_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded-full border font-bold text-[11px] ${statusMeta.badgeClass}`}
+                          >
+                            {statusMeta.label}
+                          </span>
+                        );
+                      })()}
                       {canRecord && p.canSupplement && (
                         <button
                           type="button"

@@ -748,6 +748,7 @@ export function generateSandboxDatabase(): SandboxDatabase {
       penaltyMode: "days",
       penaltyDays: p.days,
       customHandling: null,
+      violationStatus: idx % 4 === 0 ? "resolved" : idx % 4 === 1 ? "report_submitted" : idx % 4 === 2 ? "report_missing" : "pending",
       supplements: [],
       notes: p.notes ?? null,
       recordedBy: rec.id,

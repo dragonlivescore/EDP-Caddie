@@ -3,16 +3,23 @@
 import Link from "next/link";
 import { Calendar, Plus, Trash2 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import {
+  PENALTY_STATUS_META,
+  PENALTY_STATUS_OPTIONS,
+  normalizePenaltyStatus,
+} from "@/lib/ops/penalty-status";
 import { formatDateVi, formatPenaltyDays } from "@/lib/utils";
-import type { PenaltyRecordView } from "@/types/domain";
+import type { PenaltyRecordView, PenaltyStatus } from "@/types/domain";
 import type { VoidTargetState } from "./types";
 
 export function OpsPenaltiesTab({
   filteredPenalties,
+  onUpdateStatus,
   onSelectSupplement,
   onSelectVoid,
 }: {
   filteredPenalties: PenaltyRecordView[];
+  onUpdateStatus: (penaltyId: string, nextStatus: PenaltyStatus) => void;
   onSelectSupplement: (penalty: PenaltyRecordView) => void;
   onSelectVoid: (target: VoidTargetState) => void;
 }) {
@@ -45,6 +52,17 @@ export function OpsPenaltiesTab({
                     PHẠT · {formatPenaltyDays(p.effectivePenaltyDays)}
                   </span>
                 )}
+                {(() => {
+                  const statusKey = normalizePenaltyStatus(p.violationStatus);
+                  const statusMeta = PENALTY_STATUS_META[statusKey];
+                  return (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${statusMeta.badgeClass}`}
+                    >
+                      {statusMeta.label}
+                    </span>
+                  );
+                })()}
                 <span className="text-[11px] font-mono text-[#54665f] inline-flex items-center gap-1">
                   <Calendar className="w-3 h-3" />
                   Ngày lỗi: {formatDateVi(p.incidentDate)}
@@ -87,6 +105,22 @@ export function OpsPenaltiesTab({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-start shrink-0">
+            {p.canSupplement && (
+              <select
+                aria-label="Trạng thái lỗi vi phạm"
+                value={normalizePenaltyStatus(p.violationStatus)}
+                onChange={(e) =>
+                  onUpdateStatus(p.id, e.target.value as PenaltyStatus)
+                }
+                className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#d6ddd5] bg-white text-[#13221d] cursor-pointer focus:outline-none focus:border-[#0f4c3a]"
+              >
+                {PENALTY_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {p.canSupplement && (
               <button
                 type="button"

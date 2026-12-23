@@ -23,6 +23,7 @@ import {
   reviewProfileChangeRequestForUser,
   submitProfileChangeRequestForUser,
   updateEmployeeForUser,
+  updatePenaltyStatusForUser,
   updateUserAccountForAdmin,
   voidOpsRecordForUser,
 } from "./repository";
@@ -45,6 +46,7 @@ import type {
   OpsStatisticsResult,
   PenaltyMode,
   PenaltyRecordView,
+  PenaltyStatus,
   Position,
   ProfileChangeRequestStatus,
   ProfileChangeRequestView,
@@ -131,11 +133,20 @@ export class SandboxDataRepository implements DataRepository {
       penaltyMode?: PenaltyMode;
       penaltyDays?: number;
       customHandling?: string | null;
+      violationStatus?: PenaltyStatus;
       notes?: string | null;
       clientRequestId?: string | null;
     }
   ): Promise<PenaltyRecordView> {
     return recordPenaltyForUser(user, input);
+  }
+
+  async updatePenaltyStatusForUser(
+    user: SessionUser,
+    penaltyId: string,
+    violationStatus: PenaltyStatus
+  ): Promise<PenaltyRecordView> {
+    return updatePenaltyStatusForUser(user, penaltyId, violationStatus);
   }
 
   async addPenaltySupplementForUser(
