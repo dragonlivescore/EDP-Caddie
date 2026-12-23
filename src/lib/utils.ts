@@ -205,6 +205,19 @@ export function getCurrentFeePeriod(reference: Date = new Date()): FeePeriodInfo
   };
 }
 
+export function getVietnamGreeting(reference: Date = new Date()): string {
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    hour: "numeric",
+    hour12: false,
+  }).format(reference);
+  const hour = Number.parseInt(hourStr, 10) % 24;
+  if (hour >= 5 && hour < 12) return "Chào buổi sáng";
+  if (hour >= 12 && hour < 14) return "Chào buổi trưa";
+  if (hour >= 14 && hour < 18) return "Chào buổi chiều";
+  return "Chào buổi tối";
+}
+
 export function getInitials(fullName: string): string {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "CD";

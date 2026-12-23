@@ -11,7 +11,7 @@ import {
   Star,
   UserCheck,
 } from "lucide-react";
-import { requireSession } from "@/lib/auth/session";
+import { requireActivePasswordSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { getFeeRepository } from "@/lib/fees/provider";
 import {
@@ -38,9 +38,11 @@ import {
   getCurrentFeePeriod,
   getCurrentMonthKey,
   getInitials,
+  getVietnamGreeting,
 } from "@/lib/utils";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { ChangePasswordTriggerButton } from "@/components/auth/ChangePasswordTriggerButton";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
@@ -52,7 +54,7 @@ export default async function MyProfilePage({
 }: {
   searchParams: Promise<{ denied?: string }>;
 }) {
-  const session = await requireSession();
+  const session = await requireActivePasswordSession();
   const params = await searchParams;
   const dataRepo = getDataRepository();
   const detail = session.employeeId
@@ -139,6 +141,7 @@ export default async function MyProfilePage({
               </Link>
             )}
             <NotificationBell surface="light" placement="right" />
+            <ChangePasswordTriggerButton />
             <LogoutButton />
           </div>
         </div>
@@ -190,6 +193,9 @@ export default async function MyProfilePage({
                     </div>
                   )}
                   <div className="min-w-0">
+                    <p className="text-xs text-emerald-100/90 font-medium mb-1">
+                      {getVietnamGreeting()} · Hôm nay {formatDateVi(todayIso)}
+                    </p>
                     <div className="flex items-center gap-2 flex-wrap">
                       <CdCodeBadge
                         code={detail.employee.cdCode}

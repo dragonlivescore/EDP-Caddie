@@ -8,7 +8,6 @@ import {
   ClipboardCheck,
   Download,
   FileClock,
-  Gavel,
   Globe2,
   Lock,
   ReceiptText,
@@ -18,7 +17,7 @@ import {
 import { requireAdminSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { getFeeRepository } from "@/lib/fees/provider";
-import { formatFeeNumber } from "@/lib/fees/period";
+import { formatFeeNumber, getTodayIsoVietnam } from "@/lib/fees/period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
@@ -32,9 +31,8 @@ import { ExecutiveDashboardCharts } from "@/components/admin/ExecutiveDashboardC
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import {
   formatDateVi,
-  formatPenaltyDays,
   getCurrentFeePeriod,
-  getTodayIsoLocal,
+  getVietnamGreeting,
 } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +47,8 @@ export default async function AdminDashboardPage({
   const edpEnabled = isEdpModulesEnabled();
   const isExecutive9Box = edpEnabled && canViewTalent9Box(session);
   const feePeriod = getCurrentFeePeriod();
-  const todayLabel = formatDateVi(getTodayIsoLocal());
+  const todayLabel = formatDateVi(getTodayIsoVietnam());
+  const greeting = getVietnamGreeting();
 
   const statsPromise = getDataRepository().getAdminDashboardStats(session);
   const feeOverviewPromise = hasPermission(session, "fee_records:read")
@@ -108,6 +107,19 @@ export default async function AdminDashboardPage({
 
   const activeTeams = stats.byTeam.filter((t) => t.total > 0);
   const emptyT4 = stats.byTeam.find((t) => t.code === "T4" && t.total === 0);
+  const displayName = session.fullName.split("(")[0].trim();
+  const supervisorTeamName =
+    session.primaryRole === "caddy_supervisor"
+      ? activeTeams[0]?.name ?? null
+      : null;
+  const roleBadgeLabel = supervisorTeamName
+    ? `${roleMeta.shortLabel} ${supervisorTeamName}`
+    : roleMeta.label;
+  const totalOpsEvents =
+    stats.opsCurrentMonth.penaltyCount +
+    stats.opsCurrentMonth.leaveCount +
+    stats.opsCurrentMonth.shiftSwapCount;
+  const contractsActionCount = stats.contractsExpiring.items.length;
   const visibleBirthdays = stats.birthdaysThisMonth.items.slice(0, 6);
   const extraBirthdayCount =
     stats.birthdaysThisMonth.items.length - visibleBirthdays.length;
@@ -158,14 +170,14 @@ export default async function AdminDashboardPage({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-xs font-bold text-[#08634e]">
-                  Bộ phận Điều hành gôn · {todayLabel}
+                  Bộ phận Điều hành gôn · Hôm nay {todayLabel}
                 </p>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#e8f5e7] text-[#15553f]">
-                  {roleMeta.shortLabel} · {session.fullName.split("(")[0].trim()}
+                  {roleBadgeLabel}
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl font-bold text-[#15342d]">
-                Tổng quan Điều hành Caddie
+                {greeting}, {displayName}
               </h1>
               <p className="text-xs sm:text-sm text-[#536d64]">
                 Kỳ fee hiện tại:{" "}
@@ -222,7 +234,7 @@ export default async function AdminDashboardPage({
               >
                 <CalendarClock className="w-4 h-4 shrink-0" />
                 <span className="truncate">
-                  {canWriteOps ? "Phạt / Nghỉ" : "Xem Phạt / Nghỉ"}
+                  {canWriteOps ? "Đánh dấu Phạt / Nghỉ" : "Xem Phạt / Nghỉ"}
                 </span>
               </Link>
               <Link
@@ -260,41 +272,42 @@ export default async function AdminDashboardPage({
         </div>
       </section>
 
-      {/* KHỐI 2: 4 THẺ KPI LỚN (PASTEL ICON, CHẠM ĐỂ ĐI THẲNG) */}
+      {/* KHỐI 2: 4 THẺ KPI LỚN (2x2 MOBILE / 4 CỘT DESKTOP, CHẠM ĐỂ ĐI THẲNG) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Link
+          href="/admin/fees"
+          className="bg-white rounded-2xl border border-[#dce9e1] p-4 shadow-2xs hover:border-[#08634e]/40 hover:shadow-xs transition group"
+        >
+          <div className="w-9 h-9 rounded-xl bg-[#e5f4df] text-[#08634e] flex items-center justify-center">
+            <ReceiptText className="w-4.5 h-4.5" />
+          </div>
+          <p className="text-2xl sm:text-3xl font-bold font-mono text-[#15342d] mt-3">
+            {feeOverview?.totals.entryCount ?? 0}
+          </p>
+          <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#08634e]">
+            Lượt ký fee trong kỳ
+          </p>
+          <p className="text-[11px] text-[#536d64] mt-0.5 font-mono">
+            Hôm nay: {feeOverview?.totals.todayEntries ?? 0} ·{" "}
+            {formatFeeNumber(feeOverview?.totals.totalFee ?? 0)} fee
+          </p>
+        </Link>
+
         <Link
           href="/admin/employees"
           className="bg-white rounded-2xl border border-[#dce9e1] p-4 shadow-2xs hover:border-[#08634e]/40 hover:shadow-xs transition group"
         >
-          <div className="w-9 h-9 rounded-xl bg-[#e5f4df] text-[#08634e] flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-[#e6f3f1] text-[#0f5b4a] flex items-center justify-center">
             <Users className="w-4.5 h-4.5" />
           </div>
           <p className="text-2xl sm:text-3xl font-bold font-mono text-[#15342d] mt-3">
             {stats.totalVisibleCaddies}
           </p>
           <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#08634e]">
-            Hồ sơ nhân sự
+            Nhân sự trong phạm vi
           </p>
           <p className="text-[11px] text-[#536d64] mt-0.5 font-mono">
             FT {stats.fullTime} · PT {stats.partTime}
-          </p>
-        </Link>
-
-        <Link
-          href="/admin/ops"
-          className="bg-white rounded-2xl border border-[#dce9e1] p-4 shadow-2xs hover:border-red-300 hover:shadow-xs transition group"
-        >
-          <div className="w-9 h-9 rounded-xl bg-[#fce7ed] text-[#b91c1c] flex items-center justify-center">
-            <Gavel className="w-4.5 h-4.5" />
-          </div>
-          <p className="text-2xl sm:text-3xl font-bold font-mono text-[#15342d] mt-3">
-            {stats.opsCurrentMonth.penaltyCount}
-          </p>
-          <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#b91c1c]">
-            Phạt trong tháng
-          </p>
-          <p className="text-[11px] text-[#536d64] mt-0.5">
-            Tổng {formatPenaltyDays(stats.opsCurrentMonth.totalPenaltyDays)}
           </p>
         </Link>
 
@@ -306,44 +319,58 @@ export default async function AdminDashboardPage({
             <CalendarClock className="w-4.5 h-4.5" />
           </div>
           <p className="text-2xl sm:text-3xl font-bold font-mono text-[#15342d] mt-3">
-            {stats.opsCurrentMonth.leaveCount + stats.opsCurrentMonth.shiftSwapCount}
+            {totalOpsEvents}
           </p>
           <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#92400e]">
-            Nghỉ &amp; Đổi ca
+            Phạt · Nghỉ · Đổi ca
           </p>
           <p className="text-[11px] text-[#536d64] mt-0.5 font-mono">
-            Nghỉ: {stats.opsCurrentMonth.leaveCount} · Đổi ca:{" "}
+            {stats.opsCurrentMonth.caddiesWithAlert > 0 ? (
+              <span className="text-[#92400e] font-semibold">
+                {stats.opsCurrentMonth.caddiesWithAlert} CD vượt ngưỡng ·{" "}
+              </span>
+            ) : null}
+            P:{stats.opsCurrentMonth.penaltyCount} N:
+            {stats.opsCurrentMonth.leaveCount} Đ:
             {stats.opsCurrentMonth.shiftSwapCount}
           </p>
         </Link>
 
         <Link
-          href="/admin/ops"
-          className="bg-white rounded-2xl border border-[#dce9e1] p-4 shadow-2xs hover:border-indigo-300 hover:shadow-xs transition group"
+          href={
+            contractsActionCount > 0 ? "#contracts-reminders" : "/admin/employees"
+          }
+          className="bg-white rounded-2xl border border-[#dce9e1] p-4 shadow-2xs hover:border-rose-300 hover:shadow-xs transition group"
         >
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-              stats.opsCurrentMonth.caddiesWithAlert > 0
-                ? "bg-[#ffedcf] text-[#754502]"
-                : "bg-[#ebedff] text-[#3730a3]"
+              stats.contractsExpiring.expiredCount > 0
+                ? "bg-[#fce7ed] text-[#b91c1c]"
+                : contractsActionCount > 0
+                  ? "bg-[#ffedcf] text-[#754502]"
+                  : "bg-[#ebedff] text-[#3730a3]"
             }`}
           >
-            <AlertTriangle className="w-4.5 h-4.5" />
+            <FileClock className="w-4.5 h-4.5" />
           </div>
           <p
             className={`text-2xl sm:text-3xl font-bold font-mono mt-3 ${
-              stats.opsCurrentMonth.caddiesWithAlert > 0
-                ? "text-[#754502]"
-                : "text-[#15342d]"
+              stats.contractsExpiring.expiredCount > 0
+                ? "text-[#b91c1c]"
+                : contractsActionCount > 0
+                  ? "text-[#754502]"
+                  : "text-[#15342d]"
             }`}
           >
-            {stats.opsCurrentMonth.caddiesWithAlert}
+            {contractsActionCount}
           </p>
-          <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5">
-            CD cần lưu ý
+          <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#08634e]">
+            Hợp đồng cần xử lý
           </p>
-          <p className="text-[11px] text-[#536d64] mt-0.5">
-            Vượt ngưỡng {stats.opsCurrentMonth.monthLabel}
+          <p className="text-[11px] text-[#536d64] mt-0.5 font-mono">
+            {stats.contractsExpiring.totalWithEndDate === 0
+              ? "Chưa nhập ngày hết hạn"
+              : `Quá hạn ${stats.contractsExpiring.expiredCount} · ≤30ng: ${stats.contractsExpiring.expiringSoonCount}`}
           </p>
         </Link>
       </section>
@@ -404,7 +431,10 @@ export default async function AdminDashboardPage({
         </div>
 
         {/* Hộp giữa: Hợp đồng sắp hết hạn / quá hạn */}
-        <div className="bg-white rounded-2xl border border-[#dce9e1] p-4 sm:p-5 shadow-2xs flex flex-col gap-3">
+        <div
+          id="contracts-reminders"
+          className="scroll-mt-20 bg-white rounded-2xl border border-[#dce9e1] p-4 sm:p-5 shadow-2xs flex flex-col gap-3"
+        >
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm sm:text-base font-bold text-[#15342d] flex items-center gap-2">
               <FileClock className="w-4 h-4 text-[#08634e]" />
