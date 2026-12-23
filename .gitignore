@@ -24,3 +24,7 @@ next-env.d.ts
 .cloudflare/
 .wrangler/
 .dev.vars*
+
+# Local recordings & credentials
+*.mp4
+DANH_SACH_TAI_KHOAN_DUNG_THU.txt
