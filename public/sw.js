@@ -1,4 +1,4 @@
-const CACHE_NAME = "dragon-edp-shell-v1";
+const CACHE_NAME = "dragon-edp-shell-v2";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
@@ -40,36 +40,21 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, copy))
-              .catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(() =>
-          caches.match(request).then(
-            (cached) =>
-              cached ||
-              new Response(
-                "<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ngoại tuyến · Dragon EDP</title><body style='font-family:sans-serif;padding:24px;background:#f7f8f5;color:#13221d'><h2>Đang ngoại tuyến</h2><p>Không có kết nối mạng và trang này chưa được lưu bộ nhớ đệm. Vui lòng bật mạng hoặc mở lại trang Đánh dấu nhanh đã truy cập trước đó.</p></body></html>",
-                {
-                  status: 503,
-                  headers: { "Content-Type": "text/html; charset=utf-8" },
-                }
-              )
+      fetch(request).catch(
+        () =>
+          new Response(
+            "<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ngoại tuyến · Dragon EDP</title><body style='font-family:sans-serif;padding:24px;background:#f7f8f5;color:#13221d'><h2>Đang ngoại tuyến</h2><p>Không có kết nối mạng. Vui lòng bật mạng và tải lại trang.</p></body></html>",
+            {
+              status: 503,
+              headers: { "Content-Type": "text/html; charset=utf-8" },
+            }
           )
-        )
+      )
     );
     return;
   }
 
   if (
-    url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
     url.pathname.startsWith("/images/") ||
     url.pathname === "/manifest.webmanifest"
@@ -79,7 +64,7 @@ self.addEventListener("fetch", (event) => {
         (cached) =>
           cached ||
           fetch(request).then((response) => {
-            if (response.ok) {
+            if (response.ok && response.type === "basic") {
               const copy = response.clone();
               caches
                 .open(CACHE_NAME)
