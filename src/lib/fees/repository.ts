@@ -11,6 +11,8 @@ import {
   getFeePeriodForDate,
   getTodayIsoVietnam,
   holesToFeeValue,
+  isBookingFeeCategory,
+  isNightFeeCategory,
   isWithinSelfSignWindow,
 } from "./period";
 import {
@@ -39,7 +41,12 @@ import type {
   SessionUser,
 } from "@/types/domain";
 
-const VALID_CATEGORIES = new Set<FeeCategory>(["daily", "booking", "night"]);
+const VALID_CATEGORIES = new Set<FeeCategory>([
+  "daily",
+  "booking",
+  "night",
+  "booking_night",
+]);
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -231,14 +238,15 @@ export function getFeePeriodOverviewForUser(
     );
     summary.dailyTotal = round2(summary.dailyTotal + entry.feeValue);
 
-    if (entry.feeCategory === "booking") {
+    if (isBookingFeeCategory(entry.feeCategory)) {
       bookingEntries += 1;
       bookingFee = round2(bookingFee + entry.feeValue);
       summary.bookingByDate[entry.feeDate] = round2(
         (summary.bookingByDate[entry.feeDate] ?? 0) + entry.feeValue
       );
       summary.bookingTotal = round2(summary.bookingTotal + entry.feeValue);
-    } else if (entry.feeCategory === "night") {
+    }
+    if (isNightFeeCategory(entry.feeCategory)) {
       nightEntries += 1;
       nightFee = round2(nightFee + entry.feeValue);
       summary.nightByDate[entry.feeDate] = round2(
@@ -275,12 +283,25 @@ export function getFeePeriodOverviewForUser(
   const entries = visiblePeriodEntries
     .filter((entry) => {
       if (!includeVoided && entry.isVoided) return false;
-      if (
-        filters?.category &&
-        filters.category !== "daily" &&
-        entry.feeCategory !== filters.category
-      ) {
-        return false;
+      if (filters?.category && filters.category !== "daily") {
+        if (
+          filters.category === "booking" &&
+          !isBookingFeeCategory(entry.feeCategory)
+        ) {
+          return false;
+        }
+        if (
+          filters.category === "night" &&
+          !isNightFeeCategory(entry.feeCategory)
+        ) {
+          return false;
+        }
+        if (
+          filters.category === "booking_night" &&
+          entry.feeCategory !== "booking_night"
+        ) {
+          return false;
+        }
       }
       return true;
     })

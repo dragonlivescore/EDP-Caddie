@@ -11,7 +11,7 @@ const SignFeeSchema = z.object({
   feeDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phục vụ không hợp lệ (YYYY-MM-DD)"),
-  feeCategory: z.enum(["daily", "booking", "night"]),
+  feeCategory: z.enum(["daily", "booking", "night", "booking_night"]),
   holes: z.coerce
     .number()
     .refine((v) => VALID_FEE_HOLES.has(v), {
@@ -36,7 +36,8 @@ export async function GET(request: Request) {
     const category =
       categoryRaw === "daily" ||
       categoryRaw === "booking" ||
-      categoryRaw === "night"
+      categoryRaw === "night" ||
+      categoryRaw === "booking_night"
         ? (categoryRaw as FeeCategory)
         : undefined;
     const includeVoided = searchParams.get("includeVoided") !== "false";

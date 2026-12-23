@@ -321,7 +321,7 @@ export interface OpsAlertThresholds {
 // =============================================================================
 // Module Ký fee (FEE HÀNG NGÀY, FEE BOOKING, FEE ĐÈN ĐÊM · Chu kỳ 26–25)
 // =============================================================================
-export type FeeCategory = "daily" | "booking" | "night";
+export type FeeCategory = "daily" | "booking" | "night" | "booking_night";
 export type FeeHoles = 9 | 18 | 27 | 36 | 45 | 54 | 63 | 72;
 export type FeePeriodStatus = "open" | "locked";
 

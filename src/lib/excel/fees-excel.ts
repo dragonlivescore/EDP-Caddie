@@ -2,7 +2,6 @@ import ExcelJS from "exceljs";
 import { FEE_CATEGORY_META, FEE_CATEGORY_ORDER } from "@/lib/fees/period";
 import type {
   FeeCaddiePeriodSummary,
-  FeeCategory,
   FeePeriodOverview,
 } from "@/types/domain";
 
@@ -34,9 +33,18 @@ function formatGenderForFeeSheet(gender: string | null): string {
   return gender.trim();
 }
 
+function formatCdCodeForExcel(cdCode: string | null): number | string {
+  if (!cdCode) return "";
+  const trimmed = cdCode.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  return trimmed;
+}
+
 function getCategoryDayMap(
   row: FeeCaddiePeriodSummary,
-  category: FeeCategory
+  category: "daily" | "booking" | "night"
 ): Record<string, number> {
   if (category === "daily") return row.dailyByDate;
   if (category === "booking") return row.bookingByDate;
@@ -45,7 +53,7 @@ function getCategoryDayMap(
 
 function getCategoryTotal(
   row: FeeCaddiePeriodSummary,
-  category: FeeCategory
+  category: "daily" | "booking" | "night"
 ): number {
   if (category === "daily") return row.dailyTotal;
   if (category === "booking") return row.bookingTotal;
@@ -134,14 +142,13 @@ export async function buildFeePeriodWorkbook(
       sheet.getColumn(idx + 1).width = width;
     });
 
-    // Row 1: Merged title across A1:<TotalCol>1
+    // Row 1: Title in A1 (KHÔNG merge cell để Excel sort/filter mọi cột mượt mà)
     const titleRow = sheet.getRow(1);
     titleRow.height = 28;
-    sheet.mergeCells(1, 1, 1, totalCol);
     const titleCell = sheet.getCell(1, 1);
     titleCell.value = `${meta.excelTitlePrefix} THÁNG ${mmYyyy}`;
     titleCell.font = { name: "Calibri", size: 13, bold: true, color: { argb: "FF0F172A" } };
-    titleCell.alignment = { horizontal: "center", vertical: "middle" };
+    titleCell.alignment = { horizontal: "left", vertical: "middle" };
 
     // Row 2: Table headers
     const headerValues: Array<string | number> = [
@@ -187,12 +194,13 @@ export async function buildFeePeriodWorkbook(
       const dayMap = getCategoryDayMap(rowData, category);
       const totalVal = getCategoryTotal(rowData, category);
 
+      const cdExcelValue = formatCdCodeForExcel(rowData.cdCode);
       const baseValues: Array<string | number | null> = [
         rowIdx + 1,
         rowData.employeeCode,
         rowData.fullName,
         rowData.teamCode ?? "",
-        rowData.cdCode ?? "",
+        cdExcelValue,
         formatGenderForFeeSheet(rowData.gender),
         formatPositionForFeeSheet(rowData),
       ];
@@ -207,6 +215,10 @@ export async function buildFeePeriodWorkbook(
           horizontal: col === 3 || col === 7 ? "left" : "center",
           vertical: "middle",
         };
+        // Cột E (Số CD): lưu dạng số kèm format "00" để Excel sort 01, 02...140 và filter chính xác
+        if (col === 5 && typeof v === "number") {
+          cell.numFmt = "00";
+        }
       });
 
       dates.forEach((d, dIdx) => {
@@ -246,16 +258,16 @@ export async function buildFeePeriodWorkbook(
       }
     });
 
-    // Grand total footer row when there is at least 1 row
+    const lastDataRow = overview.byCaddie.length > 0 ? overview.byCaddie.length + 2 : 2;
+
+    // Grand total footer row separated by 1 blank row & NO merged cells so Sort/Filter works cleanly
     if (overview.byCaddie.length > 0) {
       const firstDataRow = 3;
-      const lastDataRow = overview.byCaddie.length + 2;
-      const footerRowNum = lastDataRow + 1;
+      const footerRowNum = lastDataRow + 2;
       const footerRow = sheet.getRow(footerRowNum);
       footerRow.height = 22;
 
-      sheet.mergeCells(footerRowNum, 1, footerRowNum, 7);
-      const labelCell = footerRow.getCell(1);
+      const labelCell = footerRow.getCell(3);
       labelCell.value = "TỔNG CỘNG";
       labelCell.font = { name: "Calibri", size: 10, bold: true };
       labelCell.alignment = { horizontal: "right", vertical: "middle" };
@@ -277,7 +289,7 @@ export async function buildFeePeriodWorkbook(
 
         const cell = footerRow.getCell(col);
         cell.value = {
-          formula: `SUM(${colLetter}${firstDataRow}:${colLetter}${lastDataRow})`,
+          formula: `SUBTOTAL(9,${colLetter}${firstDataRow}:${colLetter}${lastDataRow})`,
           result: roundedDayTotal,
         };
         cell.font = { name: "Calibri", size: 10, bold: true };
@@ -289,7 +301,7 @@ export async function buildFeePeriodWorkbook(
 
       const grandTotalCell = footerRow.getCell(totalCol);
       grandTotalCell.value = {
-        formula: `SUM(${totalColLetter}${firstDataRow}:${totalColLetter}${lastDataRow})`,
+        formula: `SUBTOTAL(9,${totalColLetter}${firstDataRow}:${totalColLetter}${lastDataRow})`,
         result: grandSum,
       };
       grandTotalCell.font = { name: "Calibri", size: 11, bold: true };
@@ -308,7 +320,7 @@ export async function buildFeePeriodWorkbook(
 
     sheet.autoFilter = {
       from: { row: 2, column: 1 },
-      to: { row: 2, column: lastCol },
+      to: { row: lastDataRow, column: lastCol },
     };
   }
 

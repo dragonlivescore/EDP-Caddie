@@ -54,9 +54,28 @@ export const FEE_CATEGORY_META: Record<
     sheetName: "FEE ĐÈN ĐÊM",
     excelTitlePrefix: "TỔNG FEE ĐÈN ĐÊM",
   },
+  booking_night: {
+    code: "booking_night",
+    label: "FEE BOOKING + ĐÈN ĐÊM",
+    shortLabel: "Booking + Đèn đêm",
+    sheetName: "FEE HÀNG NGÀY",
+    excelTitlePrefix: "TỔNG FEE HÀNG NGÀY",
+  },
 };
 
-export const FEE_CATEGORY_ORDER: FeeCategory[] = ["daily", "booking", "night"];
+export const FEE_CATEGORY_ORDER: Array<"daily" | "booking" | "night"> = [
+  "daily",
+  "booking",
+  "night",
+];
+
+export function isBookingFeeCategory(cat: FeeCategory): boolean {
+  return cat === "booking" || cat === "booking_night";
+}
+
+export function isNightFeeCategory(cat: FeeCategory): boolean {
+  return cat === "night" || cat === "booking_night";
+}
 
 export function holesToFeeValue(holes: number): number {
   if (!VALID_FEE_HOLES.has(holes)) {

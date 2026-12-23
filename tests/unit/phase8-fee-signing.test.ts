@@ -415,6 +415,13 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       feeCategory: "night",
       holes: 9,
     });
+    // Đồng thời đánh dấu cả Booking + Đèn đêm (18 hố = 1 fee)
+    signFeeForUser(GOM_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-21",
+      feeCategory: "booking_night",
+      holes: 18,
+    });
 
     const overview = getFeePeriodOverviewForUser(GOM_USER, {
       periodCode: "2026-12",
@@ -462,28 +469,41 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       overview.byCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
     expect(rowIdx).toBeGreaterThanOrEqual(3);
 
-    // Sheet 1 (FEE HÀNG NGÀY) = tổng fee trong ngày (1 + 1.5 + 2 + 0.5 = 5)
+    // Sheet 1 (FEE HÀNG NGÀY) = tổng fee trong ngày (1 + 1.5 + 2 + 0.5 + 1 = 6)
     const dailyTotalCell = dailySheet.getRow(rowIdx).getCell(38);
     expect(dailyTotalCell.value).toMatchObject({
       formula: `SUM(H${rowIdx}:AK${rowIdx})`,
-      result: 5,
+      result: 6,
     });
     expect(
       (dailyTotalCell.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb
     ).toBe("FFFFFF00");
 
-    // Verify dailySheet includes booking (10/12 -> col 22) and night (20/12 -> col 32)
+    // Không có bất kỳ merged cell nào để Excel sort & filter cột Số CD mượt mà
+    expect(dailySheet.hasMerges).toBe(false);
+    expect(bookingSheet.hasMerges).toBe(false);
+    expect(nightSheet.hasMerges).toBe(false);
+
+    // Cột E (Số CD) lưu dạng số để Excel sort theo số học 01, 02...140
+    if (cd.cdCode && /^\d+$/.test(cd.cdCode)) {
+      expect(typeof dailySheet.getRow(rowIdx).getCell(5).value).toBe("number");
+    }
+
+    // Verify dailySheet includes booking (10/12 -> col 22), night (20/12 -> col 32), and booking_night (21/12 -> col 33)
     expect(dailySheet.getRow(rowIdx).getCell(22).value).toBe(2);
     expect(dailySheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
+    expect(dailySheet.getRow(rowIdx).getCell(33).value).toBe(1);
 
-    // Sheet 2 (FEE BOOKING) & Sheet 3 (FEE ĐÈN ĐÊM) remain separate sheets
+    // Sheet 2 (FEE BOOKING) & Sheet 3 (FEE ĐÈN ĐÊM) đều nhận lượt booking_night (21/12 = 1)
     const bookingTotalCell = bookingSheet.getRow(rowIdx).getCell(38);
-    expect(bookingTotalCell.value).toMatchObject({ result: 2 });
+    expect(bookingTotalCell.value).toMatchObject({ result: 3 });
     expect(bookingSheet.getRow(rowIdx).getCell(8).value).toBeNull();
     expect(bookingSheet.getRow(rowIdx).getCell(22).value).toBe(2);
+    expect(bookingSheet.getRow(rowIdx).getCell(33).value).toBe(1);
 
     const nightTotalCell = nightSheet.getRow(rowIdx).getCell(38);
-    expect(nightTotalCell.value).toMatchObject({ result: 0.5 });
+    expect(nightTotalCell.value).toMatchObject({ result: 1.5 });
     expect(nightSheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
+    expect(nightSheet.getRow(rowIdx).getCell(33).value).toBe(1);
   });
 });

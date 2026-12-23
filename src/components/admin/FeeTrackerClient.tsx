@@ -25,6 +25,8 @@ import {
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
   formatFeeNumber,
+  isBookingFeeCategory,
+  isNightFeeCategory,
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
 import {
@@ -78,6 +80,7 @@ const CATEGORY_BADGE_CLASS: Record<FeeCategory, string> = {
   daily: "bg-[#e7f5ee] text-[#08634e] border-[#bfe3d1]",
   booking: "bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]",
   night: "bg-[#fff4d6] text-[#92400e] border-[#fde68a]",
+  booking_night: "bg-purple-50 text-purple-900 border-purple-200",
 };
 
 export function FeeTrackerClient({
@@ -97,7 +100,16 @@ export function FeeTrackerClient({
 }: Props) {
   const [overview, setOverview] = useState<FeePeriodOverview>(initialOverview);
   const [periodCode, setPeriodCode] = useState<string>(initialOverview.periodCode);
-  const [activeCategory, setActiveCategory] = useState<FeeCategory>("daily");
+  const [isBookingChecked, setIsBookingChecked] = useState<boolean>(false);
+  const [isNightChecked, setIsNightChecked] = useState<boolean>(false);
+  const activeCategory: FeeCategory =
+    isBookingChecked && isNightChecked
+      ? "booking_night"
+      : isBookingChecked
+        ? "booking"
+        : isNightChecked
+          ? "night"
+          : "daily";
   const [subView, setSubView] = useState<"entries" | "summary">("entries");
   const [filterTeamId, setFilterTeamId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -250,32 +262,33 @@ export function FeeTrackerClient({
       .slice(0, 6);
   }, [canSignAny, caddies, cdInput, matchedCaddie]);
 
-  const isBookingChecked = activeCategory === "booking";
-  const isNightChecked = activeCategory === "night";
-
-  const toggleSpecialCategory = (cat: "booking" | "night") => {
-    setActiveCategory((prev) => (prev === cat ? "daily" : cat));
-  };
-
   const activeCategoryStats = useMemo(() => {
-    const activeEntries = overview.entries.filter(
-      (e) =>
-        !e.isVoided &&
-        (activeCategory === "daily" || e.feeCategory === activeCategory)
-    );
+    const activeEntries = overview.entries.filter((e) => {
+      if (e.isVoided) return false;
+      if (activeCategory === "daily") return true;
+      if (activeCategory === "booking") return isBookingFeeCategory(e.feeCategory);
+      if (activeCategory === "night") return isNightFeeCategory(e.feeCategory);
+      return e.feeCategory === "booking_night";
+    });
     const holes = activeEntries.reduce((acc, e) => acc + e.holes, 0);
     const fee =
       activeCategory === "daily"
         ? overview.totals.dailyFee
         : activeCategory === "booking"
           ? overview.totals.bookingFee
-          : overview.totals.nightFee;
+          : activeCategory === "night"
+            ? overview.totals.nightFee
+            : Math.round(
+                activeEntries.reduce((acc, e) => acc + e.feeValue, 0) * 100
+              ) / 100;
     const count =
       activeCategory === "daily"
         ? overview.totals.dailyEntries
         : activeCategory === "booking"
           ? overview.totals.bookingEntries
-          : overview.totals.nightEntries;
+          : activeCategory === "night"
+            ? overview.totals.nightEntries
+            : activeEntries.length;
     return { count, holes, fee };
   }, [activeCategory, overview]);
 
@@ -284,12 +297,22 @@ export function FeeTrackerClient({
     const qCd = normalizeCdCode(searchQuery);
     return overview.entries.filter((e) => {
       if (!showVoided && e.isVoided) return false;
-      if (
-        !showAllCategoriesInLog &&
-        activeCategory !== "daily" &&
-        e.feeCategory !== activeCategory
-      ) {
-        return false;
+      if (!showAllCategoriesInLog && activeCategory !== "daily") {
+        if (
+          activeCategory === "booking" &&
+          !isBookingFeeCategory(e.feeCategory)
+        ) {
+          return false;
+        }
+        if (activeCategory === "night" && !isNightFeeCategory(e.feeCategory)) {
+          return false;
+        }
+        if (
+          activeCategory === "booking_night" &&
+          e.feeCategory !== "booking_night"
+        ) {
+          return false;
+        }
       }
       if (!q) return true;
       if (qCd && e.employeeCdCode === qCd) return true;
@@ -657,7 +680,10 @@ export function FeeTrackerClient({
           {/* Mặc định: Fee hàng ngày (Tổng fee trong ngày) */}
           <button
             type="button"
-            onClick={() => setActiveCategory("daily")}
+            onClick={() => {
+              setIsBookingChecked(false);
+              setIsNightChecked(false);
+            }}
             className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center justify-between gap-3 ${
               activeCategory === "daily"
                 ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
@@ -702,12 +728,12 @@ export function FeeTrackerClient({
             </span>
           </button>
 
-          {/* Dấu tích lớn 1: Fee Booking */}
+          {/* Dấu tích lớn 1: Fee Booking (có thể tích đồng thời với Đèn đêm) */}
           <button
             type="button"
             role="checkbox"
             aria-checked={isBookingChecked}
-            onClick={() => toggleSpecialCategory("booking")}
+            onClick={() => setIsBookingChecked((prev) => !prev)}
             className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center gap-3.5 cursor-pointer ${
               isBookingChecked
                 ? "bg-[#eef2ff] text-[#1e1b4b] border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs"
@@ -748,12 +774,12 @@ export function FeeTrackerClient({
             </div>
           </button>
 
-          {/* Dấu tích lớn 2: Fee Đèn đêm */}
+          {/* Dấu tích lớn 2: Fee Đèn đêm (có thể tích đồng thời với Booking) */}
           <button
             type="button"
             role="checkbox"
             aria-checked={isNightChecked}
-            onClick={() => toggleSpecialCategory("night")}
+            onClick={() => setIsNightChecked((prev) => !prev)}
             className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center gap-3.5 cursor-pointer ${
               isNightChecked
                 ? "bg-[#fff8e6] text-[#78350f] border-amber-500 ring-2 ring-amber-500/25 shadow-xs"
@@ -896,11 +922,18 @@ export function FeeTrackerClient({
               >
                 FEE HÀNG NGÀY
               </span>
-              {activeCategory !== "daily" && (
+              {isBookingChecked && (
                 <span
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS[activeCategory]}`}
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.booking}`}
                 >
-                  + {FEE_CATEGORY_META[activeCategory].label}
+                  + FEE BOOKING
+                </span>
+              )}
+              {isNightChecked && (
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.night}`}
+                >
+                  + FEE ĐÈN ĐÊM
                 </span>
               )}
             </div>
@@ -1215,13 +1248,18 @@ export function FeeTrackerClient({
                           >
                             Hàng ngày
                           </span>
-                          {entry.feeCategory !== "daily" && (
+                          {isBookingFeeCategory(entry.feeCategory) && (
                             <span
-                              className={`px-2 py-0.5 rounded-full border font-semibold ${
-                                CATEGORY_BADGE_CLASS[entry.feeCategory]
-                              }`}
+                              className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.booking}`}
                             >
-                              + {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                              + Booking
+                            </span>
+                          )}
+                          {isNightFeeCategory(entry.feeCategory) && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.night}`}
+                            >
+                              + Đèn đêm
                             </span>
                           )}
                           <span className="text-[#536d64]">
@@ -1307,13 +1345,18 @@ export function FeeTrackerClient({
                               >
                                 Hàng ngày
                               </span>
-                              {entry.feeCategory !== "daily" && (
+                              {isBookingFeeCategory(entry.feeCategory) && (
                                 <span
-                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${
-                                    CATEGORY_BADGE_CLASS[entry.feeCategory]
-                                  }`}
+                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.booking}`}
                                 >
-                                  + {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                                  + Booking
+                                </span>
+                              )}
+                              {isNightFeeCategory(entry.feeCategory) && (
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.night}`}
+                                >
+                                  + Đèn đêm
                                 </span>
                               )}
                             </div>

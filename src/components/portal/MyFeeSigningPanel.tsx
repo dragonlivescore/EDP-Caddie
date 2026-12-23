@@ -18,6 +18,8 @@ import {
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
   formatFeeNumber,
+  isBookingFeeCategory,
+  isNightFeeCategory,
 } from "@/lib/fees/period";
 import {
   createClientRequestId,
@@ -48,6 +50,7 @@ const CATEGORY_PILL_STYLE: Record<FeeCategory, string> = {
   daily: "bg-[#e7f5ee] text-[#08634e] border-[#bfe3d1]",
   booking: "bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]",
   night: "bg-[#fff4d6] text-[#92400e] border-[#fde68a]",
+  booking_night: "bg-purple-50 text-purple-900 border-purple-200",
 };
 
 export function MyFeeSigningPanel({
@@ -61,7 +64,16 @@ export function MyFeeSigningPanel({
   minDateIso,
 }: Props) {
   const [overview, setOverview] = useState<FeePeriodOverview>(initialOverview);
-  const [category, setCategory] = useState<FeeCategory>("daily");
+  const [isBookingChecked, setIsBookingChecked] = useState<boolean>(false);
+  const [isNightChecked, setIsNightChecked] = useState<boolean>(false);
+  const category: FeeCategory =
+    isBookingChecked && isNightChecked
+      ? "booking_night"
+      : isBookingChecked
+        ? "booking"
+        : isNightChecked
+          ? "night"
+          : "daily";
   const [feeDate, setFeeDate] = useState<string>(todayIso);
   const [holes, setHoles] = useState<FeeHoles>(18);
   const [note, setNote] = useState<string>("");
@@ -358,19 +370,17 @@ export function MyFeeSigningPanel({
               <button
                 type="button"
                 role="checkbox"
-                aria-checked={category === "booking"}
-                onClick={() =>
-                  setCategory((prev) => (prev === "booking" ? "daily" : "booking"))
-                }
+                aria-checked={isBookingChecked}
+                onClick={() => setIsBookingChecked((prev) => !prev)}
                 className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border-2 text-left transition flex items-center gap-3 cursor-pointer ${
-                  category === "booking"
+                  isBookingChecked
                     ? "bg-[#eef2ff] text-[#1e1b4b] border-indigo-600 ring-2 ring-indigo-500/20 shadow-2xs"
                     : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-indigo-400"
                 }`}
               >
                 <span
                   className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
-                    category === "booking"
+                    isBookingChecked
                       ? "bg-indigo-600 border-indigo-600 text-white"
                       : "bg-white border-indigo-300 text-transparent"
                   }`}
@@ -383,7 +393,7 @@ export function MyFeeSigningPanel({
                     Fee Booking
                   </p>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
-                    {category === "booking"
+                    {isBookingChecked
                       ? "Đang tích chọn · Đưa vào bảng Booking"
                       : "Tích chọn nếu là lượt Booking"}
                   </p>
@@ -393,19 +403,17 @@ export function MyFeeSigningPanel({
               <button
                 type="button"
                 role="checkbox"
-                aria-checked={category === "night"}
-                onClick={() =>
-                  setCategory((prev) => (prev === "night" ? "daily" : "night"))
-                }
+                aria-checked={isNightChecked}
+                onClick={() => setIsNightChecked((prev) => !prev)}
                 className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border-2 text-left transition flex items-center gap-3 cursor-pointer ${
-                  category === "night"
+                  isNightChecked
                     ? "bg-[#fff8e6] text-[#78350f] border-amber-500 ring-2 ring-amber-500/25 shadow-2xs"
                     : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-amber-400"
                 }`}
               >
                 <span
                   className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
-                    category === "night"
+                    isNightChecked
                       ? "bg-amber-600 border-amber-600 text-white"
                       : "bg-white border-amber-400 text-transparent"
                   }`}
@@ -418,7 +426,7 @@ export function MyFeeSigningPanel({
                     Fee Đèn đêm
                   </p>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
-                    {category === "night"
+                    {isNightChecked
                       ? "Đang tích chọn · Đưa vào bảng Đèn đêm"
                       : "Tích chọn nếu là lượt Đèn đêm"}
                   </p>
@@ -541,13 +549,18 @@ export function MyFeeSigningPanel({
                     >
                       Hàng ngày
                     </span>
-                    {entry.feeCategory !== "daily" && (
+                    {isBookingFeeCategory(entry.feeCategory) && (
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                          CATEGORY_PILL_STYLE[entry.feeCategory]
-                        }`}
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.booking}`}
                       >
-                        + {FEE_CATEGORY_META[entry.feeCategory].shortLabel}
+                        + Booking
+                      </span>
+                    )}
+                    {isNightFeeCategory(entry.feeCategory) && (
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.night}`}
+                      >
+                        + Đèn đêm
                       </span>
                     )}
                   </div>
