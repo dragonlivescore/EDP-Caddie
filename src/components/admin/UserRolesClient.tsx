@@ -70,6 +70,7 @@ export function UserRolesClient({
   unlinkedEmployees = [],
   canManageRoles,
   canManageAccounts,
+  canManageSupportOnly = false,
   isSystemAdmin,
   currentUserId,
   isSandboxMode,
@@ -82,6 +83,7 @@ export function UserRolesClient({
   unlinkedEmployees?: UnlinkedEmployeeOption[];
   canManageRoles: boolean;
   canManageAccounts: boolean;
+  canManageSupportOnly?: boolean;
   isSystemAdmin: boolean;
   currentUserId: string;
   isSandboxMode: boolean;
@@ -207,6 +209,41 @@ export function UserRolesClient({
     if (!canManageRoles) return false;
     if (u.roles.includes("system_admin") && !isSystemAdmin) return false;
     return true;
+  }
+
+  function canToggleSupportOfTarget(u: SafeUserAccount): boolean {
+    if (!canManageSupportOnly) return false;
+    if (u.id === currentUserId) return false;
+    if (
+      u.roles.some((r) =>
+        ["system_admin", "gom", "caddy_master", "caddy_supervisor"].includes(r)
+      )
+    ) {
+      return false;
+    }
+    return Boolean(u.employeeId);
+  }
+
+  async function handleToggleSupportRole(u: SafeUserAccount) {
+    const isCurrentlyAssistant = u.roles.includes("caddy_assistant");
+    const nextRoles: RoleCode[] = isCurrentlyAssistant
+      ? u.roles.filter((r) => r !== "caddy_assistant")
+      : Array.from(new Set([...u.roles, "caddy_assistant"]));
+    if (nextRoles.length === 0) {
+      nextRoles.push("caddy_employee");
+    }
+    await updateUser(
+      u.id,
+      {
+        roles: nextRoles,
+        reason: isCurrentlyAssistant
+          ? `Tổ trưởng gỡ quyền Team Hỗ trợ (caddy_assistant) cho ${u.fullName}`
+          : `Tổ trưởng bổ nhiệm vào Team Hỗ trợ (caddy_assistant) cho ${u.fullName}`,
+      },
+      isCurrentlyAssistant
+        ? `Đã gỡ quyền Team Hỗ trợ của ${u.fullName} và ghi Audit Log.`
+        : `Đã bổ nhiệm ${u.fullName} vào Team Hỗ trợ và ghi Audit Log.`
+    );
   }
 
   function openEditor(u: SafeUserAccount) {
@@ -526,8 +563,17 @@ export function UserRolesClient({
         <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-sky-700" />
           <span>
-            Vai trò hiện tại được quyền <strong>xem danh sách &amp; phân quyền vai trò vận hành</strong>. Các tác vụ tài khoản (tạo mới, sửa thông tin, khóa/mở khóa, reset mật khẩu, nhập/xuất Excel, kiểm tra đồng bộ) thuộc phạm vi{" "}
-            <strong>System Admin</strong> và <strong>Caddie Master</strong>.
+            {canManageSupportOnly ? (
+              <>
+                Tổ trưởng được quyền <strong>bổ nhiệm hoặc gỡ quyền Team Hỗ trợ (Caddie Assistant)</strong> cho nhân sự thuộc tổ phụ trách. Các phân quyền vai trò khác và thao tác tài khoản thuộc phạm vi{" "}
+                <strong>Caddie Master</strong>, <strong>GOM</strong> và <strong>System Admin</strong>.
+              </>
+            ) : (
+              <>
+                Vai trò hiện tại được quyền <strong>xem danh sách &amp; phân quyền vai trò vận hành</strong>. Các tác vụ tài khoản (tạo mới, sửa thông tin, khóa/mở khóa, reset mật khẩu, nhập/xuất Excel, kiểm tra đồng bộ) thuộc phạm vi{" "}
+                <strong>System Admin</strong> và <strong>Caddie Master</strong>.
+              </>
+            )}
           </span>
         </div>
       )}
@@ -853,6 +899,25 @@ export function UserRolesClient({
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {canToggleSupportOfTarget(u) && (
+                        <button
+                          type="button"
+                          disabled={busyId === u.id}
+                          onClick={() => void handleToggleSupportRole(u)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-40 ${
+                            u.roles.includes("caddy_assistant")
+                              ? "border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100"
+                              : "border-[#0f4c3a]/30 text-[#0f4c3a] bg-[#f3f9f6] hover:bg-[#e5f2ec]"
+                          }`}
+                        >
+                          <Shield className="w-3 h-3" />
+                          {busyId === u.id
+                            ? "Đang lưu..."
+                            : u.roles.includes("caddy_assistant")
+                              ? "Gỡ Team Hỗ trợ"
+                              : "+ Bổ nhiệm Hỗ trợ"}
+                        </button>
+                      )}
                       {canEditRoles && (
                         <button
                           type="button"
@@ -1044,6 +1109,30 @@ export function UserRolesClient({
                             </td>
                             <td className="px-4 py-3 text-right">
                               <div className="inline-flex items-center gap-1">
+                                {canToggleSupportOfTarget(u) && (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === u.id}
+                                    onClick={() => void handleToggleSupportRole(u)}
+                                    title={
+                                      u.roles.includes("caddy_assistant")
+                                        ? "Gỡ quyền Team Hỗ trợ (Caddie Assistant)"
+                                        : "Bổ nhiệm vào Team Hỗ trợ (Caddie Assistant)"
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-40 ${
+                                      u.roles.includes("caddy_assistant")
+                                        ? "border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100"
+                                        : "border-[#0f4c3a]/30 text-[#0f4c3a] bg-[#f3f9f6] hover:bg-[#e5f2ec]"
+                                    }`}
+                                  >
+                                    <Shield className="w-3 h-3" />
+                                    {busyId === u.id
+                                      ? "Đang lưu..."
+                                      : u.roles.includes("caddy_assistant")
+                                        ? "Gỡ Hỗ trợ"
+                                        : "+ Bổ nhiệm Hỗ trợ"}
+                                  </button>
+                                )}
                                 {canEditRoles && (
                                   <button
                                     type="button"

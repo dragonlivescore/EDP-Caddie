@@ -12,6 +12,8 @@ import {
   canCreateEmployee,
   canEditEmployee,
   canEditPii,
+  canManageSupportRoleForTarget,
+  canManageSupportTeam,
   canManageTargetAccount,
   canManageUserAccounts,
   canManageUserRoles,
@@ -2218,14 +2220,28 @@ export function bulkTransferEmployeesForUser(
 export function listUsersForAdmin(
   user: SessionUser
 ): Omit<UserAccount, "passwordPlainDemo">[] {
-  if (!hasPermission(user, "users:manage") && !hasPermission(user, "audit_logs:read")) {
+  const fullAccess =
+    hasPermission(user, "users:manage") || hasPermission(user, "audit_logs:read");
+  const supportTeamAccess = !fullAccess && canManageSupportTeam(user);
+  if (!fullAccess && !supportTeamAccess) {
     throw new Error("FORBIDDEN");
   }
   const db = loadDb();
-  return db.users.map(({ passwordPlainDemo: _pw, ...safe }) => {
-    void _pw;
-    return safe;
-  });
+  const empById = supportTeamAccess
+    ? new Map(db.employees.map((e) => [e.id, e]))
+    : null;
+
+  return db.users
+    .filter((u) => {
+      if (fullAccess) return true;
+      if (!u.employeeId) return false;
+      const emp = empById?.get(u.employeeId);
+      return Boolean(emp?.teamId && user.scopedTeamIds.includes(emp.teamId));
+    })
+    .map(({ passwordPlainDemo: _pw, ...safe }) => {
+      void _pw;
+      return safe;
+    });
 }
 
 export function changeSandboxUserPassword(
@@ -2288,8 +2304,11 @@ export function updateUserAccountForAdmin(
   const changingRoles =
     payload.roles !== undefined || payload.scopedTeamIds !== undefined;
   const changingActive = payload.isActive !== undefined;
+  const hasFullRoleAccess = canManageUserRoles(actor);
+  const isSupervisorSupportOnly =
+    !hasFullRoleAccess && canManageSupportTeam(actor);
 
-  if (changingRoles && !canManageUserRoles(actor)) {
+  if (changingRoles && !hasFullRoleAccess && !isSupervisorSupportOnly) {
     throw new Error("FORBIDDEN: Bạn không có quyền cập nhật phân quyền người dùng.");
   }
   if (changingActive && !canManageUserAccounts(actor)) {
@@ -2297,13 +2316,35 @@ export function updateUserAccountForAdmin(
       "FORBIDDEN: Chỉ System Admin hoặc Caddie Master mới có quyền khóa/mở khóa tài khoản."
     );
   }
-  if (!changingRoles && !changingActive && !canManageUserRoles(actor)) {
+  if (!changingRoles && !changingActive && !hasFullRoleAccess) {
     throw new Error("FORBIDDEN: Bạn không có quyền cập nhật tài khoản người dùng.");
   }
 
   const db = loadDb();
   const target = db.users.find((u) => u.id === targetUserId);
   if (!target) throw new Error("Không tìm thấy tài khoản.");
+
+  // Tổ trưởng (không có users:manage) chỉ được bổ nhiệm / gỡ vai trò Team Hỗ trợ (caddy_assistant)
+  // cho nhân sự thuộc phạm vi tổ phụ trách, không sửa scopedTeamIds hay các vai trò khác.
+  if (isSupervisorSupportOnly) {
+    if (
+      payload.scopedTeamIds !== undefined &&
+      (payload.scopedTeamIds.length !== target.scopedTeamIds.length ||
+        payload.scopedTeamIds.some((id) => !target.scopedTeamIds.includes(id)))
+    ) {
+      throw new Error(
+        "FORBIDDEN: Tổ trưởng không có quyền thay đổi phạm vi tổ phụ trách."
+      );
+    }
+    const targetEmp = target.employeeId
+      ? db.employees.find((e) => e.id === target.employeeId) ?? null
+      : null;
+    if (!canManageSupportRoleForTarget(actor, target, targetEmp)) {
+      throw new Error(
+        "FORBIDDEN: Tổ trưởng chỉ được bổ nhiệm hoặc gỡ quyền Team Hỗ trợ cho nhân sự thuộc tổ phụ trách."
+      );
+    }
+  }
 
   // Bảo vệ tài khoản system_admin trước mọi thao tác của role không phải system_admin
   if (target.roles.includes("system_admin") && !actor.roles.includes("system_admin")) {
@@ -2472,6 +2513,9 @@ export function getAdminDashboardStats(user: SessionUser) {
       m.markDate === today
   ).length;
 
+  const db = loadDb();
+  const teamIdByCode = new Map(db.teams.map((t) => [t.code, t.id]));
+
   const byTeam = ["T1", "T2", "T3", "T4"].map((code) => {
     const members = caddies.filter((c) => c.teamCode === code);
     const scored = members.filter((m) => m.edpTotalScore !== null);
@@ -2486,6 +2530,7 @@ export function getAdminDashboardStats(user: SessionUser) {
         : null;
     const opsTeam = opsTeamMap.get(code);
     return {
+      teamId: teamIdByCode.get(code) ?? null,
       code,
       name: `Tổ ${code.slice(1)}`,
       total: members.length,
@@ -2520,7 +2565,6 @@ export function getAdminDashboardStats(user: SessionUser) {
     )
     .slice(0, 6);
 
-  const db = loadDb();
   const pendingPenaltySupplementsCount = db.penaltyRecords.filter((p) => {
     if (p.isVoided || p.penaltyMode !== "custom" || (p.supplements?.length ?? 0) > 0) {
       return false;

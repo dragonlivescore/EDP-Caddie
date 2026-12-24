@@ -31,6 +31,7 @@ import {
   canManageAnnouncements,
   canViewTalent9Box,
   hasPermission,
+  resolveUserPrimaryTeamId,
   ROLE_META,
 } from "@/lib/rbac/permissions";
 import { ExecutiveDashboardCharts } from "@/components/admin/ExecutiveDashboardCharts";
@@ -144,9 +145,13 @@ export default async function AdminDashboardPage({
   const activeTeams = stats.byTeam.filter((t) => t.total > 0);
   const emptyT4 = stats.byTeam.find((t) => t.code === "T4" && t.total === 0);
   const displayName = session.fullName.split("(")[0].trim();
+  const primaryTeamId = resolveUserPrimaryTeamId(session);
+  const primaryTeam = primaryTeamId
+    ? stats.byTeam.find((t) => t.teamId === primaryTeamId)
+    : null;
   const supervisorTeamName =
     session.primaryRole === "caddy_supervisor"
-      ? activeTeams[0]?.name ?? null
+      ? primaryTeam?.name ?? activeTeams[0]?.name ?? null
       : null;
   const roleBadgeLabel = supervisorTeamName
     ? `${roleMeta.shortLabel} ${supervisorTeamName}`

@@ -1,6 +1,7 @@
 import { requireAdminSession } from "@/lib/auth/session";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import {
+  canManageSupportTeam,
   canViewTalent9Box,
   hasPermission,
   ROLE_META,
@@ -122,7 +123,16 @@ export default async function AdminLayout({
             iconKey: "users" as const,
           },
         ]
-      : []),
+      : canManageSupportTeam(session)
+        ? [
+            {
+              href: "/admin/users",
+              label: "Bổ nhiệm Team Hỗ trợ",
+              shortLabel: "Hỗ trợ",
+              iconKey: "users" as const,
+            },
+          ]
+        : []),
     ...(hasPermission(session, "audit_logs:read")
       ? [
           {

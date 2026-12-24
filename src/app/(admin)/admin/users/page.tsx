@@ -1,6 +1,7 @@
 import { requireAdminSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import {
+  canManageSupportTeam,
   canManageUserAccounts,
   canManageUserRoles,
   hasPermission,
@@ -14,7 +15,9 @@ export default async function AdminUsersPage() {
   const session = await requireAdminSession();
   const canManageRoles = canManageUserRoles(session);
   const canManageAccounts = canManageUserAccounts(session);
-  const canView = canManageRoles || hasPermission(session, "audit_logs:read");
+  const canManageSupportOnly = !canManageRoles && canManageSupportTeam(session);
+  const canView =
+    canManageRoles || canManageSupportOnly || hasPermission(session, "audit_logs:read");
   if (!canView) {
     redirect("/admin?denied=users");
   }
@@ -80,10 +83,12 @@ export default async function AdminUsersPage() {
           Quản trị Hệ thống
         </p>
         <h1 className="text-2xl font-bold text-[#13221d] mt-0.5">
-          Tài khoản &amp; Phân quyền
+          {canManageSupportOnly ? "Bổ nhiệm Team Hỗ trợ" : "Tài khoản & Phân quyền"}
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Quản lý danh sách tài khoản, đa vai trò, phạm vi tổ chính / trực hộ, reset mật khẩu bảo mật (chỉ ghi đè — không đọc mật khẩu cũ), nhập/xuất Excel và kiểm tra đồng bộ nhân sự.
+          {canManageSupportOnly
+            ? "Bổ nhiệm hoặc gỡ quyền Team Hỗ trợ (Caddie Assistant) cho nhân sự thuộc tổ phụ trách. Mọi thay đổi được ghi nhận đầy đủ vào Audit Log."
+            : "Quản lý danh sách tài khoản, đa vai trò, phạm vi tổ chính / trực hộ, reset mật khẩu bảo mật (chỉ ghi đè — không đọc mật khẩu cũ), nhập/xuất Excel và kiểm tra đồng bộ nhân sự."}
         </p>
       </div>
 
@@ -96,6 +101,7 @@ export default async function AdminUsersPage() {
         unlinkedEmployees={unlinkedEmployees}
         canManageRoles={canManageRoles}
         canManageAccounts={canManageAccounts}
+        canManageSupportOnly={canManageSupportOnly}
         isSystemAdmin={session.roles.includes("system_admin")}
         currentUserId={session.id}
         isSandboxMode={session.mode === "sandbox"}

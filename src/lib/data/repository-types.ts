@@ -94,6 +94,7 @@ export interface AdminDashboardStats {
   fullTime: number;
   partTime: number;
   byTeam: Array<{
+    teamId: string | null;
     code: string;
     name: string;
     total: number;

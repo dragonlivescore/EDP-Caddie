@@ -325,6 +325,55 @@ export function canManageUserRoles(
 }
 
 /**
+ * Bổ nhiệm / gỡ quyền Team Hỗ trợ (caddy_assistant):
+ * Dành cho GOM, CD Master, System Admin và Tổ trưởng (trong phạm vi tổ phụ trách).
+ */
+export function canManageSupportTeam(
+  user: Pick<SessionUser, "roles"> | null
+): boolean {
+  if (!user) return false;
+  return canManageUserRoles(user) || user.roles.includes("caddy_supervisor");
+}
+
+const SUPERVISOR_PROTECTED_TARGET_ROLES: RoleCode[] = [
+  "system_admin",
+  "gom",
+  "caddy_master",
+  "caddy_supervisor",
+];
+
+/**
+ * Kiểm tra Tổ trưởng có được phép bổ nhiệm/gỡ vai trò Team Hỗ trợ (caddy_assistant)
+ * cho tài khoản đích hay không (không tự thao tác bản thân, không đụng tài khoản quản lý cấp tổ trở lên,
+ * và nhân sự phải thuộc phạm vi tổ phụ trách).
+ */
+export function canManageSupportRoleForTarget(
+  actor: Pick<SessionUser, "id" | "roles" | "scopedTeamIds" | "employeeId"> | null,
+  targetUser: { id: string; roles: RoleCode[]; employeeId?: string | null },
+  targetEmployee: Pick<Employee, "id" | "teamId"> | null | undefined
+): boolean {
+  if (!actor) return false;
+  if (canManageUserRoles(actor)) {
+    if (
+      targetUser.roles.includes("system_admin") &&
+      !actor.roles.includes("system_admin")
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (!actor.roles.includes("caddy_supervisor")) return false;
+  if (actor.id === targetUser.id) return false;
+  if (
+    targetUser.roles.some((r) => SUPERVISOR_PROTECTED_TARGET_ROLES.includes(r))
+  ) {
+    return false;
+  }
+  if (!targetEmployee) return false;
+  return isInUserTeamScope(actor, targetEmployee);
+}
+
+/**
  * Tạo/sửa thông tin tài khoản, khóa/mở khóa, reset mật khẩu, nhập/xuất Excel, kiểm tra đồng bộ.
  * CHỈ dành cho System Admin và Caddie Master (KHÔNG cấp cho GOM).
  */
@@ -338,12 +387,16 @@ export function canManageUserAccounts(
  * Chỉ System Admin được gán hoặc gỡ vai trò system_admin.
  * Chỉ người có quyền users:manage_accounts (System Admin, Caddie Master) mới được gán hoặc gỡ
  * các vai trò mang quyền quản lý tài khoản (như caddy_master), ngăn GOM tự nâng quyền.
+ * Tổ trưởng (caddy_supervisor) được phép gán hoặc gỡ vai trò Team Hỗ trợ (caddy_assistant) cho nhân sự thuộc tổ phụ trách.
  */
 export function canAssignRole(
   actor: Pick<SessionUser, "roles"> | null,
   roleCode: RoleCode
 ): boolean {
-  if (!actor || !canManageUserRoles(actor)) return false;
+  if (!actor) return false;
+  if (!canManageUserRoles(actor)) {
+    return roleCode === "caddy_assistant" && actor.roles.includes("caddy_supervisor");
+  }
   if (roleCode === "system_admin") {
     return actor.roles.includes("system_admin");
   }
