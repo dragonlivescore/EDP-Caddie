@@ -19,15 +19,19 @@ import {
   type SqlRow,
 } from "@/lib/data/supabase-mappers";
 import {
+  addParticipantsToSessionForUser,
   approveIdpGoalForUser,
   assignMentorForGoal,
   createCourseForUser,
   createManualIdpGoalForUser,
+  createTrainingSessionForUser,
   generateGapBasedIdpsForCycle,
   listCoursesAndEnrollmentsForUser,
   listIdpHubForUser,
   listOnboardingChecklistsForUser,
+  listTrainingSessionsForUser,
   recordCourseEnrollmentForUser,
+  submitTrainingSessionReportForUser,
   updateIdpGoalProgressForUser,
   updateOnboardingItemStatusForUser,
 } from "@/lib/idp/repository";
@@ -38,7 +42,11 @@ import {
   idpProgressLogToRow,
   onboardingItemToRow,
   rowToTrainingCourse,
+  rowToTrainingSession,
+  rowToTrainingSessionReport,
   trainingCourseToRow,
+  trainingSessionReportToRow,
+  trainingSessionToRow,
 } from "@/lib/idp/supabase-mappers";
 import { SupabaseIdpRepository } from "@/lib/idp/supabase-repository";
 import type {
@@ -129,6 +137,11 @@ function createFakeSupabaseForIdp() {
   tables.set("idp_progress_logs", seed.idpProgressLogs.map(idpProgressLogToRow));
   tables.set("training_courses", seed.trainingCourses.map(trainingCourseToRow));
   tables.set("course_enrollments", seed.courseEnrollments.map(courseEnrollmentToRow));
+  tables.set("training_sessions", seed.trainingSessions.map(trainingSessionToRow));
+  tables.set(
+    "training_session_reports",
+    seed.trainingSessionReports.map(trainingSessionReportToRow)
+  );
   tables.set("onboarding_checklists", seed.onboardingChecklists.map(onboardingItemToRow));
   tables.set("assessment_cycles", seed.assessmentCycles.map(assessmentCycleToRow));
   tables.set("assessment_assignments", seed.assessmentAssignments.map(assessmentAssignmentToRow));
@@ -400,8 +413,17 @@ describe("Phase 4 Chặng 3 — IDP tự động, Mentor, Khóa học Pre/Post T
       )
     ).toBe(true);
 
-    // Create new custom course
-    const customCourse = createCourseForUser(TRAINER_USER, {
+    // Anti course sprawl RBAC: Trainer CANNOT create standard course; CD Master/GOM CAN
+    expect(() =>
+      createCourseForUser(TRAINER_USER, {
+        code: "CRS-TRAINER-BLOCKED",
+        title: "Trainer không được tự tạo chuyên đề chuẩn",
+        competencyGroupCode: "B",
+        durationHours: 2,
+      })
+    ).toThrow(/Chỉ CD Master, GOM hoặc Admin/);
+
+    const customCourse = createCourseForUser(MASTER_USER, {
       code: "CRS-CUSTOM-01",
       title: "Giao tiếp tiếng Hàn cơ bản",
       competencyGroupCode: "B",
@@ -413,6 +435,182 @@ describe("Phase 4 Chặng 3 — IDP tự động, Mentor, Khóa học Pre/Post T
         (c) => c.id === customCourse.id
       )
     ).toBe(true);
+  });
+
+  it("Training Sessions & 1-5 Reports: multi-session non-overwriting history, handover queue, RBAC, and milestone unlock", () => {
+    resetSandboxDatabase(MASTER_USER);
+
+    // 1. Trainer opens Day 1 session from standard course CRS-M2-GOLF for CD 01 and CD 02 (T1 & T2)
+    const day1Session = createTrainingSessionForUser(TRAINER_USER, {
+      courseId: "crs-m2-golf",
+      title: "Kèm đọc Green & Luật Golf — Buổi 1 (Tuần 52)",
+      sessionDate: "2026-12-22",
+      endDate: "2026-12-24",
+      deliveryMethod: "on_field",
+      contentItems: [
+        { code: "A2", groupCode: "A", label: "Sơ đồ sân & ước lượng khoảng cách" },
+        { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt" },
+      ],
+      employeeIds: ["emp-cd-01", "emp-cd-02"],
+    });
+    expect(day1Session.totalParticipants).toBe(2);
+    expect(day1Session.status).toBe("in_progress");
+
+    const cd01Day1Report = day1Session.reports.find(
+      (r) => r.employeeId === "emp-cd-01"
+    )!;
+    const cd02Day1Report = day1Session.reports.find(
+      (r) => r.employeeId === "emp-cd-02"
+    )!;
+
+    // Handover discipline: low score (2/5) without improvementNotes MUST be rejected
+    expect(() =>
+      submitTrainingSessionReportForUser(TRAINER_USER, cd01Day1Report.id, {
+        criterionScores: [
+          { code: "A2", groupCode: "A", label: "Sơ đồ sân & ước lượng khoảng cách", score: 3 },
+          { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt", score: 2 },
+        ],
+        achievedNotes: "Nắm sơ đồ sân tốt",
+        improvementNotes: "",
+        submit: true,
+      })
+    ).toThrow(/Điểm chưa đạt/);
+
+    // Submit Day 1 report for CD 01 with structured achieved & improvement notes (no pre/post test needed)
+    const day1Submitted = submitTrainingSessionReportForUser(
+      TRAINER_USER,
+      cd01Day1Report.id,
+      {
+        criterionScores: [
+          { code: "A2", groupCode: "A", label: "Sơ đồ sân & ước lượng khoảng cách", score: 3 },
+          { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt", score: 2 },
+        ],
+        achievedNotes: "Ước lượng khoảng cách cờ tốt.",
+        improvementNotes: "Đọc dốc green ngược sáng còn chậm, cần Trainer hôm sau kèm tiếp hố 6-9.",
+        submit: true,
+      }
+    );
+    expect(day1Submitted.report.overallScore).toBe(2.5);
+    expect(day1Submitted.report.followUpStatus).toBe("needs_follow_up");
+    expect(day1Submitted.report.preTestScore).toBeNull();
+    expect(day1Submitted.session.status).toBe("in_progress"); // CD 02 still pending
+
+    // Verify CD 01 appears in Handover Queue for another Trainer, Tổ trưởng T1, CD Master
+    const trainerQueue = listTrainingSessionsForUser(TRAINER_USER);
+    expect(
+      trainerQueue.handoverQueue.some((h) => h.employeeId === "emp-cd-01")
+    ).toBe(true);
+    expect(
+      trainerQueue.latestReportByEmployeeId["emp-cd-01"]?.improvementNotes
+    ).toContain("kèm tiếp hố 6-9");
+
+    // Submit Day 1 report for CD 02 with optional Pre/Post Test scores
+    const cd02Submitted = submitTrainingSessionReportForUser(
+      TRAINER_USER,
+      cd02Day1Report.id,
+      {
+        criterionScores: [
+          { code: "A2", groupCode: "A", label: "Sơ đồ sân & ước lượng khoảng cách", score: 4 },
+          { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt", score: 4 },
+        ],
+        achievedNotes: "Đọc line tự tin và chọn gậy hợp lý.",
+        improvementNotes: "",
+        preTestScore: 60,
+        postTestScore: 88,
+        submit: true,
+      }
+    );
+    expect(cd02Submitted.report.overallScore).toBe(4);
+    expect(cd02Submitted.report.followUpStatus).toBe("passed");
+    expect(cd02Submitted.report.deltaScore).toBe(28);
+    expect(cd02Submitted.session.status).toBe("completed");
+
+    // RBAC: Tổ trưởng T1 sees CD 01 (T1) but NOT CD 02 (T2)
+    const leaderT1Data = listTrainingSessionsForUser(LEADER_T1);
+    expect(
+      leaderT1Data.reports.some((r) => r.employeeId === "emp-cd-01")
+    ).toBe(true);
+    expect(
+      leaderT1Data.reports.some((r) => r.employeeId === "emp-cd-02")
+    ).toBe(false);
+
+    // RBAC: Caddie CD 01 CAN view own reports (Req #3) and CANNOT see CD 02
+    const cd01SelfData = listTrainingSessionsForUser(CD01_USER);
+    expect(
+      cd01SelfData.reports.some((r) => r.id === cd01Day1Report.id)
+    ).toBe(true);
+    expect(
+      cd01SelfData.reports.some((r) => r.employeeId === "emp-cd-02")
+    ).toBe(false);
+
+    // 2. Next day: another session on the SAME course (no new course created, no overwrite!)
+    const day2Session = createTrainingSessionForUser(TRAINER_USER, {
+      courseId: "crs-m2-golf",
+      title: "Kèm tiếp Đọc Green hố 6-9 — Buổi 2",
+      sessionDate: "2026-12-23",
+      deliveryMethod: "on_field",
+      contentItems: [
+        { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt" },
+      ],
+      employeeIds: ["emp-cd-01"],
+    });
+    const cd01Day2Report = day2Session.reports[0];
+    submitTrainingSessionReportForUser(TRAINER_USER, cd01Day2Report.id, {
+      criterionScores: [
+        { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt", score: 4 },
+      ],
+      achievedNotes: "Đã khắc phục lỗi đọc dốc ngược sáng, phản xạ nhanh và chính xác.",
+      improvementNotes: "",
+      submit: true,
+    });
+
+    // Both Day 1 and Day 2 reports preserved in CD 01 history (no overwrite!), and CD 01 cleared from Handover Queue
+    const afterDay2 = listTrainingSessionsForUser(MASTER_USER, {
+      employeeId: "emp-cd-01",
+    });
+    expect(
+      afterDay2.reports.some((r) => r.id === cd01Day1Report.id)
+    ).toBe(true);
+    expect(
+      afterDay2.reports.some((r) => r.id === cd01Day2Report.id)
+    ).toBe(true);
+    expect(
+      afterDay2.handoverQueue.some((h) => h.employeeId === "emp-cd-01")
+    ).toBe(false);
+
+    // Mid-week add participant to existing session works & re-opens to in_progress
+    const expanded = addParticipantsToSessionForUser(
+      TRAINER_USER,
+      day2Session.id,
+      ["emp-cd-03"]
+    );
+    expect(expanded.totalParticipants).toBe(2);
+    expect(expanded.status).toBe("in_progress");
+
+    // Immutable history written for CD 01 (title safely <= 200 chars)
+    const cd01Hist = getEmployeeDetailForUser(MASTER_USER, "emp-cd-01")!.history;
+    const trHist = cd01Hist.find((h) => h.title.includes("Báo cáo đào tạo:"));
+    expect(trHist).toBeDefined();
+    expect(trHist!.title.length).toBeLessThanOrEqual(200);
+
+    // SoD: Trainer cannot self-grade their own training report
+    const selfSession = createTrainingSessionForUser(MASTER_USER, {
+      courseId: "crs-e-coach",
+      title: "Huấn luyện nâng cao cho Trainer",
+      sessionDate: "2026-12-24",
+      employeeIds: ["emp-tr-1"],
+    });
+    expect(() =>
+      submitTrainingSessionReportForUser(TRAINER_USER, selfSession.reports[0].id, {
+        criterionScores: selfSession.reports[0].criterionScores.map((c) => ({
+          ...c,
+          score: 5,
+        })),
+        achievedNotes: "Tự chấm",
+        improvementNotes: "",
+        submit: true,
+      })
+    ).toThrow(/tự chấm/);
   });
 
   it("persists IDP, Courses, Enrollments, and Onboarding via SupabaseIdpRepository", async () => {
@@ -433,7 +631,7 @@ describe("Phase 4 Chặng 3 — IDP tự động, Mentor, Khóa học Pre/Post T
       (tables.get("idp_progress_logs") ?? []).some((r) => r.goal_id === goal.id)
     ).toBe(true);
 
-    const course = await repo.createCourseForUser(TRAINER_USER, {
+    const course = await repo.createCourseForUser(MASTER_USER, {
       code: "CRS-SUPA-01",
       title: "Khóa đào tạo Supabase đa nhóm",
       competencyGroupCode: "A",
@@ -478,6 +676,42 @@ describe("Phase 4 Chặng 3 — IDP tự động, Mentor, Khóa học Pre/Post T
         (r) => r.course_id === course.id && r.employee_id === "emp-cd-01"
       )
     ).toBe(true);
+
+    // Persist Training Session + 1-5 Report via SupabaseIdpRepository
+    const session = await repo.createTrainingSessionForUser(TRAINER_USER, {
+      courseId: course.id,
+      title: "Buổi kèm Supabase 1 tuần",
+      sessionDate: "2026-12-20",
+      endDate: "2026-12-24",
+      employeeIds: ["emp-cd-01"],
+    });
+    const sessRow = (tables.get("training_sessions") ?? []).find(
+      (r) => r.id === session.id
+    );
+    expect(sessRow).toBeTruthy();
+    expect(rowToTrainingSession(sessRow!).contentItems).toHaveLength(2);
+
+    const repRes = await repo.submitTrainingSessionReportForUser(
+      TRAINER_USER,
+      session.reports[0].id,
+      {
+        criterionScores: [
+          { code: "A4", groupCode: "A", label: "Hỗ trợ golfer đọc green & line putt", score: 4 },
+          { code: "B1", groupCode: "B", label: "Chào hỏi & giao tiếp lịch sự, chuyên nghiệp", score: 5 },
+        ],
+        achievedNotes: "Giao tiếp chuyên nghiệp, đọc green tốt.",
+        improvementNotes: "",
+        submit: true,
+      }
+    );
+    expect(repRes.report.overallScore).toBe(4.5);
+    expect(repRes.session.status).toBe("completed");
+    const repRow = (tables.get("training_session_reports") ?? []).find(
+      (r) => r.id === repRes.report.id
+    );
+    expect(repRow).toBeTruthy();
+    expect(rowToTrainingSessionReport(repRow!).overallScore).toBe(4.5);
+
     expect((tables.get("audit_logs") ?? []).length).toBeGreaterThan(0);
   });
 });

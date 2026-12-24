@@ -84,6 +84,7 @@ export default async function MyProfilePage({
     myAssessments,
     myIdpHub,
     myCourses,
+    myTraining,
     myOnboarding,
     careerPath,
     profileRequests,
@@ -111,6 +112,11 @@ export default async function MyProfilePage({
             })
           : Promise.resolve(null),
         edpEnabled
+          ? idpRepo.listTrainingSessionsForUser(session, {
+              employeeId: detail.employee.id,
+            })
+          : Promise.resolve(null),
+        edpEnabled
           ? idpRepo.listOnboardingChecklistsForUser(session, {
               employeeId: detail.employee.id,
             })
@@ -123,7 +129,7 @@ export default async function MyProfilePage({
         }),
         activeAnnouncementsPromise,
       ])
-    : [null, null, [], null, null, [], null, [], await activeAnnouncementsPromise];
+    : [null, null, [], null, null, null, [], null, [], await activeAnnouncementsPromise];
 
   const actionableAssessments = edpEnabled
     ? getActionableSelfAssessments(myAssessments)
@@ -431,6 +437,7 @@ export default async function MyProfilePage({
                       <MyIdpPanel
                         initialGoals={myIdpHub.goals}
                         enrollments={myCourses?.enrollments ?? []}
+                        trainingReports={myTraining?.reports ?? []}
                         onboarding={myOnboarding[0] ?? null}
                       />
                     )}

@@ -18,6 +18,7 @@ import {
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
+import { CaddieTrainingReportsPanel } from "@/components/admin/CaddieTrainingReportsPanel";
 import {
   CONTRACT_LABEL_PRESETS,
   CORE_LANGUAGES,
@@ -48,6 +49,7 @@ import type {
   Position,
   ReportingLine,
   Team,
+  TrainingSessionReportView,
 } from "@/types/domain";
 
 export function EmployeeDetailClient({
@@ -59,6 +61,10 @@ export function EmployeeDetailClient({
   positions,
   canEditPii,
   canAddHistory,
+  canManageTrainingSessions = false,
+  trainingReports = [],
+  showTrainingTab = false,
+  initialTab = "work",
   initialOpsStats,
   initialOpsMonth,
 }: {
@@ -72,13 +78,30 @@ export function EmployeeDetailClient({
   positions: Position[];
   canEditPii: boolean;
   canAddHistory: boolean;
+  canManageTrainingSessions?: boolean;
+  trainingReports?: TrainingSessionReportView[];
+  showTrainingTab?: boolean;
+  initialTab?:
+    | "work"
+    | "training"
+    | "pii"
+    | "history"
+    | "reporting"
+    | "penalties"
+    | "attendance";
   initialOpsStats: OpsStatisticsResult | null;
   initialOpsMonth: string;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<
-    "work" | "pii" | "history" | "reporting" | "penalties" | "attendance"
-  >("work");
+    | "work"
+    | "training"
+    | "pii"
+    | "history"
+    | "reporting"
+    | "penalties"
+    | "attendance"
+  >(initialTab === "training" && !showTrainingTab ? "work" : initialTab);
   const [saving, setSaving] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(employee.avatarUrl);
   const [avatarUploading, setAvatarUploading] = useState(false);
@@ -400,6 +423,14 @@ export function EmployeeDetailClient({
       <div className="flex gap-2 overflow-x-auto pb-1 border-b border-[#e3e8e2]">
         {[
           { id: "work", label: "Hồ sơ công việc" },
+          ...(showTrainingTab
+            ? [
+                {
+                  id: "training",
+                  label: `Đào tạo & Báo cáo (${trainingReports.length})`,
+                },
+              ]
+            : []),
           {
             id: "pii",
             label: employee.canViewPii ? "Thông tin Cá nhân" : "Thông tin Cá nhân (Khóa)",
@@ -427,6 +458,16 @@ export function EmployeeDetailClient({
           </button>
         ))}
       </div>
+
+      {/* Tab Đào tạo & Phiếu báo cáo */}
+      {tab === "training" && showTrainingTab && (
+        <CaddieTrainingReportsPanel
+          reports={trainingReports}
+          perspective="admin"
+          canOpenSession={canManageTrainingSessions}
+          employeeId={employee.id}
+        />
+      )}
 
       {/* Tab cuối 1: Phạt / Vi phạm */}
       {tab === "penalties" && initialOpsStats && (

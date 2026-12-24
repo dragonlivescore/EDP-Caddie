@@ -15,7 +15,13 @@ import type {
   TrainingCourse,
   TrainingCourseContentItem,
   TrainingCourseDeliveryMethod,
+  TrainingCriterionScoreItem,
+  TrainingFollowUpStatus,
   TrainingMilestoneCode,
+  TrainingReportStatus,
+  TrainingSession,
+  TrainingSessionReport,
+  TrainingSessionStatus,
 } from "@/types/domain";
 
 const str = (v: unknown, fb = "") =>
@@ -290,5 +296,158 @@ export function onboardingItemToRow(item: OnboardingChecklistItem): SqlRow {
     note: item.note,
     created_at: item.createdAt,
     updated_at: item.updatedAt,
+  };
+}
+
+export function rowToTrainingSession(row: SqlRow): TrainingSession {
+  const rawItems = Array.isArray(row.content_items) ? row.content_items : [];
+  const contentItems: TrainingCourseContentItem[] = rawItems
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object"
+    )
+    .map((item) => ({
+      code: str(item.code),
+      groupCode: str(item.groupCode ?? item.group_code, "A"),
+      label: str(item.label),
+    }))
+    .filter((item) => item.code.length > 0 && item.label.length > 0);
+
+  const rawDelivery = str(row.delivery_method, "on_field");
+  const deliveryMethod: TrainingCourseDeliveryMethod =
+    rawDelivery === "classroom" ||
+    rawDelivery === "on_field" ||
+    rawDelivery === "blended"
+      ? rawDelivery
+      : "on_field";
+
+  const rawStatus = str(row.status, "in_progress");
+  const status: TrainingSessionStatus =
+    rawStatus === "in_progress" ||
+    rawStatus === "completed" ||
+    rawStatus === "cancelled"
+      ? rawStatus
+      : "in_progress";
+
+  return {
+    id: str(row.id),
+    courseId: nullStr(row.course_id),
+    title: str(row.title),
+    sessionDate: str(row.session_date),
+    endDate: nullStr(row.end_date),
+    deliveryMethod,
+    competencyGroupCode: str(row.competency_group_code, "A"),
+    linkedMilestone: nullStr(row.linked_milestone) as TrainingMilestoneCode | null,
+    contentItems,
+    trainerUserId: nullStr(row.trainer_user_id),
+    trainerName: str(row.trainer_name, "Trainer"),
+    status,
+    summaryNote: nullStr(row.summary_note),
+    createdBy: nullStr(row.created_by),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+export function trainingSessionToRow(session: TrainingSession): SqlRow {
+  return {
+    id: session.id,
+    course_id: session.courseId,
+    title: session.title,
+    session_date: session.sessionDate,
+    end_date: session.endDate,
+    delivery_method: session.deliveryMethod,
+    competency_group_code: session.competencyGroupCode,
+    linked_milestone: session.linkedMilestone,
+    content_items: session.contentItems ?? [],
+    trainer_user_id: session.trainerUserId,
+    trainer_name: session.trainerName,
+    status: session.status,
+    summary_note: session.summaryNote,
+    created_by: session.createdBy,
+    created_at: session.createdAt,
+    updated_at: session.updatedAt,
+  };
+}
+
+export function rowToTrainingSessionReport(row: SqlRow): TrainingSessionReport {
+  const rawScores = Array.isArray(row.criterion_scores)
+    ? row.criterion_scores
+    : [];
+  const criterionScores: TrainingCriterionScoreItem[] = rawScores
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object"
+    )
+    .map((item) => {
+      const parsedScore = nullNum(item.score);
+      const validScore =
+        parsedScore !== null &&
+        Number.isInteger(parsedScore) &&
+        parsedScore >= 1 &&
+        parsedScore <= 5
+          ? (parsedScore as 1 | 2 | 3 | 4 | 5)
+          : null;
+      return {
+        code: str(item.code),
+        groupCode: str(item.groupCode ?? item.group_code, "A"),
+        label: str(item.label),
+        score: validScore,
+      };
+    })
+    .filter((item) => item.code.length > 0 && item.label.length > 0);
+
+  const rawReportStatus = str(row.report_status, "pending");
+  const reportStatus: TrainingReportStatus =
+    rawReportStatus === "submitted" ? "submitted" : "pending";
+
+  const rawFollowUp = str(row.follow_up_status, "needs_follow_up");
+  const followUpStatus: TrainingFollowUpStatus =
+    rawFollowUp === "passed" ||
+    rawFollowUp === "needs_follow_up" ||
+    rawFollowUp === "failed"
+      ? rawFollowUp
+      : "needs_follow_up";
+
+  return {
+    id: str(row.id),
+    sessionId: str(row.session_id),
+    employeeId: str(row.employee_id),
+    reportStatus,
+    criterionScores,
+    overallScore: nullNum(row.overall_score),
+    followUpStatus,
+    achievedNotes: str(row.achieved_notes),
+    improvementNotes: str(row.improvement_notes),
+    preTestScore: nullNum(row.pre_test_score),
+    postTestScore: nullNum(row.post_test_score),
+    trainerUserId: nullStr(row.trainer_user_id),
+    trainerName: str(row.trainer_name, "Trainer"),
+    submittedAt: nullStr(row.submitted_at),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+export function trainingSessionReportToRow(
+  report: TrainingSessionReport
+): SqlRow {
+  return {
+    id: report.id,
+    session_id: report.sessionId,
+    employee_id: report.employeeId,
+    report_status: report.reportStatus,
+    criterion_scores: report.criterionScores ?? [],
+    overall_score: report.overallScore,
+    follow_up_status: report.followUpStatus,
+    achieved_notes: report.achievedNotes ?? "",
+    improvement_notes: report.improvementNotes ?? "",
+    pre_test_score: report.preTestScore,
+    post_test_score: report.postTestScore,
+    trainer_user_id: report.trainerUserId,
+    trainer_name: report.trainerName,
+    submitted_at: report.submittedAt,
+    created_at: report.createdAt,
+    updated_at: report.updatedAt,
   };
 }

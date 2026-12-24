@@ -13,16 +13,20 @@ import type {
   CourseEnrollmentView,
   IdpGoalView,
   OnboardingEmployeeSummary,
+  TrainingSessionReportView,
 } from "@/types/domain";
+import { CaddieTrainingReportsPanel } from "@/components/admin/CaddieTrainingReportsPanel";
 import { formatDateVi } from "@/lib/utils";
 
 export function MyIdpPanel({
   initialGoals,
   enrollments,
+  trainingReports = [],
   onboarding,
 }: {
   initialGoals: IdpGoalView[];
   enrollments: CourseEnrollmentView[];
+  trainingReports?: TrainingSessionReportView[];
   onboarding: OnboardingEmployeeSummary | null;
 }) {
   const [goals, setGoals] = useState<IdpGoalView[]>(initialGoals);
@@ -165,6 +169,12 @@ export function MyIdpPanel({
           ))
         )}
       </div>
+
+      {/* Training Session Reports (1-5 per criterion + achieved & improvement notes) */}
+      <CaddieTrainingReportsPanel
+        reports={trainingReports}
+        perspective="self"
+      />
 
       {/* Courses & Onboarding */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

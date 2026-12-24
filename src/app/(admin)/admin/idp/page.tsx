@@ -8,14 +8,20 @@ import { getIdpRepository } from "@/lib/idp/provider";
 import {
   canApproveIdp,
   canManageCourses,
+  canManageTrainingSessions,
   ROLE_META,
 } from "@/lib/rbac/permissions";
 import { IdpTrainingHubClient } from "@/components/admin/IdpTrainingHubClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminIdpPage() {
+export default async function AdminIdpPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; focusEmployee?: string }>;
+}) {
   const session = await requireAdminSession();
+  const params = await searchParams;
   if (!isEdpModulesEnabled()) {
     return (
       <div className="max-w-xl mx-auto bg-white rounded-2xl border border-[#dce9e1] p-8 text-center space-y-3 shadow-xs">
@@ -40,16 +46,31 @@ export default async function AdminIdpPage() {
   const dataRepo = getDataRepository();
   const assessmentRepo = getAssessmentRepository();
 
-  const [idpHub, coursesData, onboarding, employees, { teams }, cycles, frameworks] =
-    await Promise.all([
-      idpRepo.listIdpHubForUser(session),
-      idpRepo.listCoursesAndEnrollmentsForUser(session),
-      idpRepo.listOnboardingChecklistsForUser(session),
-      dataRepo.listEmployeesForUser(session, { onlyCaddies: true }),
-      dataRepo.getOrgMetadata(),
-      assessmentRepo.listCyclesForUser(session),
-      assessmentRepo.listFrameworksForUser(session),
-    ]);
+  const [
+    idpHub,
+    coursesData,
+    trainingSessions,
+    onboarding,
+    employees,
+    { teams },
+    cycles,
+    frameworks,
+  ] = await Promise.all([
+    idpRepo.listIdpHubForUser(session),
+    idpRepo.listCoursesAndEnrollmentsForUser(session),
+    idpRepo.listTrainingSessionsForUser(session),
+    idpRepo.listOnboardingChecklistsForUser(session),
+    dataRepo.listEmployeesForUser(session, { onlyCaddies: true }),
+    dataRepo.getOrgMetadata(),
+    assessmentRepo.listCyclesForUser(session),
+    assessmentRepo.listFrameworksForUser(session),
+  ]);
+
+  const rawTab = params.tab;
+  const initialTab: "sessions" | "courses" | "idp" | "onboarding" =
+    rawTab === "courses" || rawTab === "idp" || rawTab === "onboarding"
+      ? rawTab
+      : "sessions";
 
   const activeFramework =
     frameworks.find((f) => f.isActive) ?? frameworks[0] ?? null;
@@ -90,11 +111,13 @@ export default async function AdminIdpPage() {
         initialIdpHub={idpHub}
         initialCourses={coursesData.courses}
         initialEnrollments={coursesData.enrollments}
+        initialTrainingSessions={trainingSessions}
         initialOnboarding={onboarding}
         caddies={employees.map((e) => ({
           id: e.id,
           cdCode: e.cdCode,
           fullName: e.fullName,
+          teamId: e.teamId,
           teamCode: e.teamCode,
         }))}
         teams={teams}
@@ -107,6 +130,9 @@ export default async function AdminIdpPage() {
         competencyGroups={competencyGroups}
         canApprove={canApproveIdp(session)}
         canManageCourses={canManageCourses(session)}
+        canManageSessions={canManageTrainingSessions(session)}
+        initialTab={initialTab}
+        focusEmployeeId={params.focusEmployee || undefined}
       />
     </div>
   );

@@ -1,7 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { Award, BookOpen, CheckCircle2, Plus, Users } from "lucide-react";
+import {
+  Award,
+  BookOpen,
+  CalendarPlus,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  Users,
+} from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { formatCompetencyGroupLabel } from "@/lib/assessments/scoring";
 import type {
@@ -22,7 +31,9 @@ export function IdpCoursesTab({
   enrollments,
   caddies,
   canManageCourses,
+  canManageSessions,
   onOpenCreateCourse,
+  onOpenSessionForCourse,
   onEnrollmentRecorded,
 }: {
   courses: TrainingCourse[];
@@ -34,7 +45,9 @@ export function IdpCoursesTab({
     teamCode: string | null;
   }>;
   canManageCourses: boolean;
+  canManageSessions: boolean;
   onOpenCreateCourse: () => void;
+  onOpenSessionForCourse: (courseId: string) => void;
   onEnrollmentRecorded: (
     enrollment: CourseEnrollmentView,
     unlocked: TrainingMilestoneCode[]
@@ -42,6 +55,7 @@ export function IdpCoursesTab({
 }) {
   const [groupFilter, setGroupFilter] = useState("all");
   const [expandedCourseIds, setExpandedCourseIds] = useState<Record<string, boolean>>({});
+  const [showLegacyPrePost, setShowLegacyPrePost] = useState(false);
 
   const [enrCourseId, setEnrCourseId] = useState(courses[0]?.id ?? "");
   const [enrEmpId, setEnrEmpId] = useState(caddies[0]?.id ?? "");
@@ -114,6 +128,25 @@ export function IdpCoursesTab({
         </div>
       )}
 
+      <div className="rounded-2xl border border-[#d6e8df] bg-[#f3f9f6] px-4 py-3 text-xs text-[#13221d] flex flex-wrap items-center justify-between gap-2">
+        <p>
+          <strong>Thư viện Chuyên đề chuẩn (Cố định):</strong> Chỉ GOM / CD
+          Master tạo và chuẩn hóa chuyên đề. Khi đào tạo theo ngày hoặc đợt 1
+          tuần, Trainer bấm <strong>Mở buổi đào tạo</strong> ngay trên chuyên đề
+          tương ứng để không phát sinh khóa trùng lặp.
+        </p>
+        {canManageCourses && (
+          <button
+            type="button"
+            onClick={onOpenCreateCourse}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Tạo chuyên đề chuẩn
+          </button>
+        )}
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-1.5 flex-wrap">
           {["all", "A", "B", "C", "E"].map((g) => (
@@ -131,16 +164,6 @@ export function IdpCoursesTab({
             </button>
           ))}
         </div>
-        {canManageCourses && (
-          <button
-            type="button"
-            onClick={onOpenCreateCourse}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Tạo khóa đào tạo
-          </button>
-        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -242,17 +265,29 @@ export function IdpCoursesTab({
                 )
               )}
 
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {c.isMandatoryOnboarding && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#fbf4e4] text-[#8a6315] border border-[#e7cf96]">
-                    Bắt buộc Onboarding
-                  </span>
-                )}
-                {c.linkedMilestone && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
-                    <Award className="w-3 h-3" />
-                    Tự mở khóa: {c.linkedMilestone}
-                  </span>
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-[#eef1ed]">
+                <div className="flex flex-wrap gap-1.5">
+                  {c.isMandatoryOnboarding && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#fbf4e4] text-[#8a6315] border border-[#e7cf96]">
+                      Bắt buộc Onboarding
+                    </span>
+                  )}
+                  {c.linkedMilestone && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                      <Award className="w-3 h-3" />
+                      {c.linkedMilestone}
+                    </span>
+                  )}
+                </div>
+                {canManageSessions && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSessionForCourse(c.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-[11px] font-bold hover:bg-[#145a44] cursor-pointer"
+                  >
+                    <CalendarPlus className="w-3.5 h-3.5" />
+                    Mở buổi đào tạo
+                  </button>
                 )}
               </div>
             </div>
@@ -260,74 +295,90 @@ export function IdpCoursesTab({
         })}
       </div>
 
-      {canManageCourses && (
-        <form
-          onSubmit={handleRecordTest}
-          className="bg-white rounded-2xl border border-[#e3e8e2] p-4 space-y-3"
-        >
-          <p className="text-xs font-bold text-[#13221d] flex items-center gap-1.5">
-            <BookOpen className="w-4 h-4 text-[#0f4c3a]" />
-            Ghi nhận điểm kiểm tra Trước / Sau (Pre/Post Test)
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs">
-            <select
-              value={enrCourseId}
-              onChange={(e) => setEnrCourseId(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white sm:col-span-2"
+      {canManageSessions && (
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowLegacyPrePost((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-[#13221d] hover:bg-[#f7f8f5] cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-[#0f4c3a]" />
+              Ghi nhanh điểm kiểm tra Pre / Post Test độc lập (Tùy chọn cho lớp
+              thi lý thuyết)
+            </span>
+            {showLegacyPrePost ? (
+              <ChevronUp className="w-4 h-4 text-[#54665f]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#54665f]" />
+            )}
+          </button>
+          {showLegacyPrePost && (
+            <form
+              onSubmit={handleRecordTest}
+              className="p-4 pt-2 border-t border-[#eef1ed] space-y-3"
             >
-              {courses.map((c) => (
-                <option key={c.id} value={c.id}>
-                  [{c.code}] {c.title}
-                </option>
-              ))}
-            </select>
-            <select
-              value={enrEmpId}
-              onChange={(e) => setEnrEmpId(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white"
-            >
-              {caddies.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.cdCode ? `[CD ${emp.cdCode}] ` : ""}
-                  {emp.fullName}
-                </option>
-              ))}
-            </select>
-            <div className="flex gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs">
+                <select
+                  value={enrCourseId}
+                  onChange={(e) => setEnrCourseId(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white sm:col-span-2"
+                >
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      [{c.code}] {c.title}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={enrEmpId}
+                  onChange={(e) => setEnrEmpId(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white"
+                >
+                  {caddies.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.cdCode ? `[CD ${emp.cdCode}] ` : ""}
+                      {emp.fullName}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={preScore}
+                    onChange={(e) => setPreScore(e.target.value)}
+                    placeholder="Pre"
+                    className="w-1/2 px-2.5 py-2 rounded-xl border border-[#d6ddd5] font-cd-number"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={postScore}
+                    onChange={(e) => setPostScore(e.target.value)}
+                    placeholder="Post"
+                    className="w-1/2 px-2.5 py-2 rounded-xl border border-[#d6ddd5] font-cd-number"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-3 py-2 rounded-xl bg-[#0f4c3a] text-white font-bold hover:bg-[#145a44] cursor-pointer"
+                >
+                  Lưu điểm
+                </button>
+              </div>
               <input
-                type="number"
-                min="0"
-                max="100"
-                value={preScore}
-                onChange={(e) => setPreScore(e.target.value)}
-                placeholder="Pre"
-                className="w-1/2 px-2.5 py-2 rounded-xl border border-[#d6ddd5] font-cd-number"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Nhận xét tiến bộ (tùy chọn)..."
+                className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] text-xs"
               />
-              <input
-                type="number"
-                min="0"
-                max="100"
-                value={postScore}
-                onChange={(e) => setPostScore(e.target.value)}
-                placeholder="Post"
-                className="w-1/2 px-2.5 py-2 rounded-xl border border-[#d6ddd5] font-cd-number"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={busy}
-              className="px-3 py-2 rounded-xl bg-[#0f4c3a] text-white font-bold hover:bg-[#145a44] cursor-pointer"
-            >
-              Lưu điểm
-            </button>
-          </div>
-          <input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Nhận xét tiến bộ (tùy chọn)..."
-            className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] text-xs"
-          />
-        </form>
+            </form>
+          )}
+        </div>
       )}
 
       <div className="bg-white rounded-2xl border border-[#e3e8e2] overflow-x-auto">

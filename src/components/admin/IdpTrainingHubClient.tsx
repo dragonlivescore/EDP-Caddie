@@ -4,14 +4,16 @@ import { useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
+  CalendarPlus,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Plus,
   Sparkles,
   Target,
   UserCheck,
 } from "lucide-react";
-import type { IdpHubResult } from "@/lib/idp/interface";
+import type { IdpHubResult, TrainingSessionsResult } from "@/lib/idp/interface";
 import type {
   CourseEnrollmentView,
   IdpGoalView,
@@ -19,12 +21,19 @@ import type {
   Team,
   TrainingCourse,
   TrainingMilestoneCode,
+  TrainingSessionView,
 } from "@/types/domain";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import {
   CreateTrainingCourseModal,
   type CompetencyGroupOption,
 } from "@/components/admin/CreateTrainingCourseModal";
+import {
+  CreateTrainingSessionModal,
+  type SessionPrefillOptions,
+} from "@/components/admin/CreateTrainingSessionModal";
+import { TrainingReportDrawerModal } from "@/components/admin/TrainingReportDrawerModal";
+import { TrainingSessionsTab } from "@/components/admin/TrainingSessionsTab";
 import { IdpCoursesTab } from "@/components/admin/IdpCoursesTab";
 import { IdpOnboardingTab } from "@/components/admin/IdpOnboardingTab";
 import { formatDateVi } from "@/lib/utils";
@@ -33,6 +42,7 @@ export function IdpTrainingHubClient({
   initialIdpHub,
   initialCourses,
   initialEnrollments,
+  initialTrainingSessions,
   initialOnboarding,
   caddies,
   teams,
@@ -40,15 +50,20 @@ export function IdpTrainingHubClient({
   competencyGroups,
   canApprove,
   canManageCourses,
+  canManageSessions,
+  initialTab = "sessions",
+  focusEmployeeId,
 }: {
   initialIdpHub: IdpHubResult;
   initialCourses: TrainingCourse[];
   initialEnrollments: CourseEnrollmentView[];
+  initialTrainingSessions: TrainingSessionsResult;
   initialOnboarding: OnboardingEmployeeSummary[];
   caddies: Array<{
     id: string;
     cdCode: string | null;
     fullName: string;
+    teamId: string | null;
     teamCode: string | null;
   }>;
   teams: Team[];
@@ -56,14 +71,20 @@ export function IdpTrainingHubClient({
   competencyGroups: CompetencyGroupOption[];
   canApprove: boolean;
   canManageCourses: boolean;
+  canManageSessions: boolean;
+  initialTab?: "sessions" | "courses" | "idp" | "onboarding";
+  focusEmployeeId?: string;
 }) {
-  const [activeTab, setActiveTab] = useState<"idp" | "courses" | "onboarding">(
-    "idp"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "sessions" | "courses" | "idp" | "onboarding"
+  >(initialTab);
   const [idpHub, setIdpHub] = useState<IdpHubResult>(initialIdpHub);
   const [courses, setCourses] = useState<TrainingCourse[]>(initialCourses);
   const [enrollments, setEnrollments] =
     useState<CourseEnrollmentView[]>(initialEnrollments);
+  const [trainingData, setTrainingData] = useState<TrainingSessionsResult>(
+    initialTrainingSessions
+  );
   const [onboarding, setOnboarding] =
     useState<OnboardingEmployeeSummary[]>(initialOnboarding);
 
@@ -74,6 +95,28 @@ export function IdpTrainingHubClient({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [showCreateCourseModal, setShowCreateCourseModal] = useState(false);
+  const [showCreateSessionModal, setShowCreateSessionModal] = useState(
+    Boolean(focusEmployeeId && canManageSessions)
+  );
+  const [sessionPrefill, setSessionPrefill] =
+    useState<SessionPrefillOptions | null>(
+      focusEmployeeId ? { employeeIds: [focusEmployeeId] } : null
+    );
+  const [activeReportModal, setActiveReportModal] = useState<{
+    sessionId: string;
+    reportId: string;
+  } | null>(null);
+
+  const activeModalSession: TrainingSessionView | null = activeReportModal
+    ? trainingData.sessions.find((s) => s.id === activeReportModal.sessionId) ??
+      null
+    : null;
+
+  async function refreshTrainingSessions() {
+    const res = await fetch("/api/training/sessions");
+    const json = (await res.json()) as { data?: TrainingSessionsResult };
+    if (res.ok && json.data) setTrainingData(json.data);
+  }
 
   const visibleGoals = idpHub.goals.filter((g) => {
     if (teamFilter !== "all" && g.teamId !== teamFilter) return false;
@@ -142,24 +185,37 @@ export function IdpTrainingHubClient({
   return (
     <div className="space-y-4">
       {/* KPI strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         <div className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5">
-          <p className="text-[11px] text-[#54665f]">Tổng mục tiêu IDP</p>
+          <p className="text-[11px] text-[#54665f]">Buổi / Đợt đào tạo</p>
+          <p className="text-xl font-bold text-[#0f4c3a]">
+            {trainingData.sessions.length}
+          </p>
+        </div>
+        <div className="bg-amber-50/60 rounded-2xl border border-amber-200 p-3.5">
+          <p className="text-[11px] text-amber-900 font-semibold">
+            CD cần kèm tiếp
+          </p>
+          <p className="text-xl font-bold text-amber-900">
+            {trainingData.handoverQueue.length}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5">
+          <p className="text-[11px] text-[#54665f]">Chuyên đề chuẩn</p>
+          <p className="text-xl font-bold text-[#13221d]">{courses.length}</p>
+        </div>
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5">
+          <p className="text-[11px] text-[#54665f]">Mục tiêu IDP</p>
           <p className="text-xl font-bold text-[#13221d]">
             {idpHub.summary.totalGoals}
+            {idpHub.summary.overdueCount > 0 && (
+              <span className="ml-1.5 text-xs font-bold text-red-700">
+                ({idpHub.summary.overdueCount} quá hạn)
+              </span>
+            )}
           </p>
         </div>
-        <div className="bg-white rounded-2xl border border-red-200 bg-red-50/40 p-3.5">
-          <p className="text-[11px] text-red-700 font-semibold">Quá hạn</p>
-          <p className="text-xl font-bold text-red-700">
-            {idpHub.summary.overdueCount}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5">
-          <p className="text-[11px] text-[#54665f]">Khóa đào tạo</p>
-          <p className="text-xl font-bold text-[#0f4c3a]">{courses.length}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5">
+        <div className="bg-white rounded-2xl border border-[#e3e8e2] p-3.5 col-span-2 sm:col-span-1">
           <p className="text-[11px] text-[#54665f]">Onboarding CD mới</p>
           <p className="text-xl font-bold text-[#13221d]">
             {onboarding.length}
@@ -172,9 +228,22 @@ export function IdpTrainingHubClient({
         <div className="flex gap-2 overflow-x-auto">
           {(
             [
+              {
+                id: "sessions",
+                label: `Buổi đào tạo & Báo cáo (${trainingData.sessions.length})`,
+                icon: ClipboardCheck,
+              },
+              {
+                id: "courses",
+                label: `Chuyên đề chuẩn (${courses.length})`,
+                icon: BookOpen,
+              },
               { id: "idp", label: "Kế hoạch IDP & Mentor", icon: Target },
-              { id: "courses", label: "Kho khóa học & Pre/Post Test", icon: BookOpen },
-              { id: "onboarding", label: "Onboarding CD Mới", icon: ClipboardList },
+              {
+                id: "onboarding",
+                label: "Onboarding CD Mới",
+                icon: ClipboardList,
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -196,16 +265,31 @@ export function IdpTrainingHubClient({
             );
           })}
         </div>
-        {canManageCourses && (
-          <button
-            type="button"
-            onClick={() => setShowCreateCourseModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Tạo khóa đào tạo
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {canManageSessions && (
+            <button
+              type="button"
+              onClick={() => {
+                setSessionPrefill(null);
+                setShowCreateSessionModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0f4c3a] text-[#f6e2b3] text-xs font-bold hover:bg-[#145a44] cursor-pointer whitespace-nowrap"
+            >
+              <CalendarPlus className="w-4 h-4" />
+              Mở buổi đào tạo
+            </button>
+          )}
+          {canManageCourses && (
+            <button
+              type="button"
+              onClick={() => setShowCreateCourseModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-[#0f4c3a]/35 bg-white text-[#0f4c3a] text-xs font-bold hover:bg-[#f3f9f6] cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              Tạo chuyên đề chuẩn
+            </button>
+          )}
+        </div>
       </div>
 
       {banner && (
@@ -409,13 +493,44 @@ export function IdpTrainingHubClient({
         </div>
       )}
 
+      {activeTab === "sessions" && (
+        <TrainingSessionsTab
+          sessions={trainingData.sessions}
+          handoverQueue={trainingData.handoverQueue}
+          teams={teams}
+          caddies={caddies}
+          canManageSessions={canManageSessions}
+          onOpenCreateSession={(prefill) => {
+            setSessionPrefill(prefill ?? null);
+            setShowCreateSessionModal(true);
+          }}
+          onOpenReportModal={(sess, reportId) =>
+            setActiveReportModal({ sessionId: sess.id, reportId })
+          }
+          onParticipantsAdded={(updatedSession) => {
+            setTrainingData((prev) => ({
+              ...prev,
+              sessions: prev.sessions.map((s) =>
+                s.id === updatedSession.id ? updatedSession : s
+              ),
+            }));
+            setBanner(`Đã bổ sung học viên vào buổi "${updatedSession.title}".`);
+          }}
+        />
+      )}
+
       {activeTab === "courses" && (
         <IdpCoursesTab
           courses={courses}
           enrollments={enrollments}
           caddies={caddies}
           canManageCourses={canManageCourses}
+          canManageSessions={canManageSessions}
           onOpenCreateCourse={() => setShowCreateCourseModal(true)}
+          onOpenSessionForCourse={(courseId) => {
+            setSessionPrefill({ courseId });
+            setShowCreateSessionModal(true);
+          }}
           onEnrollmentRecorded={(
             enrollment,
             _unlocked: TrainingMilestoneCode[]
@@ -449,8 +564,49 @@ export function IdpTrainingHubClient({
           setCourses((prev) => [course, ...prev]);
           setActiveTab("courses");
           setBanner(
-            `Đã tạo khóa đào tạo [${course.code}] ${course.title} (${course.trainingContentItems.length} nội dung gắn khung năng lực).`
+            `Đã tạo chuyên đề chuẩn [${course.code}] ${course.title} (${course.trainingContentItems.length} tiêu chí gắn khung năng lực).`
           );
+        }}
+      />
+      <CreateTrainingSessionModal
+        open={showCreateSessionModal}
+        onClose={() => setShowCreateSessionModal(false)}
+        courses={courses}
+        competencyGroups={competencyGroups}
+        caddies={caddies}
+        teams={teams}
+        latestReportByEmployeeId={trainingData.latestReportByEmployeeId}
+        prefill={sessionPrefill}
+        onSessionCreated={(created) => {
+          setTrainingData((prev) => ({
+            ...prev,
+            sessions: [created, ...prev.sessions],
+          }));
+          setActiveTab("sessions");
+          setBanner(
+            `Đã mở buổi đào tạo "${created.title}" (${created.totalParticipants} CD). Nhấn "Lập báo cáo" để chấm điểm 1–5 và ghi bàn giao sau buổi.`
+          );
+        }}
+      />
+      <TrainingReportDrawerModal
+        session={activeModalSession}
+        initialReportId={activeReportModal?.reportId ?? null}
+        allReports={trainingData.reports}
+        canEdit={canManageSessions}
+        onClose={() => setActiveReportModal(null)}
+        onReportSaved={({ report, session: updatedSess, unlockedMilestones }) => {
+          setTrainingData((prev) => ({
+            ...prev,
+            sessions: prev.sessions.map((s) =>
+              s.id === updatedSess.id ? updatedSess : s
+            ),
+          }));
+          void refreshTrainingSessions();
+          if (unlockedMilestones.length > 0) {
+            setBanner(
+              `Đã lưu phiếu báo cáo cho ${report.employeeName} và tự động mở khóa chặng: ${unlockedMilestones.join(", ")}.`
+            );
+          }
         }}
       />
     </div>

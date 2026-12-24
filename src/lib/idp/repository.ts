@@ -3,6 +3,7 @@ import type {
   CoursesAndEnrollmentsResult,
   IdpHubResult,
   IdpMentorOption,
+  TrainingSessionsResult,
 } from "./interface";
 import {
   calculateAssessmentScores,
@@ -21,11 +22,13 @@ import {
   canManageCourses,
   canManageIdpForEmployee,
   canManageOnboardingForEmployee,
+  canManageTrainingSessions,
   canViewEmployee,
 } from "@/lib/rbac/permissions";
 import { getTodayIsoLocal, normalizeVietnamese, sortCdCodeAsc } from "@/lib/utils";
 import type {
   AssessmentCycle,
+  CaddieTrainingHandoverSummary,
   CourseEnrollment,
   CourseEnrollmentStatus,
   CourseEnrollmentView,
@@ -37,8 +40,17 @@ import type {
   OnboardingItemStatus,
   SessionUser,
   TrainingCourse,
+  TrainingCourseContentItem,
+  TrainingCourseDeliveryMethod,
+  TrainingCriterionScoreItem,
   TrainingEvidenceItem,
+  TrainingFollowUpStatus,
   TrainingMilestoneCode,
+  TrainingSession,
+  TrainingSessionReport,
+  TrainingSessionReportView,
+  TrainingSessionStatus,
+  TrainingSessionView,
 } from "@/types/domain";
 
 function clone<T>(v: T): T {
@@ -905,7 +917,9 @@ export function createCourseForUser(
   }
 ): TrainingCourse {
   if (!canManageCourses(actor)) {
-    throw new Error("Chỉ Trainer, CD Master, GOM hoặc Admin mới được tạo khóa học.");
+    throw new Error(
+      "Chỉ CD Master, GOM hoặc Admin mới được tạo Chuyên đề chuẩn. Trainer vui lòng mở Buổi đào tạo từ chuyên đề có sẵn."
+    );
   }
   const db = loadSandboxDb();
   const cleanCode = input.code.trim().toUpperCase();
@@ -1010,7 +1024,7 @@ export function recordCourseEnrollmentForUser(
   if (!course) throw new Error("Không tìm thấy khóa học.");
   const emp = db.employees.find((e) => e.id === input.employeeId);
   if (!emp) throw new Error("Không tìm thấy hồ sơ CD.");
-  if (!canManageCourses(actor) && !canManageIdpForEmployee(actor, emp)) {
+  if (!canManageTrainingSessions(actor) && !canManageIdpForEmployee(actor, emp)) {
     throw new Error("Bạn không có quyền ghi nhận kết quả đào tạo cho nhân sự này.");
   }
 
@@ -1094,99 +1108,14 @@ export function recordCourseEnrollmentForUser(
       });
     }
 
-    for (const ob of db.onboardingChecklists) {
-      if (
-        ob.employeeId === emp.id &&
-        ob.status !== "completed" &&
-        (ob.linkedCourseId === course.id ||
-          (course.linkedMilestone && ob.linkedMilestone === course.linkedMilestone))
-      ) {
-        ob.status = "completed";
-        ob.completedBy = actor.id;
-        ob.completedByName = actor.fullName;
-        ob.completedAt = now;
-        ob.note = `Tự động hoàn tất khi vượt qua khóa ${course.code}`;
-        ob.updatedAt = now;
-      }
-    }
-
-    if (course.linkedMilestone) {
-      for (const asg of db.assessmentAssignments) {
-        if (asg.employeeId !== emp.id) continue;
-        const cycle = db.assessmentCycles.find((c) => c.id === asg.cycleId);
-        if (
-          !cycle ||
-          cycle.cycleType !== "new_caddie_onboarding" ||
-          cycle.status === "locked"
-        ) {
-          continue;
-        }
-        if (!asg.unlockedMilestones.includes(course.linkedMilestone)) {
-          asg.unlockedMilestones = [
-            ...asg.unlockedMilestones,
-            course.linkedMilestone,
-          ];
-          asg.milestoneHistory.push({
-            milestone: course.linkedMilestone,
-            unlockedAt: now,
-            unlockedBy: actor.id,
-            unlockedByName: actor.fullName,
-            note: `Tự động mở khóa sau khi đạt khóa ${course.code}`,
-          });
-
-          const fw = db.competencyFrameworks.find(
-            (f) => f.id === cycle.frameworkId
-          );
-          if (fw) {
-            const team = emp.teamId
-              ? db.teams.find((t) => t.id === emp.teamId)
-              : null;
-            const asgResponses = db.assessmentResponses.filter(
-              (r) => r.assignmentId === asg.id
-            );
-            const scopeOpts = {
-              employeeTeamType: team?.teamType ?? null,
-              cycleType: cycle.cycleType,
-              unlockedMilestones: asg.unlockedMilestones,
-            };
-            const selfSummary = calculateAssessmentScores(
-              fw,
-              asgResponses.filter((r) => r.responderType === "self"),
-              scopeOpts
-            );
-            const mgrSummary = calculateAssessmentScores(
-              fw,
-              asgResponses.filter((r) => r.responderType === "manager"),
-              scopeOpts
-            );
-            const trnSummary = calculateAssessmentScores(
-              fw,
-              asgResponses.filter((r) => r.responderType === "trainer"),
-              scopeOpts
-            );
-            asg.groupScoresJson = selfSummary.groups.map((sg) => {
-              const m = mgrSummary.groups.find((x) => x.groupId === sg.groupId);
-              const t = trnSummary.groups.find((x) => x.groupId === sg.groupId);
-              return {
-                groupId: sg.groupId,
-                groupCode: sg.groupCode,
-                groupName: sg.groupName,
-                weightPercent: sg.weightPercent,
-                selfScore: sg.score,
-                managerScore: m?.score ?? null,
-                trainerScore: t?.score ?? null,
-                scoredCriteriaCount:
-                  m?.scoredCriteriaCount ?? sg.scoredCriteriaCount,
-                naCriteriaCount: m?.naCriteriaCount ?? sg.naCriteriaCount,
-                totalCriteriaCount: sg.totalCriteriaCount,
-              };
-            });
-          }
-          asg.updatedAt = now;
-          unlockedMilestones.push(course.linkedMilestone);
-        }
-      }
-    }
+    unlockedMilestones.push(
+      ...unlockOnboardingAndMilestonesInDb(db, actor, emp, {
+        courseId: course.id,
+        linkedMilestone: course.linkedMilestone,
+        label: `khóa ${course.code}`,
+        now,
+      })
+    );
   }
 
   saveSandboxDb(db);
@@ -1209,6 +1138,866 @@ export function recordCourseEnrollmentForUser(
 
   return {
     enrollment: toEnrollmentView(db, enr),
+    unlockedMilestones,
+  };
+}
+
+function unlockOnboardingAndMilestonesInDb(
+  db: SandboxDatabase,
+  actor: SessionUser,
+  emp: Employee,
+  opts: {
+    courseId: string | null;
+    linkedMilestone: TrainingMilestoneCode | null;
+    label: string;
+    now: string;
+  }
+): TrainingMilestoneCode[] {
+  const unlockedMilestones: TrainingMilestoneCode[] = [];
+
+  for (const ob of db.onboardingChecklists) {
+    if (
+      ob.employeeId === emp.id &&
+      ob.status !== "completed" &&
+      ((opts.courseId && ob.linkedCourseId === opts.courseId) ||
+        (opts.linkedMilestone && ob.linkedMilestone === opts.linkedMilestone))
+    ) {
+      ob.status = "completed";
+      ob.completedBy = actor.id;
+      ob.completedByName = actor.fullName;
+      ob.completedAt = opts.now;
+      ob.note = `Tự động hoàn tất khi đạt ${opts.label}`;
+      ob.updatedAt = opts.now;
+    }
+  }
+
+  if (opts.linkedMilestone) {
+    for (const asg of db.assessmentAssignments) {
+      if (asg.employeeId !== emp.id) continue;
+      const cycle = db.assessmentCycles.find((c) => c.id === asg.cycleId);
+      if (
+        !cycle ||
+        cycle.cycleType !== "new_caddie_onboarding" ||
+        cycle.status === "locked"
+      ) {
+        continue;
+      }
+      if (!asg.unlockedMilestones.includes(opts.linkedMilestone)) {
+        asg.unlockedMilestones = [
+          ...asg.unlockedMilestones,
+          opts.linkedMilestone,
+        ];
+        asg.milestoneHistory.push({
+          milestone: opts.linkedMilestone,
+          unlockedAt: opts.now,
+          unlockedBy: actor.id,
+          unlockedByName: actor.fullName,
+          note: `Tự động mở khóa sau khi đạt ${opts.label}`,
+        });
+
+        const fw = db.competencyFrameworks.find(
+          (f) => f.id === cycle.frameworkId
+        );
+        if (fw) {
+          const team = emp.teamId
+            ? db.teams.find((t) => t.id === emp.teamId)
+            : null;
+          const asgResponses = db.assessmentResponses.filter(
+            (r) => r.assignmentId === asg.id
+          );
+          const scopeOpts = {
+            employeeTeamType: team?.teamType ?? null,
+            cycleType: cycle.cycleType,
+            unlockedMilestones: asg.unlockedMilestones,
+          };
+          const selfSummary = calculateAssessmentScores(
+            fw,
+            asgResponses.filter((r) => r.responderType === "self"),
+            scopeOpts
+          );
+          const mgrSummary = calculateAssessmentScores(
+            fw,
+            asgResponses.filter((r) => r.responderType === "manager"),
+            scopeOpts
+          );
+          const trnSummary = calculateAssessmentScores(
+            fw,
+            asgResponses.filter((r) => r.responderType === "trainer"),
+            scopeOpts
+          );
+          asg.groupScoresJson = selfSummary.groups.map((sg) => {
+            const m = mgrSummary.groups.find((x) => x.groupId === sg.groupId);
+            const t = trnSummary.groups.find((x) => x.groupId === sg.groupId);
+            return {
+              groupId: sg.groupId,
+              groupCode: sg.groupCode,
+              groupName: sg.groupName,
+              weightPercent: sg.weightPercent,
+              selfScore: sg.score,
+              managerScore: m?.score ?? null,
+              trainerScore: t?.score ?? null,
+              scoredCriteriaCount:
+                m?.scoredCriteriaCount ?? sg.scoredCriteriaCount,
+              naCriteriaCount: m?.naCriteriaCount ?? sg.naCriteriaCount,
+              totalCriteriaCount: sg.totalCriteriaCount,
+            };
+          });
+        }
+        asg.updatedAt = opts.now;
+        unlockedMilestones.push(opts.linkedMilestone);
+      }
+    }
+  }
+
+  return unlockedMilestones;
+}
+
+function round2Score(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+const FOLLOW_UP_LABEL_VI: Record<TrainingFollowUpStatus, string> = {
+  passed: "Đạt yêu cầu",
+  needs_follow_up: "Cần kèm tiếp",
+  failed: "Chưa đạt — học lại",
+};
+
+function toTrainingReportView(
+  db: SandboxDatabase,
+  report: TrainingSessionReport,
+  session?: TrainingSession | null
+): TrainingSessionReportView {
+  const sess =
+    session ?? db.trainingSessions.find((s) => s.id === report.sessionId) ?? null;
+  const course = sess?.courseId
+    ? db.trainingCourses.find((c) => c.id === sess.courseId) ?? null
+    : null;
+  const emp = db.employees.find((e) => e.id === report.employeeId) ?? null;
+  const team = emp?.teamId
+    ? db.teams.find((t) => t.id === emp.teamId) ?? null
+    : null;
+  const delta =
+    report.preTestScore !== null && report.postTestScore !== null
+      ? Number((report.postTestScore - report.preTestScore).toFixed(1))
+      : null;
+
+  return {
+    ...clone(report),
+    sessionTitle: sess?.title ?? "Buổi đào tạo",
+    sessionDate: sess?.sessionDate ?? report.createdAt.slice(0, 10),
+    sessionEndDate: sess?.endDate ?? null,
+    deliveryMethod: sess?.deliveryMethod ?? "on_field",
+    courseId: sess?.courseId ?? null,
+    courseCode: course?.code ?? null,
+    courseTitle: course?.title ?? null,
+    competencyGroupCode: sess?.competencyGroupCode ?? "A",
+    linkedMilestone: sess?.linkedMilestone ?? null,
+    employeeCdCode: emp?.cdCode ?? null,
+    employeeName: emp?.fullName ?? "Nhân sự",
+    teamId: emp?.teamId ?? null,
+    teamCode: team?.code ?? null,
+    teamName: team?.name ?? null,
+    caddieGrade: emp?.caddieGrade ?? null,
+    deltaScore: delta,
+  };
+}
+
+function toTrainingSessionView(
+  db: SandboxDatabase,
+  session: TrainingSession,
+  visibleReports: TrainingSessionReportView[]
+): TrainingSessionView {
+  const course = session.courseId
+    ? db.trainingCourses.find((c) => c.id === session.courseId) ?? null
+    : null;
+  const sortedReports = [...visibleReports].sort((a, b) =>
+    sortCdCodeAsc(a.employeeCdCode, b.employeeCdCode)
+  );
+  const submittedReports = sortedReports.filter(
+    (r) => r.reportStatus === "submitted"
+  );
+  const scored = submittedReports.filter((r) => r.overallScore !== null);
+  const averageScore =
+    scored.length > 0
+      ? round2Score(
+          scored.reduce((acc, r) => acc + (r.overallScore ?? 0), 0) /
+            scored.length
+        )
+      : null;
+
+  return {
+    ...clone(session),
+    courseCode: course?.code ?? null,
+    courseTitle: course?.title ?? null,
+    reports: sortedReports,
+    totalParticipants: sortedReports.length,
+    submittedReportsCount: submittedReports.length,
+    pendingReportsCount: sortedReports.length - submittedReports.length,
+    needsFollowUpCount: submittedReports.filter(
+      (r) =>
+        r.followUpStatus !== "passed" ||
+        r.criterionScores.some((c) => c.score !== null && c.score <= 2)
+    ).length,
+    averageScore,
+  };
+}
+
+export function listTrainingSessionsForUser(
+  actor: SessionUser,
+  filters?: {
+    employeeId?: string;
+    teamId?: string;
+    courseId?: string;
+    status?: TrainingSessionStatus;
+    onlyNeedsFollowUp?: boolean;
+  }
+): TrainingSessionsResult {
+  const db = loadSandboxDb();
+  const sessions = db.trainingSessions ?? [];
+  const allReports = db.trainingSessionReports ?? [];
+  const sessionById = new Map(sessions.map((s) => [s.id, s]));
+
+  // All visible reports within actor's RBAC scope (unfiltered by course/status so handover hints stay accurate)
+  const visibleReportsAll: TrainingSessionReportView[] = [];
+  for (const r of allReports) {
+    const emp = db.employees.find((e) => e.id === r.employeeId);
+    if (!emp || !canViewEmployee(actor, emp)) continue;
+    const sess = sessionById.get(r.sessionId);
+    if (!sess) continue;
+    visibleReportsAll.push(toTrainingReportView(db, r, sess));
+  }
+
+  visibleReportsAll.sort((a, b) => {
+    const dateDiff = b.sessionDate.localeCompare(a.sessionDate);
+    if (dateDiff !== 0) return dateDiff;
+    return (b.submittedAt ?? b.updatedAt).localeCompare(
+      a.submittedAt ?? a.updatedAt
+    );
+  });
+
+  // Latest submitted report per employee (for multi-trainer handover)
+  const latestReportByEmployeeId: Record<string, TrainingSessionReportView> = {};
+  const sessionCountByEmployeeId = new Map<string, number>();
+  for (const rep of visibleReportsAll) {
+    if (rep.reportStatus !== "submitted") continue;
+    sessionCountByEmployeeId.set(
+      rep.employeeId,
+      (sessionCountByEmployeeId.get(rep.employeeId) ?? 0) + 1
+    );
+    if (!latestReportByEmployeeId[rep.employeeId]) {
+      latestReportByEmployeeId[rep.employeeId] = rep;
+    }
+  }
+
+  // Build Handover Queue (caddies whose latest submitted report needs follow-up or has criteria <= 2)
+  const handoverQueue: CaddieTrainingHandoverSummary[] = [];
+  for (const rep of Object.values(latestReportByEmployeeId)) {
+    if (filters?.employeeId && rep.employeeId !== filters.employeeId) continue;
+    if (filters?.teamId && filters.teamId !== "all" && rep.teamId !== filters.teamId) {
+      continue;
+    }
+    const lowScoreCriteria = rep.criterionScores.filter(
+      (c) => c.score !== null && c.score <= 2
+    );
+    const needsAttention =
+      rep.followUpStatus === "needs_follow_up" ||
+      rep.followUpStatus === "failed" ||
+      lowScoreCriteria.length > 0;
+    if (!needsAttention) continue;
+    handoverQueue.push({
+      employeeId: rep.employeeId,
+      cdCode: rep.employeeCdCode,
+      fullName: rep.employeeName,
+      teamId: rep.teamId,
+      teamCode: rep.teamCode,
+      teamName: rep.teamName,
+      caddieGrade: rep.caddieGrade,
+      latestReport: rep,
+      totalSessionsCount: sessionCountByEmployeeId.get(rep.employeeId) ?? 1,
+      lowScoreCriteria,
+    });
+  }
+  handoverQueue.sort((a, b) =>
+    (b.latestReport.submittedAt ?? b.latestReport.sessionDate).localeCompare(
+      a.latestReport.submittedAt ?? a.latestReport.sessionDate
+    )
+  );
+
+  // Filtered reports & sessions
+  const filteredReports = visibleReportsAll.filter((rep) => {
+    if (filters?.employeeId && rep.employeeId !== filters.employeeId) return false;
+    if (filters?.teamId && filters.teamId !== "all" && rep.teamId !== filters.teamId) {
+      return false;
+    }
+    if (filters?.courseId && rep.courseId !== filters.courseId) return false;
+    if (filters?.onlyNeedsFollowUp) {
+      const low = rep.criterionScores.some(
+        (c) => c.score !== null && c.score <= 2
+      );
+      if (rep.reportStatus === "submitted" && rep.followUpStatus === "passed" && !low) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const reportsBySessionId = new Map<string, TrainingSessionReportView[]>();
+  for (const rep of filteredReports) {
+    const arr = reportsBySessionId.get(rep.sessionId) ?? [];
+    arr.push(rep);
+    reportsBySessionId.set(rep.sessionId, arr);
+  }
+
+  const canSeeEmptyOrAllSessions = canManageTrainingSessions(actor);
+  const filteredSessions = sessions
+    .filter((sess) => {
+      if (filters?.courseId && sess.courseId !== filters.courseId) return false;
+      if (filters?.status && sess.status !== filters.status) return false;
+      const sessReports = reportsBySessionId.get(sess.id) ?? [];
+      if (
+        filters?.employeeId ||
+        (filters?.teamId && filters.teamId !== "all") ||
+        filters?.onlyNeedsFollowUp
+      ) {
+        return sessReports.length > 0;
+      }
+      if (!canSeeEmptyOrAllSessions) {
+        return sessReports.length > 0;
+      }
+      return true;
+    })
+    .map((sess) =>
+      toTrainingSessionView(db, sess, reportsBySessionId.get(sess.id) ?? [])
+    )
+    .sort((a, b) => {
+      const dateDiff = b.sessionDate.localeCompare(a.sessionDate);
+      if (dateDiff !== 0) return dateDiff;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  return {
+    sessions: filteredSessions,
+    reports: filteredReports,
+    handoverQueue,
+    latestReportByEmployeeId,
+  };
+}
+
+export function createTrainingSessionForUser(
+  actor: SessionUser,
+  input: {
+    courseId?: string | null;
+    title: string;
+    sessionDate: string;
+    endDate?: string | null;
+    deliveryMethod?: TrainingCourseDeliveryMethod;
+    competencyGroupCode?: string;
+    linkedMilestone?: TrainingMilestoneCode | null;
+    contentItems?: TrainingCourseContentItem[];
+    employeeIds: string[];
+    summaryNote?: string | null;
+  }
+): TrainingSessionView {
+  if (!canManageTrainingSessions(actor)) {
+    throw new Error(
+      "Chỉ Trainer, CD Master, GOM hoặc Admin mới được mở buổi đào tạo."
+    );
+  }
+  const db = loadSandboxDb();
+  if (!Array.isArray(db.trainingSessions)) db.trainingSessions = [];
+  if (!Array.isArray(db.trainingSessionReports)) db.trainingSessionReports = [];
+
+  const cleanTitle = input.title.trim();
+  if (cleanTitle.length < 3) {
+    throw new Error("Tên buổi / đợt đào tạo tối thiểu 3 ký tự.");
+  }
+  const sessionDate = input.sessionDate.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+    throw new Error("Ngày bắt đầu buổi đào tạo không hợp lệ.");
+  }
+  const endDate = input.endDate?.trim() || null;
+  if (endDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      throw new Error("Ngày kết thúc không hợp lệ.");
+    }
+    if (endDate < sessionDate) {
+      throw new Error("Ngày kết thúc không được nhỏ hơn ngày bắt đầu.");
+    }
+  }
+
+  const course = input.courseId
+    ? db.trainingCourses.find((c) => c.id === input.courseId) ?? null
+    : null;
+  if (input.courseId && !course) {
+    throw new Error("Không tìm thấy Chuyên đề chuẩn được chọn.");
+  }
+
+  const rawContent =
+    input.contentItems && input.contentItems.length > 0
+      ? input.contentItems
+      : course?.trainingContentItems ?? [];
+  const seenKeys = new Set<string>();
+  const normalizedContent: TrainingCourseContentItem[] = rawContent
+    .map((item) => ({
+      code: item.code.trim().toUpperCase(),
+      groupCode: item.groupCode.trim().toUpperCase() || "A",
+      label: item.label.trim(),
+    }))
+    .filter((item) => {
+      if (!item.code || !item.label) return false;
+      const key = `${item.groupCode}:${item.code}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    });
+
+  if (normalizedContent.length === 0) {
+    throw new Error(
+      "Vui lòng chọn ít nhất 1 tiêu chí / nội dung đào tạo cho buổi học."
+    );
+  }
+
+  const uniqueEmpIds = Array.from(
+    new Set((input.employeeIds ?? []).map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueEmpIds.length === 0) {
+    throw new Error("Vui lòng chọn ít nhất 1 CD tham gia buổi đào tạo.");
+  }
+  const validEmployees = uniqueEmpIds
+    .map((id) => db.employees.find((e) => e.id === id))
+    .filter((e): e is Employee => Boolean(e));
+  if (validEmployees.length === 0) {
+    throw new Error("Không tìm thấy hồ sơ CD hợp lệ trong danh sách đã chọn.");
+  }
+
+  const deliveryMethod: TrainingCourseDeliveryMethod =
+    input.deliveryMethod === "classroom" ||
+    input.deliveryMethod === "on_field" ||
+    input.deliveryMethod === "blended"
+      ? input.deliveryMethod
+      : course?.deliveryMethod ?? "on_field";
+
+  const competencyGroupCode = (
+    input.competencyGroupCode?.trim() ||
+    course?.competencyGroupCode ||
+    normalizedContent[0]?.groupCode ||
+    "A"
+  ).toUpperCase();
+
+  const linkedMilestone =
+    input.linkedMilestone !== undefined
+      ? input.linkedMilestone
+      : course?.linkedMilestone ?? null;
+
+  const now = new Date().toISOString();
+  const session: TrainingSession = {
+    id: crypto.randomUUID(),
+    courseId: course?.id ?? null,
+    title: cleanTitle,
+    sessionDate,
+    endDate,
+    deliveryMethod,
+    competencyGroupCode,
+    linkedMilestone,
+    contentItems: normalizedContent,
+    trainerUserId: actor.id,
+    trainerName: actor.fullName,
+    status: "in_progress",
+    summaryNote: input.summaryNote?.trim() || null,
+    createdBy: actor.id,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.trainingSessions.unshift(session);
+
+  const createdReportViews: TrainingSessionReportView[] = [];
+  for (const emp of validEmployees) {
+    const report: TrainingSessionReport = {
+      id: crypto.randomUUID(),
+      sessionId: session.id,
+      employeeId: emp.id,
+      reportStatus: "pending",
+      criterionScores: normalizedContent.map((c) => ({
+        code: c.code,
+        groupCode: c.groupCode,
+        label: c.label,
+        score: null,
+      })),
+      overallScore: null,
+      followUpStatus: "needs_follow_up",
+      achievedNotes: "",
+      improvementNotes: "",
+      preTestScore: null,
+      postTestScore: null,
+      trainerUserId: actor.id,
+      trainerName: actor.fullName,
+      submittedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.trainingSessionReports.unshift(report);
+    createdReportViews.push(toTrainingReportView(db, report, session));
+  }
+
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "CREATE_TRAINING_SESSION",
+    entityType: "training_session",
+    entityId: session.id,
+    newData: {
+      title: session.title,
+      courseId: session.courseId,
+      sessionDate: session.sessionDate,
+      endDate: session.endDate,
+      participantCount: validEmployees.length,
+      criteriaCount: normalizedContent.length,
+    },
+    reason: `Mở buổi đào tạo "${session.title}" (${validEmployees.length} CD)`,
+  });
+
+  return toTrainingSessionView(db, session, createdReportViews);
+}
+
+export function addParticipantsToSessionForUser(
+  actor: SessionUser,
+  sessionId: string,
+  employeeIds: string[]
+): TrainingSessionView {
+  if (!canManageTrainingSessions(actor)) {
+    throw new Error(
+      "Chỉ Trainer, CD Master, GOM hoặc Admin mới được thêm học viên vào buổi đào tạo."
+    );
+  }
+  const db = loadSandboxDb();
+  const session = (db.trainingSessions ?? []).find((s) => s.id === sessionId);
+  if (!session) {
+    throw new Error("Không tìm thấy buổi đào tạo.");
+  }
+  if (session.status === "cancelled") {
+    throw new Error("Buổi đào tạo đã hủy, không thể thêm học viên.");
+  }
+
+  const existingEmpIds = new Set(
+    (db.trainingSessionReports ?? [])
+      .filter((r) => r.sessionId === session.id)
+      .map((r) => r.employeeId)
+  );
+  const now = new Date().toISOString();
+  let addedCount = 0;
+
+  for (const empId of Array.from(new Set(employeeIds))) {
+    if (existingEmpIds.has(empId)) continue;
+    const emp = db.employees.find((e) => e.id === empId);
+    if (!emp) continue;
+    db.trainingSessionReports.unshift({
+      id: crypto.randomUUID(),
+      sessionId: session.id,
+      employeeId: emp.id,
+      reportStatus: "pending",
+      criterionScores: session.contentItems.map((c) => ({
+        code: c.code,
+        groupCode: c.groupCode,
+        label: c.label,
+        score: null,
+      })),
+      overallScore: null,
+      followUpStatus: "needs_follow_up",
+      achievedNotes: "",
+      improvementNotes: "",
+      preTestScore: null,
+      postTestScore: null,
+      trainerUserId: actor.id,
+      trainerName: actor.fullName,
+      submittedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    existingEmpIds.add(emp.id);
+    addedCount += 1;
+  }
+
+  if (addedCount > 0) {
+    if (session.status === "completed") {
+      session.status = "in_progress";
+    }
+    session.updatedAt = now;
+    saveSandboxDb(db);
+
+    appendAuditLog({
+      actor,
+      action: "ADD_TRAINING_SESSION_PARTICIPANTS",
+      entityType: "training_session",
+      entityId: session.id,
+      newData: { addedCount },
+      reason: `Bổ sung ${addedCount} CD vào buổi "${session.title}"`,
+    });
+  }
+
+  const sessionReports = db.trainingSessionReports
+    .filter((r) => r.sessionId === session.id)
+    .map((r) => toTrainingReportView(db, r, session));
+
+  return toTrainingSessionView(db, session, sessionReports);
+}
+
+export function submitTrainingSessionReportForUser(
+  actor: SessionUser,
+  reportId: string,
+  input: {
+    criterionScores: TrainingCriterionScoreItem[];
+    followUpStatus?: TrainingFollowUpStatus;
+    achievedNotes?: string;
+    improvementNotes?: string;
+    preTestScore?: number | null;
+    postTestScore?: number | null;
+    submit?: boolean;
+  }
+): {
+  report: TrainingSessionReportView;
+  session: TrainingSessionView;
+  unlockedMilestones: TrainingMilestoneCode[];
+} {
+  if (!canManageTrainingSessions(actor)) {
+    throw new Error(
+      "Chỉ Trainer, CD Master, GOM hoặc Admin mới được lập phiếu báo cáo đào tạo."
+    );
+  }
+  const db = loadSandboxDb();
+  const report = (db.trainingSessionReports ?? []).find(
+    (r) => r.id === reportId
+  );
+  if (!report) {
+    throw new Error("Không tìm thấy phiếu báo cáo đào tạo.");
+  }
+  const session = (db.trainingSessions ?? []).find(
+    (s) => s.id === report.sessionId
+  );
+  if (!session) {
+    throw new Error("Không tìm thấy buổi đào tạo tương ứng.");
+  }
+  if (session.status === "cancelled") {
+    throw new Error(
+      "Buổi đào tạo đã hủy, không thể lập hoặc cập nhật phiếu báo cáo."
+    );
+  }
+  if (actor.employeeId && report.employeeId === actor.employeeId) {
+    throw new Error(
+      "Không được tự chấm phiếu báo cáo đào tạo cho chính mình (nguyên tắc tách bạch SoD)."
+    );
+  }
+  const emp = db.employees.find((e) => e.id === report.employeeId);
+  if (!emp) {
+    throw new Error("Không tìm thấy hồ sơ CD.");
+  }
+
+  const shouldSubmit = input.submit !== false;
+  const sourceCriteria =
+    input.criterionScores && input.criterionScores.length > 0
+      ? input.criterionScores
+      : report.criterionScores;
+
+  const normalizedScores: TrainingCriterionScoreItem[] = sourceCriteria.map(
+    (item) => {
+      let score: 1 | 2 | 3 | 4 | 5 | null = null;
+      if (item.score !== null && item.score !== undefined) {
+        const n = Number(item.score);
+        if (!Number.isInteger(n) || n < 1 || n > 5) {
+          throw new Error(
+            `Điểm tiêu chí ${item.code} phải là số nguyên từ 1 đến 5.`
+          );
+        }
+        score = n as 1 | 2 | 3 | 4 | 5;
+      }
+      return {
+        code: item.code.trim().toUpperCase(),
+        groupCode: item.groupCode.trim().toUpperCase() || "A",
+        label: item.label.trim(),
+        score,
+      };
+    }
+  );
+
+  const scoredItems = normalizedScores.filter((item) => item.score !== null);
+  if (shouldSubmit) {
+    if (normalizedScores.length === 0 || scoredItems.length === 0) {
+      throw new Error(
+        "Vui lòng chấm điểm bậc 1–5 cho các tiêu chí đã đào tạo trước khi nộp phiếu."
+      );
+    }
+    const missing = normalizedScores.find((item) => item.score === null);
+    if (missing) {
+      throw new Error(
+        `Vui lòng chấm điểm tiêu chí [${missing.code}] ${missing.label} trước khi nộp phiếu.`
+      );
+    }
+  }
+
+  const overallScore =
+    scoredItems.length > 0
+      ? round2Score(
+          scoredItems.reduce((acc, item) => acc + (item.score ?? 0), 0) /
+            scoredItems.length
+        )
+      : null;
+
+  const hasLowScore = scoredItems.some((item) => (item.score ?? 5) <= 2);
+
+  let followUpStatus: TrainingFollowUpStatus =
+    input.followUpStatus ??
+    (overallScore === null
+      ? "needs_follow_up"
+      : overallScore < 2.0
+        ? "failed"
+        : overallScore < 3.0 || hasLowScore
+          ? "needs_follow_up"
+          : "passed");
+
+  if (
+    followUpStatus !== "passed" &&
+    followUpStatus !== "needs_follow_up" &&
+    followUpStatus !== "failed"
+  ) {
+    followUpStatus = "needs_follow_up";
+  }
+
+  const achievedNotes =
+    input.achievedNotes !== undefined
+      ? input.achievedNotes.trim()
+      : report.achievedNotes;
+  const improvementNotes =
+    input.improvementNotes !== undefined
+      ? input.improvementNotes.trim()
+      : report.improvementNotes;
+
+  if (
+    shouldSubmit &&
+    (hasLowScore || followUpStatus !== "passed") &&
+    improvementNotes.length < 5
+  ) {
+    throw new Error(
+      "Khi học viên có tiêu chí mức 1–2 hoặc cần kèm tiếp, vui lòng ghi rõ Điểm chưa đạt / Lưu ý cho buổi sau (tối thiểu 5 ký tự)."
+    );
+  }
+
+  const preTestScore =
+    input.preTestScore !== undefined ? input.preTestScore : report.preTestScore;
+  const postTestScore =
+    input.postTestScore !== undefined
+      ? input.postTestScore
+      : report.postTestScore;
+
+  if (
+    preTestScore !== null &&
+    (Number.isNaN(preTestScore) || preTestScore < 0 || preTestScore > 100)
+  ) {
+    throw new Error("Điểm Pre-Test (tùy chọn) phải nằm trong khoảng 0–100.");
+  }
+  if (
+    postTestScore !== null &&
+    (Number.isNaN(postTestScore) || postTestScore < 0 || postTestScore > 100)
+  ) {
+    throw new Error("Điểm Post-Test (tùy chọn) phải nằm trong khoảng 0–100.");
+  }
+
+  const prevReportStatus = report.reportStatus;
+  const now = new Date().toISOString();
+
+  report.criterionScores = normalizedScores;
+  report.overallScore = overallScore;
+  report.followUpStatus = followUpStatus;
+  report.achievedNotes = achievedNotes;
+  report.improvementNotes = improvementNotes;
+  report.preTestScore = preTestScore;
+  report.postTestScore = postTestScore;
+  report.trainerUserId = actor.id;
+  report.trainerName = actor.fullName;
+  if (shouldSubmit) {
+    report.reportStatus = "submitted";
+    report.submittedAt = now;
+  }
+  report.updatedAt = now;
+
+  // Sync session completion status
+  const allSessionReports = db.trainingSessionReports.filter(
+    (r) => r.sessionId === session.id
+  );
+  const allSubmitted =
+    allSessionReports.length > 0 &&
+    allSessionReports.every((r) => r.reportStatus === "submitted");
+  session.status = allSubmitted ? "completed" : "in_progress";
+  session.updatedAt = now;
+
+  const unlockedMilestones: TrainingMilestoneCode[] = [];
+
+  if (shouldSubmit) {
+    if (prevReportStatus !== "submitted") {
+      const descParts: string[] = [
+        `Điểm TB: ${overallScore !== null ? `${overallScore.toFixed(2)}/5` : "—"} · ${FOLLOW_UP_LABEL_VI[followUpStatus]}`,
+      ];
+      if (achievedNotes) descParts.push(`Đạt: ${achievedNotes}`);
+      if (improvementNotes) descParts.push(`Cần kèm: ${improvementNotes}`);
+      db.history.unshift({
+        id: crypto.randomUUID(),
+        employeeId: emp.id,
+        eventType: "training_completed",
+        eventDate: session.sessionDate,
+        title: `Báo cáo đào tạo: ${session.title}`.slice(0, 200),
+        description: descParts.join(" · ").slice(0, 600),
+        oldValue: null,
+        newValue: {
+          sessionId: session.id,
+          reportId: report.id,
+          overallScore,
+          followUpStatus,
+        },
+        recordedBy: actor.id,
+        recordedByName: actor.fullName,
+        createdAt: now,
+      });
+    }
+
+    if (followUpStatus === "passed") {
+      unlockedMilestones.push(
+        ...unlockOnboardingAndMilestonesInDb(db, actor, emp, {
+          courseId: session.courseId,
+          linkedMilestone: session.linkedMilestone,
+          label: `buổi đào tạo "${session.title}" (${overallScore?.toFixed(2) ?? "—"}/5)`,
+          now,
+        })
+      );
+    }
+  }
+
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: shouldSubmit ? "SUBMIT_TRAINING_REPORT" : "SAVE_TRAINING_REPORT_DRAFT",
+    entityType: "training_session_report",
+    entityId: report.id,
+    newData: {
+      sessionId: session.id,
+      employeeId: emp.id,
+      overallScore,
+      followUpStatus,
+      reportStatus: report.reportStatus,
+      unlockedMilestones,
+    },
+    reason: `${shouldSubmit ? "Nộp" : "Lưu nháp"} phiếu báo cáo đào tạo cho ${emp.cdCode ? `CD ${emp.cdCode}` : emp.fullName}`,
+  });
+
+  const sessionReportViews = allSessionReports.map((r) =>
+    toTrainingReportView(db, r, session)
+  );
+  const updatedReportView =
+    sessionReportViews.find((r) => r.id === report.id) ??
+    toTrainingReportView(db, report, session);
+
+  return {
+    report: updatedReportView,
+    session: toTrainingSessionView(db, session, sessionReportViews),
     unlockedMilestones,
   };
 }
@@ -1334,6 +2123,45 @@ export function getTrainingEvidenceForEmployee(
 ): TrainingEvidenceItem[] {
   const db = loadSandboxDb();
   const items: TrainingEvidenceItem[] = [];
+
+  for (const rep of db.trainingSessionReports ?? []) {
+    if (rep.employeeId !== employeeId || rep.reportStatus !== "submitted") {
+      continue;
+    }
+    const sess = (db.trainingSessions ?? []).find((s) => s.id === rep.sessionId);
+    if (!sess) continue;
+    const scorePart =
+      rep.overallScore !== null ? `Điểm TB ${rep.overallScore.toFixed(2)}/5` : "Đã báo cáo";
+    const statusLabel = FOLLOW_UP_LABEL_VI[rep.followUpStatus];
+    const critDetail = rep.criterionScores
+      .filter((c) => c.score !== null)
+      .map((c) => `${c.code}: ${c.score}/5`)
+      .join(", ");
+    const summaryParts = [
+      `${scorePart} (${statusLabel})`,
+      critDetail ? `Tiêu chí: ${critDetail}` : "",
+      rep.achievedNotes ? `Đạt: ${rep.achievedNotes}` : "",
+      rep.improvementNotes ? `Chưa đạt: ${rep.improvementNotes}` : "",
+      `Trainer: ${rep.trainerName}`,
+    ].filter(Boolean);
+
+    items.push({
+      sourceType: "training_report",
+      title: `[${sess.sessionDate}] ${sess.title}`,
+      competencyGroupCode: sess.competencyGroupCode,
+      criteriaId: null,
+      criteriaCode:
+        rep.criterionScores.map((c) => c.code).join(", ") || null,
+      summary: summaryParts.join(" · "),
+      completedAt: rep.submittedAt ?? rep.updatedAt,
+      preTestScore: rep.preTestScore,
+      postTestScore: rep.postTestScore,
+      overallScore: rep.overallScore,
+      achievedNotes: rep.achievedNotes || null,
+      improvementNotes: rep.improvementNotes || null,
+      mentorName: rep.trainerName,
+    });
+  }
 
   for (const enr of db.courseEnrollments) {
     if (enr.employeeId !== employeeId || enr.status !== "completed") continue;

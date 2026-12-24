@@ -39,6 +39,8 @@ import type {
   SuccessionPlan,
   Team,
   TrainingCourse,
+  TrainingSession,
+  TrainingSessionReport,
   UserAccount,
   AppNotification,
   BulletinAnnouncement,
@@ -77,6 +79,8 @@ export interface SandboxDatabase {
   idpProgressLogs: IdpProgressLog[];
   trainingCourses: TrainingCourse[];
   courseEnrollments: CourseEnrollment[];
+  trainingSessions: TrainingSession[];
+  trainingSessionReports: TrainingSessionReport[];
   onboardingChecklists: OnboardingChecklistItem[];
   potentialAssessments: PotentialAssessment[];
   nineBoxPlacements: NineBoxPlacement[];

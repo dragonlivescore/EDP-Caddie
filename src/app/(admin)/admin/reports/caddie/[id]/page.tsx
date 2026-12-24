@@ -260,6 +260,57 @@ export default async function CaddieReportPrintPage({
           </div>
         </section>
 
+        {/* Training Session Reports */}
+        <section className="rounded-xl border border-[#e3e8e2] p-4 space-y-2.5">
+          <h2 className="text-xs font-bold text-[#13221d] uppercase tracking-wider">
+            Lịch sử Đào tạo &amp; Phiếu báo cáo Trainer (Bậc 1–5)
+          </h2>
+          {data.trainingReports.length === 0 ? (
+            <p className="text-xs text-[#54665f] italic">
+              Chưa có phiếu báo cáo đào tạo nào được nộp.
+            </p>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {data.trainingReports.slice(0, 6).map((rep) => (
+                <div
+                  key={rep.id}
+                  className="rounded-lg bg-[#f7f8f5] border border-[#e8ece7] p-2.5 space-y-1"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[#13221d]">
+                      {formatDateVi(rep.sessionDate)} · {rep.sessionTitle}
+                    </span>
+                    <span className="font-mono font-bold text-[#0f4c3a]">
+                      {rep.overallScore !== null
+                        ? `${rep.overallScore.toFixed(2)}/5`
+                        : "—"}{" "}
+                      ·{" "}
+                      {rep.followUpStatus === "passed"
+                        ? "Đạt yêu cầu"
+                        : rep.followUpStatus === "failed"
+                          ? "Chưa đạt"
+                          : "Cần kèm tiếp"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#54665f]">
+                    Trainer: <strong>{rep.trainerName}</strong>
+                  </p>
+                  {rep.achievedNotes && (
+                    <p className="text-[11px] text-[#13221d]">
+                      <strong>Đã làm được:</strong> {rep.achievedNotes}
+                    </p>
+                  )}
+                  {rep.improvementNotes && (
+                    <p className="text-[11px] text-amber-900">
+                      <strong>Chưa đạt / Lưu ý:</strong> {rep.improvementNotes}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Career Path */}
         <CareerPathCard profile={data.careerPath} />
 

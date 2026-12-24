@@ -774,7 +774,24 @@ export function canManageIdpForEmployee(
   return false;
 }
 
+/**
+ * Quản trị Thư viện Chuyên đề chuẩn (`training_courses`):
+ * Chỉ GOM, CD Master và System Admin tạo/sửa để chuẩn hóa chương trình & tránh "đẻ khóa".
+ */
 export function canManageCourses(user: SessionUser | null): boolean {
+  if (!user) return false;
+  return (
+    user.roles.includes("gom") ||
+    user.roles.includes("caddy_master") ||
+    user.roles.includes("system_admin")
+  );
+}
+
+/**
+ * Mở Buổi / Đợt đào tạo (`training_sessions`) và lập Phiếu Báo cáo đào tạo (`training_session_reports`):
+ * Dành cho Trainer, CD Master, GOM và System Admin.
+ */
+export function canManageTrainingSessions(user: SessionUser | null): boolean {
   if (!user) return false;
   return (
     user.roles.includes("gom") ||

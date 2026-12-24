@@ -2,19 +2,24 @@ import type {
   CoursesAndEnrollmentsResult,
   IdpHubResult,
   IdpTrainingRepository,
+  TrainingSessionsResult,
 } from "./interface";
 import {
+  addParticipantsToSessionForUser,
   approveIdpGoalForUser,
   assignMentorForGoal,
   createCourseForUser,
   createManualIdpGoalForUser,
+  createTrainingSessionForUser,
   ensureOnboardingChecklistForEmployee,
   generateGapBasedIdpsForCycle,
   getTrainingEvidenceForEmployee,
   listCoursesAndEnrollmentsForUser,
   listIdpHubForUser,
   listOnboardingChecklistsForUser,
+  listTrainingSessionsForUser,
   recordCourseEnrollmentForUser,
+  submitTrainingSessionReportForUser,
   updateIdpGoalProgressForUser,
   updateOnboardingItemStatusForUser,
 } from "./repository";
@@ -29,8 +34,13 @@ import type {
   TrainingCourse,
   TrainingCourseContentItem,
   TrainingCourseDeliveryMethod,
+  TrainingCriterionScoreItem,
   TrainingEvidenceItem,
+  TrainingFollowUpStatus,
   TrainingMilestoneCode,
+  TrainingSessionReportView,
+  TrainingSessionStatus,
+  TrainingSessionView,
 } from "@/types/domain";
 
 export class SandboxIdpRepository implements IdpTrainingRepository {
@@ -144,6 +154,65 @@ export class SandboxIdpRepository implements IdpTrainingRepository {
     unlockedMilestones: TrainingMilestoneCode[];
   }> {
     return recordCourseEnrollmentForUser(actor, input);
+  }
+
+  async listTrainingSessionsForUser(
+    actor: SessionUser,
+    filters?: {
+      employeeId?: string;
+      teamId?: string;
+      courseId?: string;
+      status?: TrainingSessionStatus;
+      onlyNeedsFollowUp?: boolean;
+    }
+  ): Promise<TrainingSessionsResult> {
+    return listTrainingSessionsForUser(actor, filters);
+  }
+
+  async createTrainingSessionForUser(
+    actor: SessionUser,
+    input: {
+      courseId?: string | null;
+      title: string;
+      sessionDate: string;
+      endDate?: string | null;
+      deliveryMethod?: TrainingCourseDeliveryMethod;
+      competencyGroupCode?: string;
+      linkedMilestone?: TrainingMilestoneCode | null;
+      contentItems?: TrainingCourseContentItem[];
+      employeeIds: string[];
+      summaryNote?: string | null;
+    }
+  ): Promise<TrainingSessionView> {
+    return createTrainingSessionForUser(actor, input);
+  }
+
+  async addParticipantsToSessionForUser(
+    actor: SessionUser,
+    sessionId: string,
+    employeeIds: string[]
+  ): Promise<TrainingSessionView> {
+    return addParticipantsToSessionForUser(actor, sessionId, employeeIds);
+  }
+
+  async submitTrainingSessionReportForUser(
+    actor: SessionUser,
+    reportId: string,
+    input: {
+      criterionScores: TrainingCriterionScoreItem[];
+      followUpStatus?: TrainingFollowUpStatus;
+      achievedNotes?: string;
+      improvementNotes?: string;
+      preTestScore?: number | null;
+      postTestScore?: number | null;
+      submit?: boolean;
+    }
+  ): Promise<{
+    report: TrainingSessionReportView;
+    session: TrainingSessionView;
+    unlockedMilestones: TrainingMilestoneCode[];
+  }> {
+    return submitTrainingSessionReportForUser(actor, reportId, input);
   }
 
   async listOnboardingChecklistsForUser(

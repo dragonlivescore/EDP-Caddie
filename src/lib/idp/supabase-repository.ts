@@ -2,19 +2,24 @@ import type {
   CoursesAndEnrollmentsResult,
   IdpHubResult,
   IdpTrainingRepository,
+  TrainingSessionsResult,
 } from "./interface";
 import {
+  addParticipantsToSessionForUser,
   approveIdpGoalForUser,
   assignMentorForGoal,
   createCourseForUser,
   createManualIdpGoalForUser,
+  createTrainingSessionForUser,
   ensureOnboardingChecklistForEmployee,
   generateGapBasedIdpsForCycle,
   getTrainingEvidenceForEmployee,
   listCoursesAndEnrollmentsForUser,
   listIdpHubForUser,
   listOnboardingChecklistsForUser,
+  listTrainingSessionsForUser,
   recordCourseEnrollmentForUser,
+  submitTrainingSessionReportForUser,
   updateIdpGoalProgressForUser,
   updateOnboardingItemStatusForUser,
 } from "./repository";
@@ -25,6 +30,8 @@ import {
   idpProgressLogToRow,
   onboardingItemToRow,
   trainingCourseToRow,
+  trainingSessionReportToRow,
+  trainingSessionToRow,
 } from "./supabase-mappers";
 import { runWithDbSnapshot } from "@/lib/data/repository";
 import type { SandboxDatabase } from "@/lib/data/seed-200";
@@ -52,8 +59,13 @@ import type {
   TrainingCourse,
   TrainingCourseContentItem,
   TrainingCourseDeliveryMethod,
+  TrainingCriterionScoreItem,
   TrainingEvidenceItem,
+  TrainingFollowUpStatus,
   TrainingMilestoneCode,
+  TrainingSessionReportView,
+  TrainingSessionStatus,
+  TrainingSessionView,
 } from "@/types/domain";
 
 export class SupabaseIdpRepository implements IdpTrainingRepository {
@@ -95,6 +107,12 @@ export class SupabaseIdpRepository implements IdpTrainingRepository {
     const prevCourseIds = new Set(snapshot.trainingCourses.map((c) => c.id));
     const prevEnrById = new Map(
       snapshot.courseEnrollments.map((e) => [e.id, JSON.stringify(e)])
+    );
+    const prevSessionById = new Map(
+      snapshot.trainingSessions.map((s) => [s.id, JSON.stringify(s)])
+    );
+    const prevReportById = new Map(
+      snapshot.trainingSessionReports.map((r) => [r.id, JSON.stringify(r)])
     );
     const prevObById = new Map(
       snapshot.onboardingChecklists.map((o) => [o.id, JSON.stringify(o)])
@@ -153,6 +171,46 @@ export class SupabaseIdpRepository implements IdpTrainingRepository {
       changedEnrs.map(courseEnrollmentToRow),
       "course_id,employee_id"
     );
+
+    const newSessions = snapshot.trainingSessions.filter(
+      (s) => !prevSessionById.has(s.id)
+    );
+    await insertRows(
+      client,
+      "training_sessions",
+      newSessions.map(trainingSessionToRow)
+    );
+    for (const sess of snapshot.trainingSessions) {
+      const prev = prevSessionById.get(sess.id);
+      if (prev && prev !== JSON.stringify(sess)) {
+        await updateRowById(
+          client,
+          "training_sessions",
+          sess.id,
+          trainingSessionToRow(sess)
+        );
+      }
+    }
+
+    const newReports = snapshot.trainingSessionReports.filter(
+      (r) => !prevReportById.has(r.id)
+    );
+    await insertRows(
+      client,
+      "training_session_reports",
+      newReports.map(trainingSessionReportToRow)
+    );
+    for (const rep of snapshot.trainingSessionReports) {
+      const prev = prevReportById.get(rep.id);
+      if (prev && prev !== JSON.stringify(rep)) {
+        await updateRowById(
+          client,
+          "training_session_reports",
+          rep.id,
+          trainingSessionReportToRow(rep)
+        );
+      }
+    }
 
     const newObs = snapshot.onboardingChecklists.filter(
       (o) => !prevObById.has(o.id)
@@ -330,6 +388,77 @@ export class SupabaseIdpRepository implements IdpTrainingRepository {
   }> {
     return this.runMutation({ assessments: true }, () =>
       recordCourseEnrollmentForUser(actor, input)
+    );
+  }
+
+  async listTrainingSessionsForUser(
+    actor: SessionUser,
+    filters?: {
+      employeeId?: string;
+      teamId?: string;
+      courseId?: string;
+      status?: TrainingSessionStatus;
+      onlyNeedsFollowUp?: boolean;
+    }
+  ): Promise<TrainingSessionsResult> {
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      idp: true,
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      listTrainingSessionsForUser(actor, filters)
+    );
+  }
+
+  async createTrainingSessionForUser(
+    actor: SessionUser,
+    input: {
+      courseId?: string | null;
+      title: string;
+      sessionDate: string;
+      endDate?: string | null;
+      deliveryMethod?: TrainingCourseDeliveryMethod;
+      competencyGroupCode?: string;
+      linkedMilestone?: TrainingMilestoneCode | null;
+      contentItems?: TrainingCourseContentItem[];
+      employeeIds: string[];
+      summaryNote?: string | null;
+    }
+  ): Promise<TrainingSessionView> {
+    return this.runMutation({}, () => createTrainingSessionForUser(actor, input));
+  }
+
+  async addParticipantsToSessionForUser(
+    actor: SessionUser,
+    sessionId: string,
+    employeeIds: string[]
+  ): Promise<TrainingSessionView> {
+    return this.runMutation({}, () =>
+      addParticipantsToSessionForUser(actor, sessionId, employeeIds)
+    );
+  }
+
+  async submitTrainingSessionReportForUser(
+    actor: SessionUser,
+    reportId: string,
+    input: {
+      criterionScores: TrainingCriterionScoreItem[];
+      followUpStatus?: TrainingFollowUpStatus;
+      achievedNotes?: string;
+      improvementNotes?: string;
+      preTestScore?: number | null;
+      postTestScore?: number | null;
+      submit?: boolean;
+    }
+  ): Promise<{
+    report: TrainingSessionReportView;
+    session: TrainingSessionView;
+    unlockedMilestones: TrainingMilestoneCode[];
+  }> {
+    return this.runMutation({ assessments: true }, () =>
+      submitTrainingSessionReportForUser(actor, reportId, input)
     );
   }
 

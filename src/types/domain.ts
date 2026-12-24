@@ -1071,6 +1071,100 @@ export interface CourseEnrollmentView extends CourseEnrollment {
   deltaScore: number | null;
 }
 
+export type TrainingSessionStatus = "in_progress" | "completed" | "cancelled";
+
+export type TrainingFollowUpStatus = "passed" | "needs_follow_up" | "failed";
+
+export type TrainingReportStatus = "pending" | "submitted";
+
+export interface TrainingCriterionScoreItem {
+  code: string;
+  groupCode: string;
+  label: string;
+  score: 1 | 2 | 3 | 4 | 5 | null;
+}
+
+export interface TrainingSession {
+  id: string;
+  courseId: string | null;
+  title: string;
+  sessionDate: string; // YYYY-MM-DD
+  endDate: string | null; // YYYY-MM-DD (đợt nhiều ngày trong tuần)
+  deliveryMethod: TrainingCourseDeliveryMethod;
+  competencyGroupCode: string;
+  linkedMilestone: TrainingMilestoneCode | null;
+  contentItems: TrainingCourseContentItem[];
+  trainerUserId: string | null;
+  trainerName: string;
+  status: TrainingSessionStatus;
+  summaryNote: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TrainingSessionReport {
+  id: string;
+  sessionId: string;
+  employeeId: string;
+  reportStatus: TrainingReportStatus;
+  criterionScores: TrainingCriterionScoreItem[];
+  overallScore: number | null; // 1.00 - 5.00
+  followUpStatus: TrainingFollowUpStatus;
+  achievedNotes: string;
+  improvementNotes: string;
+  preTestScore: number | null; // 0 - 100 (tùy chọn)
+  postTestScore: number | null; // 0 - 100 (tùy chọn)
+  trainerUserId: string | null;
+  trainerName: string;
+  submittedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TrainingSessionReportView extends TrainingSessionReport {
+  sessionTitle: string;
+  sessionDate: string;
+  sessionEndDate: string | null;
+  deliveryMethod: TrainingCourseDeliveryMethod;
+  courseId: string | null;
+  courseCode: string | null;
+  courseTitle: string | null;
+  competencyGroupCode: string;
+  linkedMilestone: TrainingMilestoneCode | null;
+  employeeCdCode: string | null;
+  employeeName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  caddieGrade: CaddieGrade | null;
+  deltaScore: number | null;
+}
+
+export interface TrainingSessionView extends TrainingSession {
+  courseCode: string | null;
+  courseTitle: string | null;
+  reports: TrainingSessionReportView[];
+  totalParticipants: number;
+  submittedReportsCount: number;
+  pendingReportsCount: number;
+  needsFollowUpCount: number;
+  averageScore: number | null;
+}
+
+export interface CaddieTrainingHandoverSummary {
+  employeeId: string;
+  cdCode: string | null;
+  fullName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+  caddieGrade: CaddieGrade | null;
+  latestReport: TrainingSessionReportView;
+  totalSessionsCount: number;
+  lowScoreCriteria: TrainingCriterionScoreItem[];
+}
+
 export type OnboardingCategory =
   | "safety"
   | "uniform"
@@ -1114,7 +1208,7 @@ export interface OnboardingEmployeeSummary {
 }
 
 export interface TrainingEvidenceItem {
-  sourceType: "course" | "idp_mentor";
+  sourceType: "course" | "idp_mentor" | "training_report";
   title: string;
   competencyGroupCode: string | null;
   criteriaId: string | null;
@@ -1123,6 +1217,9 @@ export interface TrainingEvidenceItem {
   completedAt: string | null;
   preTestScore: number | null;
   postTestScore: number | null;
+  overallScore?: number | null;
+  achievedNotes?: string | null;
+  improvementNotes?: string | null;
   mentorName: string | null;
 }
 

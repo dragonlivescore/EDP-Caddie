@@ -2,11 +2,13 @@ import Link from "next/link";
 import { ArrowLeft, Download, FileText, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
+import { getIdpRepository } from "@/lib/idp/provider";
 import { getTalentRepository } from "@/lib/talent/provider";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import {
   canEditPii,
+  canManageTrainingSessions,
   canReadOpsForEmployee,
   hasPermission,
 } from "@/lib/rbac/permissions";
@@ -17,11 +19,13 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminEmployeeDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const session = await requireAdminSession();
-  const { id } = await params;
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   const repo = getDataRepository();
   const [detail, { teams, positions }] = await Promise.all([
     repo.getEmployeeDetailForUser(session, id),
@@ -52,7 +56,8 @@ export default async function AdminEmployeeDetailPage({
   const edpEnabled = isEdpModulesEnabled();
   const currentMonth = getCurrentMonthKey();
   const talentRepo = getTalentRepository();
-  const [initialOpsStats, careerPath] = await Promise.all([
+  const idpRepo = getIdpRepository();
+  const [initialOpsStats, careerPath, trainingData] = await Promise.all([
     canReadOpsForEmployee(session, detail.employee)
       ? repo.getOpsStatisticsForUser(session, {
           month: currentMonth,
@@ -62,7 +67,23 @@ export default async function AdminEmployeeDetailPage({
     edpEnabled
       ? talentRepo.getCareerPathForUser(session, detail.employee.id)
       : Promise.resolve(null),
+    edpEnabled
+      ? idpRepo.listTrainingSessionsForUser(session, {
+          employeeId: detail.employee.id,
+        })
+      : Promise.resolve(null),
   ]);
+
+  const rawTab = query.tab;
+  const initialTab =
+    rawTab === "training" ||
+    rawTab === "pii" ||
+    rawTab === "history" ||
+    rawTab === "reporting" ||
+    rawTab === "penalties" ||
+    rawTab === "attendance"
+      ? rawTab
+      : "work";
 
   return (
     <div className="max-w-5xl mx-auto space-y-4">
@@ -101,6 +122,10 @@ export default async function AdminEmployeeDetailPage({
         positions={positions}
         canEditPii={canEditPii(session)}
         canAddHistory={hasPermission(session, "employee_history:write")}
+        canManageTrainingSessions={canManageTrainingSessions(session)}
+        trainingReports={trainingData?.reports ?? []}
+        showTrainingTab={edpEnabled}
+        initialTab={initialTab}
         initialOpsStats={initialOpsStats}
         initialOpsMonth={currentMonth}
       />

@@ -16,6 +16,7 @@ import type {
   SuccessionReadiness,
   SuccessionSlotOverview,
   SuccessionTargetPositionCode,
+  TrainingSessionReportView,
 } from "@/types/domain";
 
 export interface NineBoxOverviewResult {
@@ -51,6 +52,7 @@ export interface CaddieProfileReportData {
   groupScores: GroupScoreBreakdown[];
   opsStats: OpsStatisticsResult | null;
   idpGoals: IdpGoalView[];
+  trainingReports: TrainingSessionReportView[];
   careerPath: CareerPathProfile;
   recentHistory: EmployeeHistoryEvent[];
 }

@@ -1,4 +1,5 @@
 import type {
+  CaddieTrainingHandoverSummary,
   CourseEnrollmentStatus,
   CourseEnrollmentView,
   IdpGoalStatus,
@@ -10,8 +11,13 @@ import type {
   TrainingCourse,
   TrainingCourseContentItem,
   TrainingCourseDeliveryMethod,
+  TrainingCriterionScoreItem,
   TrainingEvidenceItem,
+  TrainingFollowUpStatus,
   TrainingMilestoneCode,
+  TrainingSessionReportView,
+  TrainingSessionStatus,
+  TrainingSessionView,
 } from "@/types/domain";
 
 export interface IdpMentorOption {
@@ -39,6 +45,13 @@ export interface IdpHubResult {
 export interface CoursesAndEnrollmentsResult {
   courses: TrainingCourse[];
   enrollments: CourseEnrollmentView[];
+}
+
+export interface TrainingSessionsResult {
+  sessions: TrainingSessionView[];
+  reports: TrainingSessionReportView[];
+  handoverQueue: CaddieTrainingHandoverSummary[];
+  latestReportByEmployeeId: Record<string, TrainingSessionReportView>;
 }
 
 export interface IdpTrainingRepository {
@@ -133,6 +146,57 @@ export interface IdpTrainingRepository {
     }
   ): Promise<{
     enrollment: CourseEnrollmentView;
+    unlockedMilestones: TrainingMilestoneCode[];
+  }>;
+
+  listTrainingSessionsForUser(
+    actor: SessionUser,
+    filters?: {
+      employeeId?: string;
+      teamId?: string;
+      courseId?: string;
+      status?: TrainingSessionStatus;
+      onlyNeedsFollowUp?: boolean;
+    }
+  ): Promise<TrainingSessionsResult>;
+
+  createTrainingSessionForUser(
+    actor: SessionUser,
+    input: {
+      courseId?: string | null;
+      title: string;
+      sessionDate: string;
+      endDate?: string | null;
+      deliveryMethod?: TrainingCourseDeliveryMethod;
+      competencyGroupCode?: string;
+      linkedMilestone?: TrainingMilestoneCode | null;
+      contentItems?: TrainingCourseContentItem[];
+      employeeIds: string[];
+      summaryNote?: string | null;
+    }
+  ): Promise<TrainingSessionView>;
+
+  addParticipantsToSessionForUser(
+    actor: SessionUser,
+    sessionId: string,
+    employeeIds: string[]
+  ): Promise<TrainingSessionView>;
+
+  submitTrainingSessionReportForUser(
+    actor: SessionUser,
+    reportId: string,
+    input: {
+      criterionScores: TrainingCriterionScoreItem[];
+      followUpStatus?: TrainingFollowUpStatus;
+      achievedNotes?: string;
+      improvementNotes?: string;
+      preTestScore?: number | null;
+      postTestScore?: number | null;
+      submit?: boolean;
+    }
+  ): Promise<{
+    report: TrainingSessionReportView;
+    session: TrainingSessionView;
     unlockedMilestones: TrainingMilestoneCode[];
   }>;
 

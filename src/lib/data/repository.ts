@@ -130,6 +130,8 @@ export function createEmptySandboxDatabase(): SandboxDatabase {
     idpProgressLogs: [],
     trainingCourses: [],
     courseEnrollments: [],
+    trainingSessions: [],
+    trainingSessionReports: [],
     onboardingChecklists: [],
     potentialAssessments: [],
     nineBoxPlacements: [],
@@ -182,6 +184,10 @@ function loadDb(): SandboxDatabase {
       ) {
         if (!Array.isArray(parsed.feeEntries)) parsed.feeEntries = [];
         if (!Array.isArray(parsed.feePeriods)) parsed.feePeriods = [];
+        if (!Array.isArray(parsed.trainingSessions)) parsed.trainingSessions = [];
+        if (!Array.isArray(parsed.trainingSessionReports)) {
+          parsed.trainingSessionReports = [];
+        }
         globalStore.__edpSandboxDb = parsed;
         return parsed;
       }

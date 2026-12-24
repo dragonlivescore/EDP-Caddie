@@ -20,7 +20,7 @@ import {
   saveSandboxDb,
 } from "@/lib/data/repository";
 import type { SandboxDatabase } from "@/lib/data/seed-200";
-import { listIdpHubForUser } from "@/lib/idp/repository";
+import { listIdpHubForUser, listTrainingSessionsForUser } from "@/lib/idp/repository";
 import {
   canReadOpsForEmployee,
   canViewEmployee,
@@ -895,6 +895,7 @@ export function getCaddieProfileReportDataForUser(
   const db = loadSandboxDb();
   const careerPath = getCareerPathForUser(actor, employeeId);
   const idpHub = listIdpHubForUser(actor, { employeeId });
+  const trainingData = listTrainingSessionsForUser(actor, { employeeId });
   const opsStats = canReadOpsForEmployee(actor, detail.employee)
     ? getOpsStatisticsForUser(actor, { employeeId })
     : null;
@@ -926,6 +927,9 @@ export function getCaddieProfileReportDataForUser(
     groupScores: allowScore ? latestAsg?.groupScoresJson ?? [] : [],
     opsStats,
     idpGoals: idpHub.goals,
+    trainingReports: trainingData.reports.filter(
+      (r) => r.reportStatus === "submitted"
+    ),
     careerPath,
     recentHistory: detail.history.slice(0, 8),
   };

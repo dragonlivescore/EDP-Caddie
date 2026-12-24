@@ -33,6 +33,8 @@ import {
   rowToIdpProgressLog,
   rowToOnboardingItem,
   rowToTrainingCourse,
+  rowToTrainingSession,
+  rowToTrainingSessionReport,
 } from "@/lib/idp/supabase-mappers";
 import {
   rowToNineBoxAuditLog,
@@ -273,6 +275,8 @@ export async function loadSnapshotFromSupabase(
     idpLogRows,
     courseRows,
     enrollmentRows,
+    trainingSessionRows,
+    trainingReportRows,
     onboardingRows,
     potentialRows,
     nineBoxRows,
@@ -426,6 +430,18 @@ export async function loadSnapshotFromSupabase(
         })
       : Promise.resolve([]),
     scope.idp
+      ? selectAllRows(client, "training_sessions", {
+          orderBy: { column: "session_date", ascending: false },
+          secondaryOrderBy: { column: "created_at", ascending: false },
+        })
+      : Promise.resolve([]),
+    scope.idp
+      ? selectAllRows(client, "training_session_reports", {
+          orderBy: { column: "updated_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
+        })
+      : Promise.resolve([]),
+    scope.idp
       ? selectAllRows(client, "onboarding_checklists", {
           orderBy: { column: "due_date", ascending: true },
         })
@@ -553,6 +569,10 @@ export async function loadSnapshotFromSupabase(
     db.idpProgressLogs = idpLogRows.map(rowToIdpProgressLog);
     db.trainingCourses = courseRows.map(rowToTrainingCourse);
     db.courseEnrollments = enrollmentRows.map(rowToCourseEnrollment);
+    db.trainingSessions = trainingSessionRows.map(rowToTrainingSession);
+    db.trainingSessionReports = trainingReportRows.map(
+      rowToTrainingSessionReport
+    );
     db.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
   }
 
