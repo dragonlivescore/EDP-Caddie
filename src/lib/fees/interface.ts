@@ -22,6 +22,9 @@ export interface SignFeeInput {
   feeCategory: FeeCategory;
   holes: number;
   note?: string | null;
+  guestName?: string | null;
+  bdcLast4?: string | null;
+  cartNumber?: string | null;
   clientRequestId?: string | null;
 }
 

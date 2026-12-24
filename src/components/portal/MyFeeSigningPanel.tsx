@@ -102,6 +102,9 @@ export function MyFeeSigningPanel({
   const [feeDate, setFeeDate] = useState<string>(todayIso);
   const [holes, setHoles] = useState<FeeHoles>(18);
   const [note, setNote] = useState<string>("");
+  const [guestName, setGuestName] = useState<string>("");
+  const [bdcLast4, setBdcLast4] = useState<string>("");
+  const [cartNumber, setCartNumber] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -287,6 +290,9 @@ export function MyFeeSigningPanel({
       feeCategory: category,
       holes,
       note: note.trim() || null,
+      guestName: guestName.trim() || null,
+      bdcLast4: bdcLast4.trim() || null,
+      cartNumber: cartNumber.trim() || null,
       clientRequestId,
     };
 
@@ -301,6 +307,9 @@ export function MyFeeSigningPanel({
       });
       setOfflineQueue(next);
       setNote("");
+      setGuestName("");
+      setBdcLast4("");
+      setCartNumber("");
       setIsBookingChecked(false);
       setIsNightChecked(false);
       submitLockRef.current = false;
@@ -323,6 +332,9 @@ export function MyFeeSigningPanel({
         throw new Error(json.error || "Không thể ghi nhận ký fee");
       }
       setNote("");
+      setGuestName("");
+      setBdcLast4("");
+      setCartNumber("");
       setIsBookingChecked(false);
       setIsNightChecked(false);
       const signedDesc =
@@ -759,6 +771,66 @@ export function MyFeeSigningPanel({
             </div>
           )}
 
+          {/* 3 ô thông tin khách / BDC / Số xe ngay trên nút Ký fee */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="space-y-1">
+              <label
+                htmlFor="my-fee-guest-name"
+                className="block text-xs font-semibold text-[#15342d]"
+              >
+                Tên khách
+              </label>
+              <input
+                id="my-fee-guest-name"
+                type="text"
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                maxLength={120}
+                placeholder="VD: Anh Minh, Mr. Kim..."
+                className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-white text-base sm:text-sm text-[#15342d] focus:outline-none focus:border-[#08634e]"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="my-fee-bdc-last4"
+                className="block text-xs font-semibold text-[#15342d]"
+              >
+                4 số cuối BDC
+              </label>
+              <input
+                id="my-fee-bdc-last4"
+                type="text"
+                inputMode="numeric"
+                value={bdcLast4}
+                onChange={(e) =>
+                  setBdcLast4(e.target.value.replace(/\D/g, "").slice(0, 4))
+                }
+                maxLength={4}
+                placeholder="VD: 1234"
+                className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-white text-base sm:text-sm font-mono text-[#15342d] focus:outline-none focus:border-[#08634e]"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="my-fee-cart-number"
+                className="block text-xs font-semibold text-[#15342d]"
+              >
+                Số xe
+              </label>
+              <input
+                id="my-fee-cart-number"
+                type="text"
+                value={cartNumber}
+                onChange={(e) => setCartNumber(e.target.value)}
+                maxLength={32}
+                placeholder="VD: 12, B05..."
+                className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-white text-base sm:text-sm font-mono text-[#15342d] focus:outline-none focus:border-[#08634e]"
+              />
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={submitting}
@@ -913,6 +985,27 @@ export function MyFeeSigningPanel({
                         </span>
                       )}
                     </div>
+                    {(entry.guestName ||
+                      entry.bdcLast4 ||
+                      entry.cartNumber) && (
+                      <div className="flex flex-wrap gap-1 text-[11px] text-[#31594c]">
+                        {entry.guestName && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#f0f7f2] border border-[#dce9e1]">
+                            Khách: <strong>{entry.guestName}</strong>
+                          </span>
+                        )}
+                        {entry.bdcLast4 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                            BDC: <strong>{entry.bdcLast4}</strong>
+                          </span>
+                        )}
+                        {entry.cartNumber && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                            Xe: <strong>{entry.cartNumber}</strong>
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <p className="text-[11px] text-[#536d64] truncate">
                       Ký lúc {formatDateTimeVi(entry.createdAt)}
                       {entry.note ? ` · ${entry.note}` : ""}
@@ -1012,6 +1105,30 @@ export function MyFeeSigningPanel({
                   {selectedOpt.label} ({selectedOpt.shortFee} fee)
                 </strong>
               </div>
+              {guestName.trim() && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#536d64]">Tên khách</span>
+                  <strong className="text-[#15342d] text-right">
+                    {guestName.trim()}
+                  </strong>
+                </div>
+              )}
+              {bdcLast4.trim() && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#536d64]">4 số cuối BDC</span>
+                  <strong className="font-mono text-[#15342d]">
+                    {bdcLast4.trim()}
+                  </strong>
+                </div>
+              )}
+              {cartNumber.trim() && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#536d64]">Số xe</span>
+                  <strong className="font-mono text-[#15342d]">
+                    {cartNumber.trim()}
+                  </strong>
+                </div>
+              )}
               {note.trim() && (
                 <div className="flex justify-between gap-2 pt-1 border-t border-[#dce9e1]">
                   <span className="text-[#536d64]">Ghi chú</span>

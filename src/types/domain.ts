@@ -338,6 +338,9 @@ export interface FeeEntry {
   holes: FeeHoles;
   feeValue: number; // holes / 18 (0.5 -> 4.0)
   note: string | null;
+  guestName?: string | null;
+  bdcLast4?: string | null;
+  cartNumber?: string | null;
   recordedBy: string | null;
   recordedByName: string;
   recordedByRole: RoleCode | "system";

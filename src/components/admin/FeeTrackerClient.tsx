@@ -132,6 +132,9 @@ export function FeeTrackerClient({
   const [feeDate, setFeeDate] = useState<string>(todayIso);
   const [selectedHoles, setSelectedHoles] = useState<FeeHoles>(18);
   const [note, setNote] = useState<string>("");
+  const [guestName, setGuestName] = useState<string>("");
+  const [bdcLast4, setBdcLast4] = useState<string>("");
+  const [cartNumber, setCartNumber] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error" | "info";
@@ -470,6 +473,9 @@ export function FeeTrackerClient({
           feeCategory: activeCategory,
           holes: selectedHoles,
           note: note.trim() || null,
+          guestName: guestName.trim() || null,
+          bdcLast4: bdcLast4.trim() || null,
+          cartNumber: cartNumber.trim() || null,
           clientRequestId,
         };
         const employeeLabel = targetEmployee
@@ -484,6 +490,9 @@ export function FeeTrackerClient({
       }
       setOfflineQueue(nextQueue);
       setNote("");
+      setGuestName("");
+      setBdcLast4("");
+      setCartNumber("");
       if (canSignAny) {
         setCdInput("");
         setSelectedEmployeeId("");
@@ -516,6 +525,9 @@ export function FeeTrackerClient({
           feeCategory: activeCategory,
           holes: selectedHoles,
           note: note.trim() || null,
+          guestName: guestName.trim() || null,
+          bdcLast4: bdcLast4.trim() || null,
+          cartNumber: cartNumber.trim() || null,
           clientRequestId,
         };
         const employeeLabel = targetEmployee
@@ -572,6 +584,9 @@ export function FeeTrackerClient({
       }
       if (failedCaddies.length === 0) {
         setNote("");
+        setGuestName("");
+        setBdcLast4("");
+        setCartNumber("");
         setIsBookingChecked(false);
         setIsNightChecked(false);
       }
@@ -1344,6 +1359,54 @@ export function FeeTrackerClient({
               </div>
             </div>
 
+            {/* 3 ô thông tin khách / BDC / Số xe ngay trên nút Xác nhận ký */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#15342d]">
+                  Tên khách
+                </label>
+                <input
+                  type="text"
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  maxLength={120}
+                  placeholder="VD: Anh Minh, Mr. Kim..."
+                  className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#15342d]">
+                  4 số cuối BDC
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={bdcLast4}
+                  onChange={(e) =>
+                    setBdcLast4(e.target.value.replace(/\D/g, "").slice(0, 4))
+                  }
+                  maxLength={4}
+                  placeholder="VD: 1234"
+                  className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm font-mono text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#15342d]">
+                  Số xe
+                </label>
+                <input
+                  type="text"
+                  value={cartNumber}
+                  onChange={(e) => setCartNumber(e.target.value)}
+                  maxLength={32}
+                  placeholder="VD: 12, B05..."
+                  className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm font-mono text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                />
+              </div>
+            </div>
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
               <p className="text-[11px] text-[#536d64]">
                 Có thể ký nhiều lượt trong cùng 1 ngày (hệ thống tự cộng dồn vào ô ngày đó khi xuất Excel).
@@ -1662,6 +1725,27 @@ export function FeeTrackerClient({
                         )}
                       </div>
 
+                      {(entry.guestName ||
+                        entry.bdcLast4 ||
+                        entry.cartNumber) && (
+                        <div className="flex flex-wrap gap-1.5 text-[11px] text-[#31594c]">
+                          {entry.guestName && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1]">
+                              Khách: <strong>{entry.guestName}</strong>
+                            </span>
+                          )}
+                          {entry.bdcLast4 && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                              BDC: <strong>{entry.bdcLast4}</strong>
+                            </span>
+                          )}
+                          {entry.cartNumber && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                              Xe: <strong>{entry.cartNumber}</strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {entry.note && (
                         <p className="text-xs text-[#31594c] bg-[#f8fbf9] px-2.5 py-1.5 rounded-lg">
                           Ghi chú: {entry.note}
@@ -1797,8 +1881,34 @@ export function FeeTrackerClient({
                               </span>
                             ) : (
                               <div className="space-y-1">
+                                {(entry.guestName ||
+                                  entry.bdcLast4 ||
+                                  entry.cartNumber) && (
+                                  <div className="flex flex-wrap gap-1 text-[11px] text-[#31594c]">
+                                    {entry.guestName && (
+                                      <span className="px-1.5 py-0.5 rounded bg-[#f0f7f2] border border-[#dce9e1]">
+                                        Khách: <strong>{entry.guestName}</strong>
+                                      </span>
+                                    )}
+                                    {entry.bdcLast4 && (
+                                      <span className="px-1.5 py-0.5 rounded bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                                        BDC: <strong>{entry.bdcLast4}</strong>
+                                      </span>
+                                    )}
+                                    {entry.cartNumber && (
+                                      <span className="px-1.5 py-0.5 rounded bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                                        Xe: <strong>{entry.cartNumber}</strong>
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                                 <span className="text-[#536d64]">
-                                  {entry.note || "—"}
+                                  {entry.note ||
+                                    (entry.guestName ||
+                                    entry.bdcLast4 ||
+                                    entry.cartNumber
+                                      ? ""
+                                      : "—")}
                                 </span>
                                 {anomalyReport.byEntryId[entry.id] && (
                                   <div className="flex flex-wrap gap-1">

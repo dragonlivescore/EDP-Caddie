@@ -429,6 +429,11 @@ export function signFeeForUser(
     );
   }
 
+  const bdcLast4Raw = input.bdcLast4?.trim() || "";
+  if (bdcLast4Raw && !/^\d{1,4}$/.test(bdcLast4Raw)) {
+    throw new Error("4 số cuối BDC chỉ gồm tối đa 4 chữ số.");
+  }
+
   const now = new Date().toISOString();
   const entry: FeeEntry = {
     id: crypto.randomUUID(),
@@ -439,6 +444,13 @@ export function signFeeForUser(
     holes,
     feeValue,
     note: input.note?.trim() ? input.note.trim().slice(0, 300) : null,
+    guestName: input.guestName?.trim()
+      ? input.guestName.trim().slice(0, 120)
+      : null,
+    bdcLast4: bdcLast4Raw || null,
+    cartNumber: input.cartNumber?.trim()
+      ? input.cartNumber.trim().slice(0, 32)
+      : null,
     recordedBy: actor.id,
     recordedByName: actor.fullName,
     recordedByRole: actor.primaryRole,
@@ -484,6 +496,9 @@ export function signFeeForUser(
       feeValue: entry.feeValue,
       periodCode: lockInfo.periodCode,
       note: entry.note,
+      guestName: entry.guestName ?? null,
+      bdcLast4: entry.bdcLast4 ?? null,
+      cartNumber: entry.cartNumber ?? null,
     },
     reason: isSelf ? "Caddie tự ký fee" : "Quản lý / Hỗ trợ ký fee",
   });

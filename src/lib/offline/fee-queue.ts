@@ -10,6 +10,9 @@ export interface OfflineFeePayload {
   feeCategory: FeeCategory;
   holes: FeeHoles;
   note: string | null;
+  guestName?: string | null;
+  bdcLast4?: string | null;
+  cartNumber?: string | null;
   clientRequestId: string;
 }
 

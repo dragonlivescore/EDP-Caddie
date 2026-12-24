@@ -19,6 +19,17 @@ const SignFeeSchema = z.object({
         "Số hố không hợp lệ (chỉ chấp nhận 9, 18, 27, 36, 45, 54, 63 hoặc 72 hố).",
     }),
   note: z.string().max(300).nullable().optional(),
+  guestName: z.string().trim().max(120).nullable().optional(),
+  bdcLast4: z
+    .string()
+    .trim()
+    .max(4, "4 số cuối BDC tối đa 4 chữ số")
+    .refine((v) => v === "" || /^\d{1,4}$/.test(v), {
+      message: "4 số cuối BDC chỉ gồm chữ số.",
+    })
+    .nullable()
+    .optional(),
+  cartNumber: z.string().trim().max(32).nullable().optional(),
   clientRequestId: z.string().trim().min(4).max(100).nullable().optional(),
 });
 
