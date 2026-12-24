@@ -23,7 +23,7 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     "Số lần xin nghỉ",
     "Số lần xin đổi ca",
     "Hỗ trợ đổi ca",
-    "Bị khách đòi đổi CD",
+    "Bị khách đổi CD",
     "Xin đổi CD (phục vụ khách)",
     "Lưu ý / Cảnh báo",
   ];
@@ -145,7 +145,7 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
         : m.markType === "shift_swap"
           ? "Xin đổi ca"
           : m.markType === "caddie_change_guest"
-            ? "Bị khách đòi đổi CD"
+            ? "Bị khách đổi CD"
             : "Xin đổi CD (phục vụ khách)",
       m.swapPartnerCdCode
         ? `[${m.swapPartnerCdCode}] ${m.swapPartnerName || ""}`

@@ -507,7 +507,7 @@ export function OpsTrackerClient({
               : resolvedMarkType === "shift_swap"
                 ? `Đã đánh dấu Xin đổi ca cho CD ${selectedEmp?.cdCode ?? ""}${selectedPartner?.cdCode ? ` (hỗ trợ: CD ${selectedPartner.cdCode})` : ""} ngày ${formatDateVi(actionDate)}.`
                 : resolvedMarkType === "caddie_change_guest"
-                  ? `Đã ghi nhận Bị khách đòi đổi CD cho CD ${selectedEmp?.cdCode ?? ""} ngày ${formatDateVi(actionDate)}.`
+                  ? `Đã ghi nhận Bị khách đổi CD cho CD ${selectedEmp?.cdCode ?? ""} ngày ${formatDateVi(actionDate)}.`
                   : `Đã ghi nhận Xin đổi CD (phục vụ khách) cho CD ${selectedEmp?.cdCode ?? ""} ngày ${formatDateVi(actionDate)}.`,
         });
       }
@@ -1103,7 +1103,7 @@ export function OpsTrackerClient({
               <option value="leaveCount">Xin nghỉ nhiều nhất</option>
               <option value="shiftSwapCount">Xin đổi ca nhiều nhất</option>
               <option value="caddieChangeCount">Đổi CD phục vụ nhiều nhất</option>
-              <option value="guestRequestedChangeCount">Bị khách đòi đổi nhiều nhất</option>
+              <option value="guestRequestedChangeCount">Bị khách đổi nhiều nhất</option>
             </select>
           </div>
         )}
@@ -1122,7 +1122,7 @@ export function OpsTrackerClient({
               },
               {
                 id: "caddie_change_guest",
-                label: `Bị khách đòi đổi (${stats.attendanceMarks.filter((m) => m.markType === "caddie_change_guest").length})`,
+                label: `Bị khách đổi (${stats.attendanceMarks.filter((m) => m.markType === "caddie_change_guest").length})`,
               },
               {
                 id: "caddie_change_self",

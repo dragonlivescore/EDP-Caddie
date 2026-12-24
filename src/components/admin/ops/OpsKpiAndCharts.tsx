@@ -101,7 +101,7 @@ export function OpsKpiAndCharts({
             </span>
           </p>
           <p className="text-[11px] text-[#54665f] mt-1">
-            Khách đòi đổi: <strong className="text-rose-700">{stats.totals.guestRequestedChangeCount}</strong> · Xin đổi: <strong className="text-violet-800">{stats.totals.selfRequestedChangeCount}</strong>
+            Khách đổi: <strong className="text-rose-700">{stats.totals.guestRequestedChangeCount}</strong> · Xin đổi: <strong className="text-violet-800">{stats.totals.selfRequestedChangeCount}</strong>
           </p>
         </div>
 

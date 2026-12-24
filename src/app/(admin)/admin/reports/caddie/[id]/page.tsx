@@ -211,7 +211,7 @@ export default async function CaddieReportPrintPage({
                   <dd className="font-mono font-bold text-violet-800 text-sm">
                     {data.opsStats.totals.caddieChangeCount} lần{" "}
                     <span className="text-xs font-sans font-normal text-[#54665f]">
-                      (Khách đòi đổi:{" "}
+                      (Khách đổi:{" "}
                       <strong className="text-rose-700">
                         {data.opsStats.totals.guestRequestedChangeCount}
                       </strong>{" "}

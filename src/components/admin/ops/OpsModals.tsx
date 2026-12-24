@@ -506,7 +506,7 @@ export function OpsModals({
                         className="mt-0.5 w-4 h-4 rounded accent-rose-700 shrink-0"
                       />
                       <div>
-                        <p className="text-xs font-bold">Bị khách đòi đổi</p>
+                        <p className="text-xs font-bold">Bị khách đổi</p>
                         <p className="text-[11px] opacity-80">
                           Khách yêu cầu đổi caddie trong lúc phục vụ
                         </p>
@@ -590,7 +590,7 @@ export function OpsModals({
                         ? "Xác nhận đánh dấu Đổi ca"
                         : quickType === "caddie_change"
                           ? caddieChangeCase === "caddie_change_guest"
-                            ? "Lưu: Bị khách đòi đổi CD"
+                            ? "Lưu: Bị khách đổi CD"
                             : "Lưu: Xin đổi CD"
                           : "Xác nhận đánh dấu Xin nghỉ"}
                 </button>

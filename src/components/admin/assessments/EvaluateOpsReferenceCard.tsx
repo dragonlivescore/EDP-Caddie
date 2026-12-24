@@ -88,7 +88,7 @@ export function EvaluateOpsReferenceCard({ ops }: { ops: OpsReferenceSnapshot })
               </p>
             </div>
             <div className="rounded-lg bg-rose-50/70 border border-rose-200 p-2">
-              <p className="text-[10px] text-rose-900">Khách đòi đổi</p>
+              <p className="text-[10px] text-rose-900">Khách đổi</p>
               <p className="font-bold font-mono text-rose-900 mt-0.5">
                 {ops.guestRequestedChangeCount ?? 0} lượt
               </p>

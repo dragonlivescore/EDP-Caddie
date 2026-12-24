@@ -41,7 +41,7 @@ export function OpsAttendanceTab({
                   </span>
                 ) : m.markType === "caddie_change_guest" ? (
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-900">
-                    BỊ KHÁCH ĐÒI ĐỔI CD
+                    BỊ KHÁCH ĐỔI CD
                   </span>
                 ) : (
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-900">
@@ -87,7 +87,7 @@ export function OpsAttendanceTab({
                       : m.markType === "shift_swap"
                         ? "Xin đổi ca"
                         : m.markType === "caddie_change_guest"
-                          ? "Bị khách đòi đổi CD"
+                          ? "Bị khách đổi CD"
                           : "Xin đổi CD"
                   } CD ${m.employeeCdCode ?? ""} ngày ${formatDateVi(m.markDate)}`,
                 })

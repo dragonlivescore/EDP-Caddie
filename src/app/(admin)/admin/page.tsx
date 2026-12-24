@@ -206,62 +206,61 @@ export default async function AdminDashboardPage({
           </span>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-3.5">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs font-bold text-[#08634e]">
-                  Bộ phận Điều hành gôn · Hôm nay {todayLabel}
-                </p>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#e8f5e7] text-[#15553f]">
-                  {roleBadgeLabel}
-                </span>
-              </div>
-              <h1 className="text-xl sm:text-2xl font-bold text-[#15342d]">
-                {greeting}, {displayName}
-              </h1>
-              <p className="text-xs sm:text-sm text-[#536d64]">
-                Kỳ fee hiện tại:{" "}
-                <strong className="font-mono text-[#15342d]">
-                  {feePeriod.rangeLabel}
-                </strong>{" "}
-                <span className="text-[#536d64]">({feePeriod.periodLabel})</span>
-                {feeOverview && (
-                  <span className="ml-1.5 text-[#08634e] font-semibold">
-                    · {feeOverview.totals.entryCount} lượt ({formatFeeNumber(feeOverview.totals.totalFee)} fee)
-                  </span>
-                )}
+        <div className="p-4 sm:p-5 space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-bold text-[#08634e]">
+                Bộ phận Điều hành gôn · Hôm nay {todayLabel}
               </p>
-              <p className="text-xs text-[#536d64]">
-                Hôm nay:{" "}
-                {feeOverview && (
-                  <>
-                    <strong className="font-mono text-[#08634e]">
-                      {feeOverview.totals.todayEntries}
-                    </strong>{" "}
-                    lượt ký fee ·{" "}
-                  </>
-                )}
-                <strong className="font-mono text-[#15342d]">
-                  {stats.opsCurrentMonth.todayPenalties}
-                </strong>{" "}
-                phạt ·{" "}
-                <strong className="font-mono text-[#15342d]">
-                  {stats.opsCurrentMonth.todayLeaves}
-                </strong>{" "}
-                xin nghỉ ·{" "}
-                <strong className="font-mono text-[#15342d]">
-                  {stats.opsCurrentMonth.todaySwaps}
-                </strong>{" "}
-                đổi ca ·{" "}
-                <strong className="font-mono text-violet-800">
-                  {stats.opsCurrentMonth.todayCaddieChanges}
-                </strong>{" "}
-                đổi CD
-              </p>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#e8f5e7] text-[#15553f]">
+                {roleBadgeLabel}
+              </span>
             </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#15342d]">
+              {greeting}, {displayName}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#536d64]">
+              Kỳ fee hiện tại:{" "}
+              <strong className="font-mono text-[#15342d]">
+                {feePeriod.rangeLabel}
+              </strong>{" "}
+              <span className="text-[#536d64]">({feePeriod.periodLabel})</span>
+              {feeOverview && (
+                <span className="ml-1.5 text-[#08634e] font-semibold">
+                  · {feeOverview.totals.entryCount} lượt ({formatFeeNumber(feeOverview.totals.totalFee)} fee)
+                </span>
+              )}
+            </p>
+            <p className="text-xs text-[#536d64]">
+              Hôm nay:{" "}
+              {feeOverview && (
+                <>
+                  <strong className="font-mono text-[#08634e]">
+                    {feeOverview.totals.todayEntries}
+                  </strong>{" "}
+                  lượt ký fee ·{" "}
+                </>
+              )}
+              <strong className="font-mono text-[#15342d]">
+                {stats.opsCurrentMonth.todayPenalties}
+              </strong>{" "}
+              phạt ·{" "}
+              <strong className="font-mono text-[#15342d]">
+                {stats.opsCurrentMonth.todayLeaves}
+              </strong>{" "}
+              xin nghỉ ·{" "}
+              <strong className="font-mono text-[#15342d]">
+                {stats.opsCurrentMonth.todaySwaps}
+              </strong>{" "}
+              đổi ca ·{" "}
+              <strong className="font-mono text-violet-800">
+                {stats.opsCurrentMonth.todayCaddieChanges}
+              </strong>{" "}
+              đổi CD
+            </p>
+          </div>
 
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-3 border-t border-[#edf3ef]">
               {feeOverview && (
                 <Link
                   href="/admin/fees"
@@ -312,7 +311,6 @@ export default async function AdminDashboardPage({
                   </Link>
                 )
               )}
-            </div>
           </div>
         </div>
       </section>

@@ -1588,7 +1588,7 @@ export function recordAttendanceMarkForUser(
       : input.markType === "shift_swap"
         ? `Đánh dấu xin đổi ca CD ${emp.cdCode ?? emp.employeeCode}${partnerEmp?.cdCode ? ` ↔ CD ${partnerEmp.cdCode}` : ""} ngày ${mark.markDate}`
         : input.markType === "caddie_change_guest"
-          ? `Đánh dấu bị khách đòi đổi CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`
+          ? `Đánh dấu bị khách đổi CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`
           : `Đánh dấu xin đổi CD khi phục vụ khách — CD ${emp.cdCode ?? emp.employeeCode} ngày ${mark.markDate}`;
 
   appendAuditLog({

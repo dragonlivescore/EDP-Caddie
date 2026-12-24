@@ -193,7 +193,7 @@ export function EmployeeOpsPanel({
               ? `Đã ghi nhận phạt (${customHandling}) cho CD ${cdCode ?? ""}.`
               : `Đã ghi nhận phạt (${days} ngày) cho CD ${cdCode ?? ""}.`
             : quickForm === "caddie_change"
-              ? `Đã ghi nhận ${caddieChangeCase === "caddie_change_guest" ? "Bị khách đòi đổi CD" : "Xin đổi CD"} ngày ${formatDateVi(dateVal)}.`
+              ? `Đã ghi nhận ${caddieChangeCase === "caddie_change_guest" ? "Bị khách đổi CD" : "Xin đổi CD"} ngày ${formatDateVi(dateVal)}.`
               : `Đã đánh dấu ${quickForm === "leave" ? "Xin nghỉ" : "Xin đổi ca"} ngày ${formatDateVi(dateVal)}.`,
       });
       setQuickForm("none");
@@ -614,7 +614,7 @@ export function EmployeeOpsPanel({
                       onChange={() => setCaddieChangeCase("caddie_change_guest")}
                       className="w-4 h-4 rounded accent-rose-700"
                     />
-                    <span>Bị khách đòi đổi</span>
+                    <span>Bị khách đổi</span>
                   </label>
                   <label
                     className={cn(
@@ -707,7 +707,7 @@ export function EmployeeOpsPanel({
                 </p>
               </div>
               <div className="rounded-xl bg-rose-50/80 border border-rose-100 p-3">
-                <p className="text-[11px] text-rose-800">Bị khách đòi đổi</p>
+                <p className="text-[11px] text-rose-800">Bị khách đổi</p>
                 <p className="text-xl font-bold font-mono text-rose-900 mt-0.5">
                   {summary.guestRequestedChangeCount}
                 </p>
@@ -892,7 +892,7 @@ export function EmployeeOpsPanel({
                         </span>
                       ) : m.markType === "caddie_change_guest" ? (
                         <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 font-bold text-[10px]">
-                          BỊ KHÁCH ĐÒI ĐỔI CD
+                          BỊ KHÁCH ĐỔI CD
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 font-bold text-[10px]">

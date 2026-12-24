@@ -89,7 +89,7 @@ describe("Ops caddie change tracking, clean career labels & self-assessment CTA"
       { header: 1 }
     );
     const headerRow = summaryRows[2] as string[];
-    expect(headerRow).toContain("Bị khách đòi đổi CD");
+    expect(headerRow).toContain("Bị khách đổi CD");
     expect(headerRow).toContain("Xin đổi CD (phục vụ khách)");
 
     const detailRows = XLSX.utils.sheet_to_json<unknown[]>(
@@ -97,7 +97,7 @@ describe("Ops caddie change tracking, clean career labels & self-assessment CTA"
       { header: 1 }
     );
     const markLabels = detailRows.slice(1).map((r) => String(r[4] ?? ""));
-    expect(markLabels).toContain("Bị khách đòi đổi CD");
+    expect(markLabels).toContain("Bị khách đổi CD");
     expect(markLabels).toContain("Xin đổi CD (phục vụ khách)");
   });
 

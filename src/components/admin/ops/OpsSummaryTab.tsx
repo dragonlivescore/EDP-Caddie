@@ -105,7 +105,7 @@ export function OpsSummaryTab({
 
             {c.caddieChangeCount > 0 && (
               <p className="text-[11px] text-violet-900 font-medium">
-                Đổi CD phục vụ khách: Bị khách đòi đổi <strong>{c.guestRequestedChangeCount}</strong> · Xin đổi <strong>{c.selfRequestedChangeCount}</strong>
+                Đổi CD phục vụ khách: Bị khách đổi <strong>{c.guestRequestedChangeCount}</strong> · Xin đổi <strong>{c.selfRequestedChangeCount}</strong>
               </p>
             )}
 
@@ -137,7 +137,7 @@ export function OpsSummaryTab({
                 <th className="px-3 py-3 text-right">Xin nghỉ</th>
                 <th className="px-3 py-3 text-right">Xin đổi ca</th>
                 <th className="px-3 py-3 text-right">Hỗ trợ đổi ca</th>
-                <th className="px-3 py-3 text-right">Khách đòi đổi</th>
+                <th className="px-3 py-3 text-right">Khách đổi</th>
                 <th className="px-3 py-3 text-right">Xin đổi CD</th>
                 <th className="px-3 py-3">Cảnh báo lưu ý</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
