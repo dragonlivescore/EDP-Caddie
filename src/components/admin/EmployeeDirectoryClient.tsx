@@ -253,21 +253,12 @@ export function EmployeeDirectoryClient({
         },
       },
       {
-        header: "Tổ / QL trực tiếp",
+        header: "Tổ",
         accessorKey: "teamName",
         cell: ({ row }) => (
-          <div className="text-xs whitespace-nowrap">
-            <p className="font-semibold text-[#13221d]">
-              {row.original.teamName || "—"}
-            </p>
-            <p className="text-[11px] text-[#54665f]">
-              QL:{" "}
-              {row.original.directManagerCdCode
-                ? `CD ${row.original.directManagerCdCode} · `
-                : ""}
-              {row.original.directManagerName || "—"}
-            </p>
-          </div>
+          <span className="text-xs font-semibold text-[#13221d] whitespace-nowrap">
+            {row.original.teamName || "—"}
+          </span>
         ),
       },
       {
