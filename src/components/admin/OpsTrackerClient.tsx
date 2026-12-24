@@ -120,6 +120,9 @@ export function OpsTrackerClient({
   const [partnerSearch, setPartnerSearch] = useState("");
   const [partnerEmpId, setPartnerEmpId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [penaltyStatusFilter, setPenaltyStatusFilter] = useState<
+    "all" | "pending" | "resolved"
+  >("all");
 
   // Supplement Penalty Modal
   const [suppTarget, setSuppTarget] = useState<PenaltyRecordView | null>(null);
@@ -665,12 +668,26 @@ export function OpsTrackerClient({
       });
   }, [stats.byCaddie, search, onlyWithActivity, onlyAlerts, sortKey]);
 
+  const penaltyStatusCounts = useMemo(() => {
+    const active = stats.penalties.filter((p) => !p.isVoided);
+    return {
+      all: stats.penalties.length,
+      pending: active.filter((p) => p.violationStatus !== "resolved").length,
+      resolved: active.filter((p) => p.violationStatus === "resolved").length,
+    };
+  }, [stats.penalties]);
+
   const filteredPenalties = useMemo(() => {
     const raw = search.trim();
     const norm = raw ? normalizeVietnamese(raw) : "";
     const normCd = raw ? normalizeCdCode(raw) : null;
     return stats.penalties
       .filter((p) => {
+        if (penaltyStatusFilter === "pending") {
+          if (p.isVoided || p.violationStatus === "resolved") return false;
+        } else if (penaltyStatusFilter === "resolved") {
+          if (p.isVoided || p.violationStatus !== "resolved") return false;
+        }
         if (!norm) return true;
         const hay = `${p.employeeCdCode || ""} ${normalizeVietnamese(p.employeeName)} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")}`.toLowerCase();
         return Boolean(normCd && p.employeeCdCode === normCd) || hay.includes(norm);
@@ -680,7 +697,7 @@ export function OpsTrackerClient({
           b.incidentDate.localeCompare(a.incidentDate) ||
           b.createdAt.localeCompare(a.createdAt)
       );
-  }, [stats.penalties, search]);
+  }, [stats.penalties, search, penaltyStatusFilter]);
 
   const filteredAttendance = useMemo(() => {
     const raw = search.trim();
@@ -1148,18 +1165,53 @@ export function OpsTrackerClient({
       )}
 
       {viewTab === "penalties" && (
-        <OpsPenaltiesTab
-          filteredPenalties={filteredPenalties}
-          onUpdateStatus={handleUpdatePenaltyStatus}
-          onSelectSupplement={(p) => {
-            setSuppTarget(p);
-            setSuppMode("days");
-            setSuppDays("1");
-            setSuppCustom("");
-            setSuppReason("");
-          }}
-          onSelectVoid={setVoidTarget}
-        />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {(
+              [
+                { key: "all", label: `Tất cả (${penaltyStatusCounts.all})` },
+                {
+                  key: "pending",
+                  label: `Chưa xử lý (${penaltyStatusCounts.pending})`,
+                },
+                {
+                  key: "resolved",
+                  label: `Đã xử lý (${penaltyStatusCounts.resolved})`,
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setPenaltyStatusFilter(opt.key)}
+                className={cn(
+                  "px-3 py-1.5 rounded-full font-semibold border transition cursor-pointer",
+                  penaltyStatusFilter === opt.key
+                    ? opt.key === "pending"
+                      ? "bg-amber-600 text-white border-amber-600"
+                      : opt.key === "resolved"
+                        ? "bg-emerald-700 text-white border-emerald-700"
+                        : "bg-[#0f4c3a] text-white border-[#0f4c3a]"
+                    : "bg-white border-[#d6ddd5] text-[#54665f] hover:bg-stone-50"
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <OpsPenaltiesTab
+            filteredPenalties={filteredPenalties}
+            onUpdateStatus={handleUpdatePenaltyStatus}
+            onSelectSupplement={(p) => {
+              setSuppTarget(p);
+              setSuppMode("days");
+              setSuppDays("1");
+              setSuppCustom("");
+              setSuppReason("");
+            }}
+            onSelectVoid={setVoidTarget}
+          />
+        </div>
       )}
 
       {viewTab === "attendance" && (

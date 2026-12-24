@@ -7,6 +7,7 @@ import {
   Cake,
   CalendarClock,
   ClipboardCheck,
+  FileBarChart2,
   FileSpreadsheet,
   GraduationCap,
   KeyRound,
@@ -44,6 +45,7 @@ export interface AdminNavItem {
     | "assessments"
     | "idp"
     | "talent"
+    | "reports"
     | "import"
     | "users"
     | "audit";
@@ -60,6 +62,7 @@ const ICONS = {
   assessments: ClipboardCheck,
   idp: GraduationCap,
   talent: TrendingUp,
+  reports: FileBarChart2,
   import: FileSpreadsheet,
   users: Shield,
   audit: ScrollText,

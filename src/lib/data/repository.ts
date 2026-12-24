@@ -76,6 +76,8 @@ import type {
   UserAccount,
 } from "@/types/domain";
 import { createNotificationInDb } from "@/lib/notifications/repository";
+import { appendSystemAlertNotification } from "@/lib/notifications/system-alerts";
+import { getTodayIsoVietnam } from "@/lib/fees/period";
 import { getContractExpiryStatus } from "@/lib/hr/ops-insights";
 import {
   DEFAULT_ALERT_THRESHOLDS,
@@ -133,6 +135,7 @@ export function createEmptySandboxDatabase(): SandboxDatabase {
     successionPlans: [],
     notifications: [],
     profileChangeRequests: [],
+    announcements: [],
   };
 }
 
@@ -1323,6 +1326,23 @@ export function recordPenaltyForUser(
   };
 
   db.penaltyRecords.unshift(record);
+  if (emp.userId && emp.userId !== user.id) {
+    const handlingText =
+      penaltyMode === "custom"
+        ? `Xử lý: ${customHandling}`
+        : `Phạt ${record.penaltyDays} ngày`;
+    appendSystemAlertNotification(db, {
+      recipientUserId: emp.userId,
+      actorUserId: user.id,
+      severity: "urgent",
+      title: "Thông báo ghi nhận vi phạm / phạt",
+      message: `Ngày ${record.incidentDate} · ${handlingText}. Nội dung: ${record.violationContent}`,
+      linkUrl: "/my-profile?tab=ops",
+      entityType: "penalty_record",
+      entityId: record.id,
+      dedupeKey: `penalty-new:${record.id}`,
+    });
+  }
   saveDb(db);
 
   appendAuditLog({
@@ -1448,6 +1468,23 @@ export function addPenaltySupplementForUser(
   if (!Array.isArray(record.supplements)) record.supplements = [];
   record.supplements.push(supplement);
   record.updatedAt = now;
+  if (emp.userId && emp.userId !== user.id) {
+    const extraText =
+      mode === "custom"
+        ? `Xử lý bổ sung: ${customHandling}`
+        : `Bổ sung ${supplement.additionalPenaltyDays} ngày phạt`;
+    appendSystemAlertNotification(db, {
+      recipientUserId: emp.userId,
+      actorUserId: user.id,
+      severity: "warning",
+      title: "Cập nhật xử lý bổ sung phiếu phạt",
+      message: `${extraText}. Lý do: ${cleanReason}`,
+      linkUrl: "/my-profile?tab=ops",
+      entityType: "penalty_record",
+      entityId: record.id,
+      dedupeKey: `penalty-supp:${supplement.id}`,
+    });
+  }
   saveDb(db);
 
   appendAuditLog({
@@ -2413,8 +2450,8 @@ export function getAdminDashboardStats(user: SessionUser) {
   const fullTime = caddies.filter((e) => e.contractType === "full_time").length;
   const partTime = caddies.filter((e) => e.contractType === "part_time").length;
 
-  const currentMonth = getCurrentMonthKey();
-  const today = getTodayIsoLocal();
+  const today = getTodayIsoVietnam();
+  const currentMonth = today.slice(0, 7);
   const opsStats = getOpsStatisticsForUser(user, { month: currentMonth });
   const opsTeamMap = new Map(opsStats.byTeam.map((t) => [t.teamCode, t]));
 
@@ -2426,6 +2463,13 @@ export function getAdminDashboardStats(user: SessionUser) {
   ).length;
   const todaySwaps = opsStats.attendanceMarks.filter(
     (m) => !m.isVoided && m.markType === "shift_swap" && m.markDate === today
+  ).length;
+  const todayCaddieChanges = opsStats.attendanceMarks.filter(
+    (m) =>
+      !m.isVoided &&
+      (m.markType === "caddie_change_guest" ||
+        m.markType === "caddie_change_self") &&
+      m.markDate === today
   ).length;
 
   const byTeam = ["T1", "T2", "T3", "T4"].map((code) => {
@@ -2455,6 +2499,9 @@ export function getAdminDashboardStats(user: SessionUser) {
       totalPenaltyDays: opsTeam?.totalPenaltyDays ?? 0,
       leaveCount: opsTeam?.leaveCount ?? 0,
       shiftSwapCount: opsTeam?.shiftSwapCount ?? 0,
+      caddieChangeCount: opsTeam?.caddieChangeCount ?? 0,
+      guestRequestedChangeCount: opsTeam?.guestRequestedChangeCount ?? 0,
+      selfRequestedChangeCount: opsTeam?.selfRequestedChangeCount ?? 0,
     };
   });
 
@@ -2594,6 +2641,7 @@ export function getAdminDashboardStats(user: SessionUser) {
       todayPenalties,
       todayLeaves,
       todaySwaps,
+      todayCaddieChanges,
     },
     opsMonthlyTrend: opsStats.monthlyTrend,
     pendingPenaltySupplementsCount,

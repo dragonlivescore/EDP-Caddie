@@ -41,7 +41,9 @@ import type {
   TrainingCourse,
   UserAccount,
   AppNotification,
+  BulletinAnnouncement,
 } from "@/types/domain";
+export { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/ops/violation-presets";
 
 export const SANDBOX_SCHEMA_VERSION = 9;
 
@@ -82,6 +84,7 @@ export interface SandboxDatabase {
   successionPlans: SuccessionPlan[];
   notifications: AppNotification[];
   profileChangeRequests: ProfileChangeRequest[];
+  announcements: BulletinAnnouncement[];
 }
 
 export const DEFAULT_ALERT_THRESHOLDS: OpsAlertThresholds = {
@@ -90,16 +93,6 @@ export const DEFAULT_ALERT_THRESHOLDS: OpsAlertThresholds = {
   leaveCountPerMonth: 3,
   shiftSwapCountPerMonth: 3,
 };
-
-export const COMMON_VIOLATION_SUGGESTIONS = [
-  "Đi muộn ca làm việc / tập trung trễ",
-  "Sai quy định đồng phục, thẻ tên hoặc tác phong",
-  "Lỗi nghiệp vụ sân (báo sai khoảng cách, bảo quản gậy chưa tốt)",
-  "Vi phạm quy trình an toàn xe điện trên sân",
-  "Không tuân thủ điều phối lịch / tự ý rời vị trí",
-  "Thái độ giao tiếp hoặc phối hợp đồng nghiệp chưa phù hợp",
-  "Không dọn sạch hố cát / không sửa vết bóng (divot/ball mark)",
-];
 
 const SURNAMES = [
   "Nguyễn",
@@ -1042,5 +1035,6 @@ export function generateSandboxDatabase(): SandboxDatabase {
     ...phase5,
     notifications: [],
     profileChangeRequests: [],
+    announcements: [],
   };
 }

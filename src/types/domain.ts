@@ -1375,3 +1375,18 @@ export interface ProfileChangeRequestView extends ProfileChangeRequest {
   requestedByName: string;
   canReview: boolean;
 }
+
+export type AnnouncementPriority = "normal" | "important";
+
+export interface BulletinAnnouncement {
+  id: string;
+  title: string;
+  content: string;
+  priority: AnnouncementPriority;
+  isPinned: boolean;
+  expiresAt: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}

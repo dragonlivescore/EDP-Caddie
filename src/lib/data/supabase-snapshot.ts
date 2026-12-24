@@ -62,7 +62,22 @@ export interface CoreSnapshotScope {
   notifications?: boolean;
   profileChangeRequests?: boolean;
   fees?: boolean;
+  feeFilter?: {
+    startDate?: string;
+    endDate?: string;
+    periodCode?: string;
+    employeeId?: string;
+  };
 }
+
+export interface SelectRowFilter {
+  op: "eq" | "neq" | "gte" | "lte";
+  column: string;
+  value: unknown;
+}
+
+const DEFAULT_PAGE_SIZE = 1000;
+const MAX_PAGINATION_PAGES = 100;
 
 export function formatSupabaseError(context: string, err: { message: string; code?: string }): Error {
   if (err.code === "42501") {
@@ -76,24 +91,79 @@ export async function selectAllRows(
   table: string,
   options?: {
     select?: string;
+    filters?: SelectRowFilter[];
     orderBy?: { column: string; ascending?: boolean };
+    secondaryOrderBy?: { column: string; ascending?: boolean };
     limit?: number;
+    pageSize?: number;
   }
 ): Promise<SqlRow[]> {
-  let query = client.from(table).select(options?.select ?? "*");
-  if (options?.orderBy) {
-    query = query.order(options.orderBy.column, {
-      ascending: options.orderBy.ascending ?? true,
-    });
-  }
+  const buildQuery = (applySecondaryOrder: boolean) => {
+    let query = client.from(table).select(options?.select ?? "*");
+    for (const f of options?.filters ?? []) {
+      if (f.op === "eq") query = query.eq(f.column, f.value);
+      else if (f.op === "neq") query = query.neq(f.column, f.value);
+      else if (f.op === "gte") query = query.gte(f.column, f.value);
+      else if (f.op === "lte") query = query.lte(f.column, f.value);
+    }
+    if (options?.orderBy) {
+      query = query.order(options.orderBy.column, {
+        ascending: options.orderBy.ascending ?? true,
+      });
+    }
+    if (applySecondaryOrder && options?.secondaryOrderBy) {
+      query = query.order(options.secondaryOrderBy.column, {
+        ascending: options.secondaryOrderBy.ascending ?? true,
+      });
+    }
+    return query;
+  };
+
   if (typeof options?.limit === "number") {
-    query = query.limit(options.limit);
+    const { data, error } = await buildQuery(false).limit(options.limit);
+    if (error) {
+      throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
+    }
+    return (data ?? []) as SqlRow[];
   }
-  const { data, error } = await query;
-  if (error) {
-    throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
+
+  const probe = buildQuery(false);
+  if (typeof probe.range !== "function") {
+    const { data, error } = await probe;
+    if (error) {
+      throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
+    }
+    return (data ?? []) as SqlRow[];
   }
-  return (data ?? []) as SqlRow[];
+
+  const pageSize = Math.max(1, options?.pageSize ?? DEFAULT_PAGE_SIZE);
+  const results: SqlRow[] = [];
+  const seenIds = new Set<string>();
+
+  for (let page = 0; page < MAX_PAGINATION_PAGES; page += 1) {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    const pagedQuery = buildQuery(true);
+    const { data, error } = await pagedQuery.range!(from, to);
+    if (error) {
+      throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
+    }
+    const batch = (data ?? []) as SqlRow[];
+    for (const row of batch) {
+      if (typeof row.id === "string") {
+        if (seenIds.has(row.id)) continue;
+        seenIds.add(row.id);
+      }
+      results.push(row);
+    }
+    if (batch.length < pageSize) {
+      return results;
+    }
+  }
+
+  throw new Error(
+    `Bảng ${table} vượt quá giới hạn phân trang an toàn (${MAX_PAGINATION_PAGES * pageSize} dòng).`
+  );
 }
 
 export async function insertRows(
@@ -140,6 +210,37 @@ export async function loadSnapshotFromSupabase(
   scope: CoreSnapshotScope
 ): Promise<SandboxDatabase> {
   const db = createEmptySandboxDatabase();
+
+  const feeEntryFilters: SelectRowFilter[] = [];
+  if (scope.feeFilter?.startDate) {
+    feeEntryFilters.push({
+      op: "gte",
+      column: "fee_date",
+      value: scope.feeFilter.startDate,
+    });
+  }
+  if (scope.feeFilter?.endDate) {
+    feeEntryFilters.push({
+      op: "lte",
+      column: "fee_date",
+      value: scope.feeFilter.endDate,
+    });
+  }
+  if (scope.feeFilter?.employeeId) {
+    feeEntryFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.feeFilter.employeeId,
+    });
+  }
+  const feePeriodFilters: SelectRowFilter[] = [];
+  if (scope.feeFilter?.periodCode) {
+    feePeriodFilters.push({
+      op: "eq",
+      column: "period_code",
+      value: scope.feeFilter.periodCode,
+    });
+  }
 
   const [
     deptRows,
@@ -203,21 +304,25 @@ export async function loadSnapshotFromSupabase(
     scope.history
       ? selectAllRows(client, "employee_history", {
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.ops
       ? selectAllRows(client, "penalty_records", {
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.ops
       ? selectAllRows(client, "penalty_supplements", {
           orderBy: { column: "created_at", ascending: true },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.ops
       ? selectAllRows(client, "attendance_marks", {
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.users || scope.history || scope.assessments
@@ -260,14 +365,19 @@ export async function loadSnapshotFromSupabase(
         })
       : Promise.resolve([]),
     scope.assessments
-      ? selectAllRows(client, "assessment_assignments")
+      ? selectAllRows(client, "assessment_assignments", {
+          orderBy: { column: "id", ascending: true },
+        })
       : Promise.resolve([]),
     scope.assessments
-      ? selectAllRows(client, "assessment_responses")
+      ? selectAllRows(client, "assessment_responses", {
+          orderBy: { column: "id", ascending: true },
+        })
       : Promise.resolve([]),
     scope.assessments
       ? selectAllRows(client, "assessment_evidence", {
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.assessments
@@ -339,21 +449,27 @@ export async function loadSnapshotFromSupabase(
     scope.notifications
       ? selectAllRows(client, "notifications", {
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.profileChangeRequests
       ? selectAllRows(client, "profile_change_requests", {
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.fees
       ? selectAllRows(client, "fee_entries", {
+          filters: feeEntryFilters,
           orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
     scope.fees
       ? selectAllRows(client, "fee_periods", {
+          filters: feePeriodFilters,
           orderBy: { column: "period_code", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
   ]);

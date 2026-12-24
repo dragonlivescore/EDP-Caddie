@@ -186,6 +186,7 @@ export async function buildFeePeriodWorkbook(
     });
 
     // Data rows (Row 3+)
+    let totalCaLv = 0;
     overview.byCaddie.forEach((rowData, rowIdx) => {
       const excelRowNum = rowIdx + 3;
       const row = sheet.getRow(excelRowNum);
@@ -221,18 +222,24 @@ export async function buildFeePeriodWorkbook(
         }
       });
 
+      let activeDaysCount = 0;
       dates.forEach((d, dIdx) => {
         const col = dateStartCol + dIdx;
         const cell = row.getCell(col);
         const val = dayMap[d.iso];
-        cell.value = val && val > 0 ? val : null;
+        const hasPositiveVal = Boolean(val && val > 0);
+        if (hasPositiveVal) {
+          activeDaysCount += 1;
+        }
+        cell.value = hasPositiveVal ? val : null;
         cell.font = { name: "Calibri", size: 10 };
         cell.alignment = { horizontal: "center", vertical: "middle" };
         cell.border = THIN_BORDER;
-        if (val && val > 0) {
+        if (hasPositiveVal) {
           cell.numFmt = "0.##";
         }
       });
+      totalCaLv += activeDaysCount;
 
       const totalCell = row.getCell(totalCol);
       totalCell.value = {
@@ -246,9 +253,14 @@ export async function buildFeePeriodWorkbook(
       totalCell.numFmt = "0.##";
 
       const caLvCell = row.getCell(caLvCol);
-      caLvCell.value = null;
+      caLvCell.value = {
+        formula: `COUNT(${firstDateLetter}${excelRowNum}:${lastDateLetter}${excelRowNum})`,
+        result: activeDaysCount,
+      };
+      caLvCell.font = { name: "Calibri", size: 10 };
       caLvCell.border = THIN_BORDER;
       caLvCell.alignment = { horizontal: "center", vertical: "middle" };
+      caLvCell.numFmt = "0";
 
       if (hasOffT5) {
         const offCell = row.getCell(lastCol);
@@ -310,8 +322,17 @@ export async function buildFeePeriodWorkbook(
       grandTotalCell.border = THIN_BORDER;
       grandTotalCell.numFmt = "0.##";
 
-      footerRow.getCell(caLvCol).fill = FILL_SUMMARY_ROW;
-      footerRow.getCell(caLvCol).border = THIN_BORDER;
+      const caLvColLetter = columnIndexToLetter(caLvCol);
+      const totalCaLvCell = footerRow.getCell(caLvCol);
+      totalCaLvCell.value = {
+        formula: `SUBTOTAL(9,${caLvColLetter}${firstDataRow}:${caLvColLetter}${lastDataRow})`,
+        result: totalCaLv,
+      };
+      totalCaLvCell.font = { name: "Calibri", size: 10, bold: true };
+      totalCaLvCell.alignment = { horizontal: "center", vertical: "middle" };
+      totalCaLvCell.fill = FILL_SUMMARY_ROW;
+      totalCaLvCell.border = THIN_BORDER;
+      totalCaLvCell.numFmt = "0";
       if (hasOffT5) {
         footerRow.getCell(lastCol).fill = FILL_SUMMARY_ROW;
         footerRow.getCell(lastCol).border = THIN_BORDER;

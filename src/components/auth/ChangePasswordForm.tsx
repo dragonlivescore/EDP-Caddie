@@ -25,24 +25,24 @@ export function ChangePasswordForm({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const checks = [
-    { label: "8–128 ký tự", ok: newPassword.length >= 8 && newPassword.length <= 128 },
-    { label: "Có ít nhất 1 chữ in hoa (A–Z)", ok: /[A-Z]/.test(newPassword) },
-    { label: "Có ít nhất 1 chữ thường (a–z)", ok: /[a-z]/.test(newPassword) },
-    { label: "Có ít nhất 1 chữ số (0–9)", ok: /[0-9]/.test(newPassword) },
     {
-      label: "Không khoảng trắng đầu/cuối",
+      label: "Ít nhất 8 ký tự (không dấu cách đầu/cuối)",
       ok:
-        Boolean(newPassword) &&
+        newPassword.length >= 8 &&
+        newPassword.length <= 128 &&
         newPassword === newPassword.trim() &&
         !/[\u0000-\u001F\u007F]/.test(newPassword),
     },
+    { label: "Có ít nhất 1 chữ in HOA (VD: A, B, D)", ok: /[A-Z]/.test(newPassword) },
+    { label: "Có ít nhất 1 chữ thường (VD: a, b, d)", ok: /[a-z]/.test(newPassword) },
+    { label: "Có ít nhất 1 chữ số (0–9)", ok: /[0-9]/.test(newPassword) },
     {
-      label: "Khác mật khẩu hiện tại",
-      ok: Boolean(newPassword) && newPassword !== currentPassword,
-    },
-    {
-      label: "Mật khẩu xác nhận trùng khớp",
-      ok: Boolean(confirmPassword) && newPassword === confirmPassword,
+      label: "Khác mật khẩu cũ & nhập lại khớp nhau",
+      ok:
+        Boolean(newPassword) &&
+        newPassword !== currentPassword &&
+        Boolean(confirmPassword) &&
+        newPassword === confirmPassword,
     },
   ];
 
@@ -143,9 +143,14 @@ export function ChangePasswordForm({
       </div>
 
       <div>
-        <label className="block text-xs font-semibold text-[#13221d] mb-1.5">
+        <label className="block text-xs font-semibold text-[#13221d] mb-1">
           Mật khẩu mới
         </label>
+        <p className="text-[11px] text-[#4b5d56] bg-[#f3f9f6] border border-[#d6e8df] rounded-lg px-2.5 py-1.5 mb-2">
+          Gợi ý dễ nhớ: Tên viết hoa chữ đầu + năm sinh hoặc số CD. Ví dụ:{" "}
+          <strong className="font-mono text-[#0f4c3a]">Dragon01</strong> hoặc{" "}
+          <strong className="font-mono text-[#0f4c3a]">Lan1998</strong>.
+        </p>
         <div className="relative">
           <input
             type={showNew ? "text" : "password"}

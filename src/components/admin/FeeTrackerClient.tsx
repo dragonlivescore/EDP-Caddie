@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -24,11 +24,13 @@ import {
   FEE_CATEGORY_META,
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
+  addDaysIso,
   formatFeeNumber,
   isBookingFeeCategory,
   isNightFeeCategory,
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
+import { detectFeeAnomalies } from "@/lib/fees/anomalies";
 import {
   createClientRequestId,
   enqueueOfflineFeeItem,
@@ -115,6 +117,8 @@ export function FeeTrackerClient({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showAllCategoriesInLog, setShowAllCategoriesInLog] = useState(false);
   const [showVoided, setShowVoided] = useState(true);
+  const [selectedDateFilter, setSelectedDateFilter] = useState<string>("");
+  const [onlyAnomalies, setOnlyAnomalies] = useState<boolean>(false);
   const [loadingPeriod, setLoadingPeriod] = useState(false);
 
   // Quick-sign form state
@@ -122,6 +126,7 @@ export function FeeTrackerClient({
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(
     !canSignAny && selfEmployeeId ? selfEmployeeId : ""
   );
+  const [flightCaddies, setFlightCaddies] = useState<FeeCaddieOption[]>([]);
   const [feeDate, setFeeDate] = useState<string>(todayIso);
   const [selectedHoles, setSelectedHoles] = useState<FeeHoles>(18);
   const [note, setNote] = useState<string>("");
@@ -151,8 +156,11 @@ export function FeeTrackerClient({
   const isLocked = overview.periodRecord.status === "locked";
   const canSignForm = (canSignAny || canSignSelf) && !isLocked;
 
+  const fetchSeqRef = useRef(0);
+
   const fetchPeriodData = useCallback(
     async (targetPeriod: string, teamId?: string) => {
+      const seq = ++fetchSeqRef.current;
       setLoadingPeriod(true);
       try {
         const params = new URLSearchParams();
@@ -162,18 +170,22 @@ export function FeeTrackerClient({
           cache: "no-store",
         });
         const json = await res.json();
+        if (seq !== fetchSeqRef.current) return;
         if (!res.ok) {
           throw new Error(json.error || "Không thể tải bảng Ký fee");
         }
         setOverview(json.data as FeePeriodOverview);
       } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
         setFeedback({
           type: "error",
           text:
             err instanceof Error ? err.message : "Không thể tải dữ liệu kỳ fee",
         });
       } finally {
-        setLoadingPeriod(false);
+        if (seq === fetchSeqRef.current) {
+          setLoadingPeriod(false);
+        }
       }
     },
     []
@@ -222,11 +234,14 @@ export function FeeTrackerClient({
 
   const handleSwitchPeriod = async (nextPeriodCode: string) => {
     setPeriodCode(nextPeriodCode);
+    setSelectedDateFilter("");
+    setOnlyAnomalies(false);
     await fetchPeriodData(nextPeriodCode, filterTeamId || undefined);
   };
 
   const handleTeamFilterChange = async (nextTeamId: string) => {
     setFilterTeamId(nextTeamId);
+    setOnlyAnomalies(false);
     await fetchPeriodData(periodCode, nextTeamId || undefined);
   };
 
@@ -292,11 +307,38 @@ export function FeeTrackerClient({
     return { count, holes, fee };
   }, [activeCategory, overview]);
 
+  const anomalyReport = useMemo(
+    () => detectFeeAnomalies(overview.entries),
+    [overview.entries]
+  );
+
+  const yesterdayIso = useMemo(() => addDaysIso(todayIso, -1), [todayIso]);
+
+  const dailyReconciliation = useMemo(() => {
+    if (!selectedDateFilter) return null;
+    const activeDayEntries = overview.entries.filter(
+      (e) => !e.isVoided && e.feeDate === selectedDateFilter
+    );
+    const uniqueCaddies = new Set(activeDayEntries.map((e) => e.employeeId));
+    const totalFee =
+      Math.round(
+        activeDayEntries.reduce((acc, e) => acc + e.feeValue, 0) * 100
+      ) / 100;
+    return {
+      dateIso: selectedDateFilter,
+      caddieCount: uniqueCaddies.size,
+      entryCount: activeDayEntries.length,
+      totalFee,
+    };
+  }, [overview.entries, selectedDateFilter]);
+
   const filteredEntries = useMemo(() => {
     const q = normalizeVietnamese(searchQuery);
     const qCd = normalizeCdCode(searchQuery);
     return overview.entries.filter((e) => {
+      if (onlyAnomalies && !anomalyReport.byEntryId[e.id]) return false;
       if (!showVoided && e.isVoided) return false;
+      if (selectedDateFilter && e.feeDate !== selectedDateFilter) return false;
       if (!showAllCategoriesInLog && activeCategory !== "daily") {
         if (
           activeCategory === "booking" &&
@@ -324,7 +366,16 @@ export function FeeTrackerClient({
         normalizeVietnamese(e.employeeCode).includes(q)
       );
     });
-  }, [activeCategory, overview.entries, searchQuery, showAllCategoriesInLog, showVoided]);
+  }, [
+    activeCategory,
+    anomalyReport.byEntryId,
+    onlyAnomalies,
+    overview.entries,
+    searchQuery,
+    selectedDateFilter,
+    showAllCategoriesInLog,
+    showVoided,
+  ]);
 
   const filteredSummary = useMemo(() => {
     const q = normalizeVietnamese(searchQuery);
@@ -343,97 +394,216 @@ export function FeeTrackerClient({
   const selectedHoleOption =
     FEE_HOLE_OPTIONS.find((o) => o.holes === selectedHoles) ?? FEE_HOLE_OPTIONS[1];
 
+  const MAX_FLIGHT_CADDIES = 12;
+
+  const addFlightCaddie = useCallback(
+    (caddie: FeeCaddieOption) => {
+      if (flightCaddies.some((x) => x.id === caddie.id)) {
+        setCdInput("");
+        setSelectedEmployeeId("");
+        return;
+      }
+      if (flightCaddies.length >= MAX_FLIGHT_CADDIES) {
+        setFeedback({
+          type: "error",
+          text: `Chỉ chọn tối đa ${MAX_FLIGHT_CADDIES} CD cho mỗi lượt ký hàng loạt.`,
+        });
+        return;
+      }
+      setFlightCaddies((prev) => [...prev, caddie]);
+      setCdInput("");
+      setSelectedEmployeeId("");
+    },
+    [flightCaddies]
+  );
+
+  const removeFlightCaddie = useCallback((id: string) => {
+    setFlightCaddies((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+
+  const resolvedTargetCaddies = useMemo(() => {
+    if (!canSignAny) {
+      return matchedCaddie ? [matchedCaddie] : [];
+    }
+    const targets = [...flightCaddies];
+    if (
+      matchedCaddie &&
+      !targets.some((x) => x.id === matchedCaddie.id) &&
+      targets.length < MAX_FLIGHT_CADDIES
+    ) {
+      targets.push(matchedCaddie);
+    }
+    return targets;
+  }, [canSignAny, flightCaddies, matchedCaddie]);
+
   const handleSignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
-    const targetEmployee = matchedCaddie;
-    if (canSignAny && !targetEmployee) {
+    const targets: Array<FeeCaddieOption | null> = canSignAny
+      ? resolvedTargetCaddies
+      : [matchedCaddie];
+
+    if (canSignAny && targets.length === 0) {
       setFeedback({
         type: "error",
-        text: "Vui lòng nhập đúng Mã số CD hoặc chọn nhân sự từ gợi ý.",
+        text: "Vui lòng nhập đúng Mã số CD hoặc chọn ít nhất 1 nhân sự từ gợi ý.",
       });
       return;
     }
 
-    const clientRequestId = createClientRequestId();
-    const payload = {
-      employeeId: targetEmployee?.id ?? selfEmployeeId ?? undefined,
-      cdCode: targetEmployee?.cdCode ?? (canSignAny ? cdInput.trim() : selfCdCode ?? undefined),
-      feeDate,
-      feeCategory: activeCategory,
-      holes: selectedHoles,
-      note: note.trim() || null,
-      clientRequestId,
-    };
+    const signedCategoryDesc =
+      activeCategory === "daily"
+        ? "FEE HÀNG NGÀY"
+        : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[activeCategory].label}`;
 
-    const employeeLabel = targetEmployee
-      ? `CD ${targetEmployee.cdCode ?? targetEmployee.employeeCode} · ${targetEmployee.fullName}`
-      : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
-
-    if (typeof window !== "undefined" && !window.navigator.onLine) {
-      const next = enqueueOfflineFeeItem({
-        clientRequestId,
-        employeeLabel,
-        createdAt: new Date().toISOString(),
-        payload,
-      });
-      setOfflineQueue(next);
-      setNote("");
-      if (canSignAny) {
-        setCdInput("");
-        setSelectedEmployeeId("");
-      }
-      setFeedback({
-        type: "info",
-        text: `Đang ngoại tuyến: đã lưu tạm lượt ký ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}. Hệ thống sẽ tự động đồng bộ khi có mạng.`,
-      });
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/fees", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Không thể ghi nhận ký fee");
-      }
-
-      setNote("");
-      if (canSignAny) {
-        setCdInput("");
-        setSelectedEmployeeId("");
-      }
-      const signedCategoryDesc =
-        activeCategory === "daily"
-          ? "FEE HÀNG NGÀY"
-          : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[activeCategory].label}`;
-      setFeedback({
-        type: "success",
-        text: `Đã ký ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
-      });
-      await fetchPeriodData(periodCode, filterTeamId || undefined);
-    } catch (err) {
-      if (err instanceof TypeError) {
-        const next = enqueueOfflineFeeItem({
+    // Single caddie self-sign fallback or online/offline batch sign
+    const isOffline =
+      typeof window !== "undefined" && !window.navigator.onLine;
+    if (isOffline) {
+      let nextQueue = offlineQueue;
+      for (const targetEmployee of targets) {
+        const clientRequestId = createClientRequestId();
+        const payload = {
+          employeeId: targetEmployee?.id ?? selfEmployeeId ?? undefined,
+          cdCode:
+            targetEmployee?.cdCode ??
+            (canSignAny ? cdInput.trim() : selfCdCode ?? undefined),
+          feeDate,
+          feeCategory: activeCategory,
+          holes: selectedHoles,
+          note: note.trim() || null,
+          clientRequestId,
+        };
+        const employeeLabel = targetEmployee
+          ? `CD ${targetEmployee.cdCode ?? targetEmployee.employeeCode} · ${targetEmployee.fullName}`
+          : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
+        nextQueue = enqueueOfflineFeeItem({
           clientRequestId,
           employeeLabel,
           createdAt: new Date().toISOString(),
           payload,
         });
-        setOfflineQueue(next);
+      }
+      setOfflineQueue(nextQueue);
+      setNote("");
+      if (canSignAny) {
+        setCdInput("");
+        setSelectedEmployeeId("");
+        setFlightCaddies([]);
+      }
+      setFeedback({
+        type: "info",
+        text: `Đang ngoại tuyến: đã lưu tạm ${targets.length} lượt ký ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee). Hệ thống sẽ tự đồng bộ khi có mạng.`,
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    let successCount = 0;
+    let queuedCount = 0;
+    const failedCaddies: FeeCaddieOption[] = [];
+    const failedLabels: string[] = [];
+    let lastErrorMessage = "";
+
+    let networkDropped = false;
+    try {
+      for (const targetEmployee of targets) {
+        const clientRequestId = createClientRequestId();
+        const payload = {
+          employeeId: targetEmployee?.id ?? selfEmployeeId ?? undefined,
+          cdCode:
+            targetEmployee?.cdCode ??
+            (canSignAny ? cdInput.trim() : selfCdCode ?? undefined),
+          feeDate,
+          feeCategory: activeCategory,
+          holes: selectedHoles,
+          note: note.trim() || null,
+          clientRequestId,
+        };
+        const employeeLabel = targetEmployee
+          ? `CD ${targetEmployee.cdCode ?? targetEmployee.employeeCode} · ${targetEmployee.fullName}`
+          : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
+
+        if (networkDropped) {
+          const next = enqueueOfflineFeeItem({
+            clientRequestId,
+            employeeLabel,
+            createdAt: new Date().toISOString(),
+            payload,
+          });
+          setOfflineQueue(next);
+          queuedCount += 1;
+          continue;
+        }
+
+        try {
+          const res = await fetch("/api/fees", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            throw new Error(json.error || "Không thể ghi nhận ký fee");
+          }
+          successCount += 1;
+        } catch (err) {
+          if (err instanceof TypeError) {
+            networkDropped = true;
+            const next = enqueueOfflineFeeItem({
+              clientRequestId,
+              employeeLabel,
+              createdAt: new Date().toISOString(),
+              payload,
+            });
+            setOfflineQueue(next);
+            queuedCount += 1;
+          } else {
+            if (targetEmployee) failedCaddies.push(targetEmployee);
+            failedLabels.push(employeeLabel);
+            lastErrorMessage =
+              err instanceof Error ? err.message : "Không thể ghi nhận ký fee";
+          }
+        }
+      }
+
+      if (canSignAny) {
+        setCdInput("");
+        setSelectedEmployeeId("");
+        setFlightCaddies(failedCaddies);
+      }
+      if (failedCaddies.length === 0) {
+        setNote("");
+      }
+
+      if (successCount > 0) {
+        await fetchPeriodData(periodCode, filterTeamId || undefined);
+      }
+
+      if (targets.length === 1 && successCount === 1) {
+        const single = targets[0];
+        const employeeLabel = single
+          ? `CD ${single.cdCode ?? single.employeeCode} · ${single.fullName}`
+          : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
+        setFeedback({
+          type: "success",
+          text: `Đã ký ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
+        });
+      } else if (failedLabels.length > 0) {
+        setFeedback({
+          type: successCount > 0 ? "info" : "error",
+          text: `Đã ký thành công ${successCount}/${targets.length} CD${queuedCount > 0 ? `, lưu offline ${queuedCount} CD` : ""}. Chưa ký được ${failedLabels.join(", ")}: ${lastErrorMessage}`,
+        });
+      } else if (queuedCount > 0) {
         setFeedback({
           type: "info",
-          text: `Mất kết nối mạng: đã lưu tạm lượt ký của ${employeeLabel} vào hàng đợi ngoại tuyến.`,
+          text: `Đã ký ${successCount}/${targets.length} CD; mất mạng nên đã lưu offline ${queuedCount} CD vào hàng đợi.`,
         });
       } else {
         setFeedback({
-          type: "error",
-          text: err instanceof Error ? err.message : "Không thể ghi nhận ký fee",
+          type: "success",
+          text: `Đã ký thành công ${successCount}/${targets.length} CD · ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee).`,
         });
       }
     } finally {
@@ -948,16 +1118,51 @@ export function FeeTrackerClient({
                 </label>
                 {canSignAny ? (
                   <>
+                    {flightCaddies.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                        {flightCaddies.map((fc) => (
+                          <span
+                            key={fc.id}
+                            className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full bg-[#e7f5ee] border border-[#b4dcc8] text-xs font-semibold text-[#15342d]"
+                          >
+                            <span>
+                              CD {fc.cdCode ?? fc.employeeCode} · {fc.fullName}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeFlightCaddie(fc.id)}
+                              aria-label={`Bỏ ${fc.fullName}`}
+                              className="w-4 h-4 rounded-full hover:bg-[#08634e]/15 flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setFlightCaddies([])}
+                          className="text-[11px] font-semibold text-rose-700 hover:underline px-1 cursor-pointer"
+                        >
+                          Xóa hết
+                        </button>
+                      </div>
+                    )}
                     <input
                       type="text"
-                      inputMode="numeric"
+                      inputMode="search"
                       value={cdInput}
                       onChange={(e) => {
                         setCdInput(e.target.value);
                         setSelectedEmployeeId("");
                       }}
-                      placeholder="Nhập số CD (VD: 29, 03, 140) hoặc tên..."
-                      className="w-full h-11 px-3.5 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm font-medium text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && matchedCaddie) {
+                          e.preventDefault();
+                          addFlightCaddie(matchedCaddie);
+                        }
+                      }}
+                      placeholder="Nhập số CD (Enter/chọn để thêm nhiều CD vào Flight)..."
+                      className="w-full h-11 px-3.5 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-base sm:text-sm font-medium text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
                     />
                     {matchedCaddie && (
                       <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#edf8f2] border border-[#bfe3d1] text-xs">
@@ -971,9 +1176,18 @@ export function FeeTrackerClient({
                             {matchedCaddie.fullName}
                           </span>
                         </div>
-                        <span className="text-[11px] font-mono text-[#08634e] shrink-0">
-                          {matchedCaddie.teamCode || "Chưa gán tổ"}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-mono text-[#08634e]">
+                            {matchedCaddie.teamCode || "Chưa gán tổ"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => addFlightCaddie(matchedCaddie)}
+                            className="px-2 py-0.5 rounded-md bg-[#08634e] text-white text-[11px] font-bold hover:bg-[#0f4c3a] cursor-pointer"
+                          >
+                            + Flight
+                          </button>
+                        </div>
                       </div>
                     )}
                     {cdSuggestions.length > 0 && (
@@ -982,11 +1196,8 @@ export function FeeTrackerClient({
                           <button
                             key={c.id}
                             type="button"
-                            onClick={() => {
-                              setSelectedEmployeeId(c.id);
-                              setCdInput(c.cdCode ?? c.employeeCode);
-                            }}
-                            className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-[#f0f7f2]"
+                            onClick={() => addFlightCaddie(c)}
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-[#f0f7f2] cursor-pointer"
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <CdCodeBadge
@@ -999,7 +1210,7 @@ export function FeeTrackerClient({
                               </span>
                             </span>
                             <span className="text-[11px] font-mono text-[#536d64] shrink-0">
-                              {c.teamCode || "—"}
+                              {c.teamCode || "—"} · + Thêm
                             </span>
                           </button>
                         ))}
@@ -1095,13 +1306,56 @@ export function FeeTrackerClient({
                 <CheckCircle2 className="w-4 h-4" />
                 {submitting
                   ? "Đang ghi nhận..."
-                  : activeCategory === "daily"
-                    ? `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
-                    : `Xác nhận ký fee (+ ${FEE_CATEGORY_META[activeCategory].shortLabel}) · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
+                  : canSignAny && resolvedTargetCaddies.length > 1
+                    ? `Ký Fee hàng loạt cho ${resolvedTargetCaddies.length} CD · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
+                    : activeCategory === "daily"
+                      ? `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
+                      : `Xác nhận ký fee (+ ${FEE_CATEGORY_META[activeCategory].shortLabel}) · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
               </button>
             </div>
           </form>
         </section>
+      )}
+
+      {/* ANOMALY ALERT BANNER */}
+      {anomalyReport.totalFlaggedEntries > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-start gap-2.5 text-amber-950">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                Phát hiện {anomalyReport.totalFlaggedEntries} lượt ký cần đối soát lại
+              </p>
+              <p className="text-amber-900/90 mt-0.5">
+                {anomalyReport.duplicateCount > 0 && (
+                  <span>
+                    Nghi ký trùng (≤10 phút, cùng số hố):{" "}
+                    <strong>{anomalyReport.duplicateCount}</strong> lượt
+                  </span>
+                )}
+                {anomalyReport.duplicateCount > 0 &&
+                  anomalyReport.excessHolesDaysCount > 0 &&
+                  " · "}
+                {anomalyReport.excessHolesDaysCount > 0 && (
+                  <span>
+                    CD có tổng <strong>&gt;36 hố/ngày</strong>:{" "}
+                    <strong>{anomalyReport.excessHolesDaysCount}</strong> ngày-CD
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSubView("entries");
+              setOnlyAnomalies((prev) => !prev);
+            }}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 bg-white border-amber-300 text-amber-900 hover:bg-amber-100"
+          >
+            {onlyAnomalies ? "Hiện tất cả lượt ký" : "Chỉ xem lượt cần đối soát"}
+          </button>
+        </div>
       )}
 
       {/* LIST & SUMMARY SECTION */}
@@ -1163,6 +1417,7 @@ export function FeeTrackerClient({
               <Search className="w-4 h-4 text-[#536d64] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                inputMode="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm theo Số CD, Mã NV hoặc Họ tên..."
@@ -1187,6 +1442,77 @@ export function FeeTrackerClient({
               </div>
             )}
           </div>
+
+          {subView === "entries" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateFilter("")}
+                  className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition ${
+                    !selectedDateFilter
+                      ? "bg-[#08634e] text-white border-[#08634e]"
+                      : "bg-white border-[#cfe5d8] text-[#31594c]"
+                  }`}
+                >
+                  Tất cả ngày
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateFilter(todayIso)}
+                  className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition ${
+                    selectedDateFilter === todayIso
+                      ? "bg-[#08634e] text-white border-[#08634e]"
+                      : "bg-white border-[#cfe5d8] text-[#31594c]"
+                  }`}
+                >
+                  Hôm nay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateFilter(yesterdayIso)}
+                  className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition ${
+                    selectedDateFilter === yesterdayIso
+                      ? "bg-[#08634e] text-white border-[#08634e]"
+                      : "bg-white border-[#cfe5d8] text-[#31594c]"
+                  }`}
+                >
+                  Hôm qua
+                </button>
+                <input
+                  type="date"
+                  value={selectedDateFilter}
+                  onChange={(e) => setSelectedDateFilter(e.target.value)}
+                  aria-label="Lọc theo ngày đối soát"
+                  className="h-8 px-2.5 rounded-full border border-[#cfe5d8] bg-[#f8fbf9] text-xs font-mono text-[#15342d]"
+                />
+                {onlyAnomalies && (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyAnomalies(false)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-semibold cursor-pointer"
+                  >
+                    Đang lọc bất thường <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {dailyReconciliation && (
+                <div className="px-3 py-1.5 rounded-xl bg-[#edf8f2] border border-[#bfe3d1] text-xs text-[#15342d] font-medium">
+                  Đối soát ngày{" "}
+                  <strong className="font-mono">
+                    {formatDateVi(dailyReconciliation.dateIso)}
+                  </strong>
+                  : <strong>{dailyReconciliation.caddieCount}</strong> CD đã ký ·{" "}
+                  <strong>{dailyReconciliation.entryCount}</strong> lượt ·{" "}
+                  <strong className="font-mono text-[#08634e]">
+                    {formatFeeNumber(dailyReconciliation.totalFee)}
+                  </strong>{" "}
+                  fee
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* SUB-VIEW 1: ENTRIES LOG */}
@@ -1286,6 +1612,29 @@ export function FeeTrackerClient({
                           Ghi chú: {entry.note}
                         </p>
                       )}
+                      {anomalyReport.byEntryId[entry.id] && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {anomalyReport.byEntryId[entry.id].reasons.includes(
+                            "duplicate_suspected"
+                          ) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                              <AlertTriangle className="w-3 h-3" /> Nghi trùng
+                              {anomalyReport.byEntryId[entry.id]
+                                .duplicateDiffMinutes !== undefined
+                                ? ` (${anomalyReport.byEntryId[entry.id].duplicateDiffMinutes}p)`
+                                : ""}
+                            </span>
+                          )}
+                          {anomalyReport.byEntryId[entry.id].reasons.includes(
+                            "excess_holes"
+                          ) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                              <AlertTriangle className="w-3 h-3" /> &gt;36 hố/ngày (
+                              {anomalyReport.byEntryId[entry.id].dailyTotalHoles}h)
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {entry.isVoided && (
                         <p className="text-[11px] text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded-lg">
                           Đã hủy: {entry.voidReason}
@@ -1381,15 +1730,42 @@ export function FeeTrackerClient({
                               {formatDateTimeVi(entry.createdAt)}
                             </p>
                           </td>
-                          <td className="px-3 py-3 max-w-[220px]">
+                          <td className="px-3 py-3 max-w-[240px]">
                             {entry.isVoided ? (
                               <span className="text-rose-700 font-medium">
                                 Đã hủy: {entry.voidReason}
                               </span>
                             ) : (
-                              <span className="text-[#536d64]">
-                                {entry.note || "—"}
-                              </span>
+                              <div className="space-y-1">
+                                <span className="text-[#536d64]">
+                                  {entry.note || "—"}
+                                </span>
+                                {anomalyReport.byEntryId[entry.id] && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {anomalyReport.byEntryId[
+                                      entry.id
+                                    ].reasons.includes("duplicate_suspected") && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                                        Nghi trùng
+                                        {anomalyReport.byEntryId[entry.id]
+                                          .duplicateDiffMinutes !== undefined
+                                          ? ` (${anomalyReport.byEntryId[entry.id].duplicateDiffMinutes}p)`
+                                          : " ≤10p"}
+                                      </span>
+                                    )}
+                                    {anomalyReport.byEntryId[
+                                      entry.id
+                                    ].reasons.includes("excess_holes") && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                        &gt;36 hố/ngày (
+                                        {anomalyReport.byEntryId[entry.id]
+                                          .dailyTotalHoles}
+                                        h)
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">

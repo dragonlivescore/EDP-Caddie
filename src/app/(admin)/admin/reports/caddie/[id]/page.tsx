@@ -204,6 +204,25 @@ export default async function CaddieReportPrintPage({
                     {data.opsStats.totals.shiftSwapCount} lần
                   </dd>
                 </div>
+                <div className="bg-[#f7f8f5] rounded-lg p-2.5 col-span-2">
+                  <dt className="text-[11px] text-[#54665f]">
+                    Đổi CD khi phục vụ khách
+                  </dt>
+                  <dd className="font-mono font-bold text-violet-800 text-sm">
+                    {data.opsStats.totals.caddieChangeCount} lần{" "}
+                    <span className="text-xs font-sans font-normal text-[#54665f]">
+                      (Khách đòi đổi:{" "}
+                      <strong className="text-rose-700">
+                        {data.opsStats.totals.guestRequestedChangeCount}
+                      </strong>{" "}
+                      · Xin đổi CD:{" "}
+                      <strong>
+                        {data.opsStats.totals.selfRequestedChangeCount}
+                      </strong>
+                      )
+                    </span>
+                  </dd>
+                </div>
               </dl>
             ) : (
               <p className="text-xs text-[#54665f] italic">

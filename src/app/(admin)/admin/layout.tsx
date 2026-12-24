@@ -102,6 +102,12 @@ export default async function AdminLayout({
                   shortLabel: "9-Box",
                   iconKey: "talent" as const,
                 },
+                {
+                  href: "/admin/reports/executive",
+                  label: "Báo cáo Điều hành",
+                  shortLabel: "Báo cáo",
+                  iconKey: "reports" as const,
+                },
               ]
             : []),
         ]

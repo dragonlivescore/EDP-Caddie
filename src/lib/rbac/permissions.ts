@@ -1,3 +1,4 @@
+import { isWithinSelfVoidWindow } from "@/lib/fees/period";
 import type {
   Employee,
   EmployeePrivateDetails,
@@ -559,10 +560,36 @@ export function canSignAnyFeeForEmployee(
   return false;
 }
 
+/**
+ * Caddie tự hủy nhầm lượt ký fee của chính mình trong vòng 10 phút sau khi ký.
+ * - Không áp dụng cho vai trò Thư ký Bộ phận thuần (chỉ xem/xuất Excel).
+ * - Không áp dụng cho lượt do Tổ trưởng / Assistant / CD Master ký hộ.
+ */
+export function canSelfVoidOwnFeeRecord(
+  user: SessionUser | null,
+  record: {
+    employeeId: string;
+    recordedBy: string | null;
+    createdAt?: string | null;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  if (!user || !canSignSelfFee(user)) return false;
+  if (!user.employeeId || record.employeeId !== user.employeeId) return false;
+  if (!record.recordedBy || record.recordedBy !== user.id) return false;
+  if (!record.createdAt) return false;
+  return isWithinSelfVoidWindow(record.createdAt, nowMs);
+}
+
 export function canVoidFeeRecord(
   user: SessionUser | null,
-  record: { employeeId: string; recordedBy: string | null },
-  employee: Pick<Employee, "id" | "teamId">
+  record: {
+    employeeId: string;
+    recordedBy: string | null;
+    createdAt?: string | null;
+  },
+  employee: Pick<Employee, "id" | "teamId">,
+  nowMs: number = Date.now()
 ): boolean {
   if (!user) return false;
   if (
@@ -573,18 +600,26 @@ export function canVoidFeeRecord(
     return true;
   }
   const scope = getPermissionScope(user, "fee_records:void");
-  if (!scope) return false;
-  if (user.roles.includes("caddy_supervisor")) {
-    return isInUserTeamScope(user, employee);
+  if (scope) {
+    if (user.roles.includes("caddy_supervisor")) {
+      if (isInUserTeamScope(user, employee)) return true;
+    }
+    if (user.roles.includes("caddy_assistant")) {
+      if (record.recordedBy === user.id) return true;
+    }
   }
-  if (user.roles.includes("caddy_assistant")) {
-    return record.recordedBy === user.id;
-  }
-  return false;
+  return canSelfVoidOwnFeeRecord(user, record, nowMs);
 }
 
 export function canManageFeePeriods(user: SessionUser | null): boolean {
   return hasPermission(user, "fee_periods:manage");
+}
+
+export function canManageAnnouncements(user: SessionUser | null): boolean {
+  if (!user) return false;
+  return user.roles.some(
+    (r) => r === "gom" || r === "caddy_master" || r === "system_admin"
+  );
 }
 
 export function canExportFeeWorkbook(user: SessionUser | null): boolean {

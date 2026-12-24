@@ -17,6 +17,7 @@ import {
   calculateAssessmentScores,
   formatCompetencyGroupLabel,
   getApplicableGroups,
+  isCriterionUnlocked,
   type ResponseInputItem,
 } from "@/lib/assessments/scoring";
 import { cn } from "@/lib/utils";
@@ -120,6 +121,7 @@ export function AssessmentEvaluateClient({
     setResponderTab(tab);
     setDraftMap(buildDraftMap(detail, tab));
     setPendingEvidence([]);
+    setEvDraftInputs({});
     setFeedback(null);
   }
 
@@ -186,6 +188,36 @@ export function AssessmentEvaluateClient({
     setSaving(true);
     setFeedback(null);
     try {
+      const editableCriteriaIds = new Set<string>();
+      for (const g of applicableGroups) {
+        for (const c of g.criteria) {
+          const unlocked = isCriterionUnlocked(
+            c,
+            detail.cycle.cycleType,
+            detail.assignment.unlockedMilestones
+          );
+          if (!unlocked) continue;
+          if (responderTab === "trainer" && !c.evaluatedByTrainer) continue;
+          editableCriteriaIds.add(c.id);
+        }
+      }
+
+      const autoAddedEvidence: DraftEvidenceItem[] = [];
+      const mergedCriteriaIds: string[] = [];
+      for (const [criteriaId, inp] of Object.entries(evDraftInputs)) {
+        if (!editableCriteriaIds.has(criteriaId)) continue;
+        const trimmedTitle = inp?.title?.trim() || "";
+        if (trimmedTitle.length >= 3) {
+          autoAddedEvidence.push({
+            criteriaId,
+            evidenceType: inp.evidenceType || "observation",
+            title: trimmedTitle,
+          });
+          mergedCriteriaIds.push(criteriaId);
+        }
+      }
+      const evidenceToSend = [...pendingEvidence, ...autoAddedEvidence];
+
       const res = await fetch(
         `/api/assessments/assignments/${detail.assignment.id}`,
         {
@@ -195,7 +227,7 @@ export function AssessmentEvaluateClient({
             responderType: responderTab,
             submit,
             responses: draftArray,
-            evidence: pendingEvidence,
+            evidence: evidenceToSend,
           }),
         }
       );
@@ -213,6 +245,15 @@ export function AssessmentEvaluateClient({
       setDetail(json.data);
       setDraftMap(buildDraftMap(json.data, responderTab));
       setPendingEvidence([]);
+      if (mergedCriteriaIds.length > 0) {
+        setEvDraftInputs((prev) => {
+          const next = { ...prev };
+          for (const cid of mergedCriteriaIds) {
+            delete next[cid];
+          }
+          return next;
+        });
+      }
       router.refresh();
       setFeedback({
         type: "ok",

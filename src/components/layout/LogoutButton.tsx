@@ -4,7 +4,13 @@ import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { useState } from "react";
 
-export function LogoutButton({ compact = false }: { compact?: boolean }) {
+export function LogoutButton({
+  compact = false,
+  hideLabelOnMobile = false,
+}: {
+  compact?: boolean;
+  hideLabelOnMobile?: boolean;
+}) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
 
@@ -28,7 +34,11 @@ export function LogoutButton({ compact = false }: { compact?: boolean }) {
       title="Đăng xuất"
     >
       <LogOut className="w-3.5 h-3.5" />
-      {!compact && <span>{loading ? "Đang thoát..." : "Đăng xuất"}</span>}
+      {!compact && (
+        <span className={hideLabelOnMobile ? "hidden sm:inline" : undefined}>
+          {loading ? "Đang thoát..." : "Đăng xuất"}
+        </span>
+      )}
     </button>
   );
 }

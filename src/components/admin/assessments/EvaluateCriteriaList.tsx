@@ -24,6 +24,14 @@ export interface DraftEvidenceItem {
   description?: string;
 }
 
+const EVIDENCE_TYPE_LABELS: Record<AssessmentEvidenceType, string> = {
+  observation: "Quan sát thực địa",
+  ops_record: "Dữ liệu vận hành",
+  training_record: "Kết quả đào tạo",
+  incident_report: "Biên bản sự cố",
+  peer_note: "Ghi nhận đồng nghiệp",
+};
+
 export function EvaluateCriteriaList({
   detail,
   activeGroup,
@@ -270,7 +278,7 @@ export function EvaluateCriteriaList({
                         ? "Nhập nhận xét chi tiết (tối thiểu 20 ký tự)..."
                         : "Nhận xét bổ sung (tùy chọn với mức 3–4)..."
                     }
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#d6ddd5] bg-white disabled:bg-stone-50"
+                    className="w-full px-3 py-2 text-base sm:text-xs rounded-xl border border-[#d6ddd5] bg-white disabled:bg-stone-50"
                   />
                 </div>
 
@@ -292,8 +300,8 @@ export function EvaluateCriteriaList({
                       className="text-xs bg-white rounded-lg px-2.5 py-1.5 border border-[#e3e8e2] flex items-center justify-between gap-2"
                     >
                       <span>
-                        <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 mr-1.5">
-                          {ev.evidenceType}
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 mr-1.5">
+                          {EVIDENCE_TYPE_LABELS[ev.evidenceType] ?? ev.evidenceType}
                         </span>
                         {ev.title}
                       </span>
@@ -316,7 +324,7 @@ export function EvaluateCriteriaList({
                             },
                           }))
                         }
-                        className="px-2.5 py-1.5 text-xs rounded-lg border border-[#d6ddd5] bg-white"
+                        className="px-2.5 py-2 text-base sm:text-xs rounded-lg border border-[#d6ddd5] bg-white"
                       >
                         <option value="observation">Quan sát thực địa</option>
                         <option value="ops_record">
@@ -340,7 +348,7 @@ export function EvaluateCriteriaList({
                           }))
                         }
                         placeholder="Nhập minh chứng cụ thể (VD: Phục vụ đoàn VIP ngày 12/11)..."
-                        className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-[#d6ddd5] bg-white"
+                        className="flex-1 px-2.5 py-2 text-base sm:text-xs rounded-lg border border-[#d6ddd5] bg-white"
                       />
                       <button
                         type="button"

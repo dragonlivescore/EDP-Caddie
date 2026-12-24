@@ -3,6 +3,7 @@
 import { ArrowLeftRight, CalendarOff, Gavel, Repeat2, X } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { PENALTY_STATUS_OPTIONS } from "@/lib/ops/penalty-status";
+import { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/ops/violation-presets";
 import { cn, formatDateVi, getTodayIsoLocal } from "@/lib/utils";
 import type {
   EmployeeViewModel,
@@ -357,6 +358,23 @@ export function OpsModals({
                     <label className="block text-xs font-bold text-[#13221d] mb-1.5">
                       4. Nội dung lỗi (*)
                     </label>
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {COMMON_VIOLATION_SUGGESTIONS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setViolationContent(preset)}
+                          className={cn(
+                            "px-2.5 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer text-left",
+                            violationContent === preset
+                              ? "bg-red-700 text-white border-red-700"
+                              : "bg-[#fafbf9] border-[#d6ddd5] text-[#31443d] hover:bg-red-50 hover:border-red-200"
+                          )}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
                     <textarea
                       required
                       rows={3}

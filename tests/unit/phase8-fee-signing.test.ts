@@ -151,7 +151,8 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       clientRequestId: "req-unique-001",
     });
     expect(entry1.feeValue).toBe(1);
-    expect(entry1.canVoid).toBe(false);
+    // Đợt 2: CD được phép tự hủy nhầm lượt chính mình ký trong vòng 10 phút
+    expect(entry1.canVoid).toBe(true);
 
     // Duplicate clientRequestId is idempotent (returns same entry, no duplicate)
     const entry1Retry = signFeeForUser(caddieUser, {
@@ -195,13 +196,26 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       })
     ).toThrow(/FORBIDDEN/);
 
-    // Cannot void own entry (anti-tampering)
+    // Cannot void entry recorded by someone else (Master/Supervisor/Assistant)
+    const masterEntry = signFeeForUser(MASTER_USER, {
+      employeeId: cd1.id,
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
     expect(() =>
       voidFeeEntryForUser(caddieUser, {
-        entryId: entry1.id,
-        reason: "Tự hủy để sửa lại",
+        entryId: masterEntry.id,
+        reason: "Thử hủy lượt quản lý ký hộ",
       })
     ).toThrow(/FORBIDDEN/);
+
+    // CAN self-void own entry within 10 minutes
+    const selfVoided = voidFeeEntryForUser(caddieUser, {
+      entryId: entry1.id,
+      reason: "Chọn nhầm số hố",
+    });
+    expect(selfVoided.isVoided).toBe(true);
   });
 
   it("blocks department_secretary from self-signing, signing others, or voiding while allowing full read & export", () => {
@@ -478,6 +492,18 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
     expect(
       (dailyTotalCell.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb
     ).toBe("FFFFFF00");
+
+    // Đợt 3: Cột CA LV (col 39 = AM) tự điền công thức COUNT(...) & hàng TỔNG CỘNG dùng SUBTOTAL(9,...)
+    const dailyCaLvCell = dailySheet.getRow(rowIdx).getCell(39);
+    expect(dailyCaLvCell.value).toMatchObject({
+      formula: `COUNT(H${rowIdx}:AK${rowIdx})`,
+    });
+    expect(dailyCaLvCell.numFmt).toBe("0");
+    const lastDataRow = overview.byCaddie.length + 2;
+    const footerRowNum = lastDataRow + 2;
+    expect(dailySheet.getRow(footerRowNum).getCell(39).value).toMatchObject({
+      formula: `SUBTOTAL(9,AM3:AM${lastDataRow})`,
+    });
 
     // Không có bất kỳ merged cell nào để Excel sort & filter cột Số CD mượt mà
     expect(dailySheet.hasMerges).toBe(false);

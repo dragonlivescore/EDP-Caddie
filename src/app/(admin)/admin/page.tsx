@@ -17,6 +17,7 @@ import {
 import { requireAdminSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { getFeeRepository } from "@/lib/fees/provider";
+import { getAnnouncementRepository } from "@/lib/announcements/provider";
 import { formatFeeNumber, getTodayIsoVietnam } from "@/lib/fees/period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getIdpRepository } from "@/lib/idp/provider";
@@ -27,11 +28,14 @@ import {
 } from "@/lib/feature-flags";
 import { SelfAssessmentBanner } from "@/components/portal/SelfAssessmentBanner";
 import {
+  canManageAnnouncements,
   canViewTalent9Box,
   hasPermission,
   ROLE_META,
 } from "@/lib/rbac/permissions";
 import { ExecutiveDashboardCharts } from "@/components/admin/ExecutiveDashboardCharts";
+import { ProfileChangeRequestsPanel } from "@/components/admin/ProfileChangeRequestsPanel";
+import { BulletinManagerCard } from "@/components/admin/BulletinManagerCard";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import {
   formatDateVi,
@@ -55,10 +59,21 @@ export default async function AdminDashboardPage({
   const todayLabel = formatDateVi(getTodayIsoVietnam());
   const greeting = getVietnamGreeting();
 
+  const canReviewProfileRequests = hasPermission(session, "employee_pii:write");
+  const canManageBulletin = canManageAnnouncements(session);
+
   const statsPromise = getDataRepository().getAdminDashboardStats(session);
   const feeOverviewPromise = hasPermission(session, "fee_records:read")
     ? getFeeRepository().getFeePeriodOverviewForUser(session)
     : Promise.resolve(null);
+  const pendingProfileRequestsPromise = canReviewProfileRequests
+    ? getDataRepository().listProfileChangeRequestsForUser(session, {
+        status: "pending",
+      })
+    : Promise.resolve([]);
+  const adminAnnouncementsPromise = canManageBulletin
+    ? getAnnouncementRepository().listAllAnnouncementsForAdmin(session)
+    : Promise.resolve([]);
   const myAssessmentsPromise =
     edpModulesEnabled && session.employeeId
       ? getAssessmentRepository().listMyAssessmentsForUser(session)
@@ -66,6 +81,8 @@ export default async function AdminDashboardPage({
   const [
     stats,
     feeOverview,
+    pendingProfileRequests,
+    adminAnnouncements,
     myAssessments,
     activeCycleRes,
     idpHub,
@@ -75,6 +92,8 @@ export default async function AdminDashboardPage({
     ? await Promise.all([
         statsPromise,
         feeOverviewPromise,
+        pendingProfileRequestsPromise,
+        adminAnnouncementsPromise,
         myAssessmentsPromise,
         getAssessmentRepository().getActiveCycleDashboardSnippet(session),
         getIdpRepository().listIdpHubForUser(session),
@@ -89,6 +108,8 @@ export default async function AdminDashboardPage({
         ...(await Promise.all([
           statsPromise,
           feeOverviewPromise,
+          pendingProfileRequestsPromise,
+          adminAnnouncementsPromise,
           myAssessmentsPromise,
         ])),
         null,
@@ -133,7 +154,8 @@ export default async function AdminDashboardPage({
   const totalOpsEvents =
     stats.opsCurrentMonth.penaltyCount +
     stats.opsCurrentMonth.leaveCount +
-    stats.opsCurrentMonth.shiftSwapCount;
+    stats.opsCurrentMonth.shiftSwapCount +
+    stats.opsCurrentMonth.caddieChangeCount;
   const contractsActionCount = stats.contractsExpiring.items.length;
   const visibleBirthdays = stats.birthdaysThisMonth.items.slice(0, 6);
   const extraBirthdayCount =
@@ -231,7 +253,11 @@ export default async function AdminDashboardPage({
                 <strong className="font-mono text-[#15342d]">
                   {stats.opsCurrentMonth.todaySwaps}
                 </strong>{" "}
-                đổi ca
+                đổi ca ·{" "}
+                <strong className="font-mono text-violet-800">
+                  {stats.opsCurrentMonth.todayCaddieChanges}
+                </strong>{" "}
+                đổi CD
               </p>
             </div>
 
@@ -341,7 +367,7 @@ export default async function AdminDashboardPage({
             {totalOpsEvents}
           </p>
           <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#92400e]">
-            Phạt · Nghỉ · Đổi ca
+            Phạt · Nghỉ · Đổi ca/CD
           </p>
           <p className="text-[11px] text-[#536d64] mt-0.5 font-mono">
             {stats.opsCurrentMonth.caddiesWithAlert > 0 ? (
@@ -351,7 +377,14 @@ export default async function AdminDashboardPage({
             ) : null}
             P:{stats.opsCurrentMonth.penaltyCount} N:
             {stats.opsCurrentMonth.leaveCount} Đ:
-            {stats.opsCurrentMonth.shiftSwapCount}
+            {stats.opsCurrentMonth.shiftSwapCount} ĐCD:
+            {stats.opsCurrentMonth.caddieChangeCount}
+            {stats.opsCurrentMonth.guestRequestedChangeCount > 0 ? (
+              <span className="text-rose-700 font-semibold">
+                {" "}
+                (K:{stats.opsCurrentMonth.guestRequestedChangeCount})
+              </span>
+            ) : null}
           </p>
         </Link>
 
@@ -393,6 +426,14 @@ export default async function AdminDashboardPage({
           </p>
         </Link>
       </section>
+
+      {pendingProfileRequests.length > 0 && (
+        <ProfileChangeRequestsPanel initialRequests={pendingProfileRequests} />
+      )}
+
+      {canManageBulletin && (
+        <BulletinManagerCard initialAnnouncements={adminAnnouncements} />
+      )}
 
       {/* KHỐI 3: 3 HỘP NHẮC VIỆC HẰNG NGÀY (CẢNH BÁO, HỢP ĐỒNG & SINH NHẬT) */}
       <section className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -685,6 +726,12 @@ export default async function AdminDashboardPage({
                 <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 font-semibold">
                   Đổi ca: {t.shiftSwapCount}
                 </span>
+                <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-800 font-semibold">
+                  Đổi CD: {t.caddieChangeCount}
+                  {t.guestRequestedChangeCount > 0
+                    ? ` (K:${t.guestRequestedChangeCount})`
+                    : ""}
+                </span>
               </div>
             </div>
           ))}
@@ -706,6 +753,7 @@ export default async function AdminDashboardPage({
                 <th className="px-3 py-3 text-right">Phạt (lần/ngày)</th>
                 <th className="px-3 py-3 text-right">Xin nghỉ</th>
                 <th className="px-3 py-3 text-right">Đổi ca</th>
+                <th className="px-3 py-3 text-right">Đổi CD</th>
                 {canSeeAnyTotalScore && (
                   <th className="px-5 py-3 text-right">Điểm tổng TB</th>
                 )}
@@ -747,6 +795,16 @@ export default async function AdminDashboardPage({
                   <td className="px-3 py-3.5 text-right font-mono">
                     <span className={t.shiftSwapCount > 0 ? "text-sky-800 font-bold" : "text-stone-400"}>
                       {t.shiftSwapCount}
+                    </span>
+                  </td>
+                  <td className="px-3 py-3.5 text-right font-mono">
+                    <span className={t.caddieChangeCount > 0 ? "text-violet-800 font-bold" : "text-stone-400"}>
+                      {t.caddieChangeCount}
+                      {t.guestRequestedChangeCount > 0 && (
+                        <span className="text-rose-700 ml-1">
+                          (K:{t.guestRequestedChangeCount})
+                        </span>
+                      )}
                     </span>
                   </td>
                   {canSeeAnyTotalScore && (

@@ -2,6 +2,30 @@ import type { FeeCategory, FeeHoles } from "@/types/domain";
 import { getCurrentFeePeriod, getTodayIsoLocal } from "@/lib/utils";
 
 export const SELF_SIGN_LOOKBACK_DAYS = 7;
+export const SELF_VOID_WINDOW_MINUTES = 10;
+export const SELF_VOID_WINDOW_MS = SELF_VOID_WINDOW_MINUTES * 60 * 1000;
+
+export function isWithinSelfVoidWindow(
+  createdAtIso: string | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!createdAtIso) return false;
+  const createdMs = Date.parse(createdAtIso);
+  if (Number.isNaN(createdMs)) return false;
+  const elapsed = nowMs - createdMs;
+  // Allow slight client/server clock skew up to 60s
+  return elapsed >= -60_000 && elapsed <= SELF_VOID_WINDOW_MS;
+}
+
+export function getRemainingSelfVoidMinutes(
+  createdAtIso: string | null | undefined,
+  nowMs: number = Date.now()
+): number {
+  if (!isWithinSelfVoidWindow(createdAtIso, nowMs) || !createdAtIso) return 0;
+  const createdMs = Date.parse(createdAtIso);
+  const elapsed = Math.max(0, nowMs - createdMs);
+  return Math.max(1, Math.ceil((SELF_VOID_WINDOW_MS - elapsed) / 60_000));
+}
 
 export const FEE_HOLE_OPTIONS: Array<{
   holes: FeeHoles;

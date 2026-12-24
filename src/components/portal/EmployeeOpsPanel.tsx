@@ -21,6 +21,7 @@ import {
   PENALTY_STATUS_OPTIONS,
   normalizePenaltyStatus,
 } from "@/lib/ops/penalty-status";
+import { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/ops/violation-presets";
 import {
   cn,
   formatDateVi,
@@ -543,6 +544,23 @@ export function EmployeeOpsPanel({
               <>
                 <div>
                   <label className="block font-semibold mb-1">Nội dung lỗi (*)</label>
+                  <div className="flex flex-wrap gap-1 mb-1.5">
+                    {COMMON_VIOLATION_SUGGESTIONS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setViolation(preset)}
+                        className={cn(
+                          "px-2 py-0.5 rounded-full text-[10px] font-medium border transition cursor-pointer text-left",
+                          violation === preset
+                            ? "bg-red-700 text-white border-red-700"
+                            : "bg-white border-[#d6ddd5] text-[#31443d] hover:bg-red-50 hover:border-red-200"
+                        )}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     required
                     value={violation}

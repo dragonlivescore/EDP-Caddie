@@ -2,8 +2,14 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft, KeyRound, ShieldAlert, UserCheck } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  HelpCircle,
+  KeyRound,
+  ShieldAlert,
+  UserCheck,
+} from "lucide-react";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { getPrimaryRole, ROLE_META } from "@/lib/rbac/permissions";
@@ -30,6 +36,7 @@ export function LoginClient({
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -62,7 +69,7 @@ export function LoginClient({
       router.push(destination);
       router.refresh();
     } catch {
-      setError("Không thể kết nối máy chủ đăng nhập.");
+      setError("Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.");
     } finally {
       setLoading(false);
     }
@@ -70,20 +77,20 @@ export function LoginClient({
 
   return (
     <div className="min-h-screen bg-[#f7f8f5] flex flex-col">
-      <div className="max-w-5xl w-full mx-auto px-4 py-4 sm:py-6">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-sm text-[#54665f] hover:text-[#0f4c3a] font-medium"
+      <div className="flex-1 flex items-start sm:items-center justify-center px-4 pt-6 sm:pt-10 pb-12">
+        <div
+          className={
+            isSupabaseLive
+              ? "w-full max-w-md mx-auto"
+              : "max-w-5xl w-full grid lg:grid-cols-12 gap-5 sm:gap-6"
+          }
         >
-          <ArrowLeft className="w-4 h-4" />
-          Quay lại Trang chủ
-        </Link>
-      </div>
-
-      <div className="flex-1 flex items-start justify-center px-4 pb-12">
-        <div className="max-w-5xl w-full grid lg:grid-cols-12 gap-5 sm:gap-6">
-          {/* Login Form */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-[#e3e8e2] shadow-sm overflow-hidden">
+          {/* Login Form Card */}
+          <div
+            className={`${
+              isSupabaseLive ? "" : "lg:col-span-5"
+            } bg-white rounded-2xl border border-[#dce9e1] shadow-sm overflow-hidden`}
+          >
             <div className="relative h-28 sm:h-32 w-full overflow-hidden bg-[#092c22]">
               <img
                 src="/images/dragon-golf-course.jpg"
@@ -91,115 +98,149 @@ export function LoginClient({
                 className="w-full h-full object-cover object-center"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#092c22]/80 via-[#092c22]/25 to-transparent" />
-              <span className="absolute top-3 right-3 text-[10px] font-bold tracking-widest uppercase px-2.5 py-1 rounded-full bg-[#062018]/65 backdrop-blur-xs text-[#e7cf96] border border-white/20">
+              <span className="absolute top-3 right-3 text-[10px] font-bold tracking-widest uppercase px-2.5 py-1 rounded-full bg-[#062018]/70 backdrop-blur-xs text-[#e7cf96] border border-white/20">
                 DRAGON GOLF LINKS
               </span>
             </div>
 
-            <div className="p-5 sm:p-8 pt-0 sm:pt-0">
+            <div className="p-5 sm:p-7 pt-0 sm:pt-0">
               <div className="-mt-8 relative z-10 mb-5 flex items-end gap-3.5">
                 <BrandLogo
                   size="xl"
                   surface="light"
-                  className="shadow-md border-2 border-white"
+                  className="shadow-md border-2 border-white shrink-0"
                 />
                 <div className="pt-8 min-w-0">
                   <h1 className="text-xl font-bold text-[#13221d]">
-                    Đăng nhập Nội bộ
+                    Đăng nhập Caddie
                   </h1>
-                  <p className="text-xs text-[#54665f]">
-                    Chỉ cần nhập <strong>Mã số CD</strong> (VD: 01, 78), <strong>cd01</strong> hoặc <strong>Email</strong>
+                  <p className="text-xs text-[#4b5d56]">
+                    Ký fee · Theo dõi phạt &amp; nghỉ · Hồ sơ cá nhân
                   </p>
                 </div>
               </div>
 
-            {error && (
-              <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2">
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2"
+                >
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
 
-            <form
-              className="space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitCredentials(identifier, password);
-              }}
-            >
-              <div>
-                <label className="block text-xs font-semibold text-[#13221d] mb-1.5">
-                  Mã số CD / Tên đăng nhập / Email
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="VD: 01, 78, cd01 hoặc master@dgl.vn"
-                  className="w-full px-3.5 py-3 text-base sm:text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25 focus:border-[#0f4c3a]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#13221d] mb-1.5">
-                  Mật khẩu
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-3 text-base sm:text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25 focus:border-[#0f4c3a]"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3 px-4 rounded-xl bg-[#0f4c3a] text-white font-semibold text-sm hover:bg-[#145a44] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              <form
+                className="space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitCredentials(identifier, password);
+                }}
               >
-                <KeyRound className="w-4 h-4" />
-                {loading ? "Đang xác thực..." : "Đăng nhập"}
-              </button>
-            </form>
+                <div>
+                  <label
+                    htmlFor="login-identifier"
+                    className="block text-xs font-bold text-[#13221d] mb-1.5"
+                  >
+                    Số CD / Tên đăng nhập
+                  </label>
+                  <input
+                    id="login-identifier"
+                    name="username"
+                    type="text"
+                    required
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="VD: 01, 78, cd01 hoặc totruong1"
+                    className="w-full min-h-[48px] px-3.5 py-3 text-base sm:text-sm rounded-xl border border-[#c8d4cd] text-[#13221d] placeholder:text-[#6b7d75] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25 focus:border-[#0f4c3a]"
+                  />
+                </div>
 
-            <div className="mt-6 pt-5 border-t border-[#e3e8e2] text-xs text-[#54665f] space-y-1.5">
-              <p className="font-semibold text-[#13221d]">
-                Cổng đăng nhập thống nhất Dragon Golf Links
-              </p>
-              <p>
-                Ban điều hành &amp; Tổ trưởng sử dụng tài khoản quản trị; Caddie đăng nhập trực tiếp bằng Mã số CD và mật khẩu cá nhân.
-              </p>
-            </div>
+                <div>
+                  <label
+                    htmlFor="login-password"
+                    className="block text-xs font-bold text-[#13221d] mb-1.5"
+                  >
+                    Mật khẩu
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Nhập mật khẩu của bạn"
+                      className="w-full min-h-[48px] px-3.5 py-3 pr-12 text-base sm:text-sm rounded-xl border border-[#c8d4cd] text-[#13221d] placeholder:text-[#6b7d75] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25 focus:border-[#0f4c3a]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      title={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-[#4b5d56] hover:text-[#0f4c3a] hover:bg-[#f0f7f2] cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-5 h-5" />
+                      ) : (
+                        <Eye className="w-5 h-5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-[#0f4c3a] text-white font-bold text-sm hover:bg-[#145a44] active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shadow-xs"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  {loading ? "Đang đăng nhập..." : "Đăng nhập"}
+                </button>
+              </form>
+
+              <div className="mt-5 p-3.5 rounded-xl bg-[#f4f8f5] border border-[#dce9e1] text-xs text-[#3f524a] space-y-1.5">
+                <p className="font-bold text-[#13221d] flex items-center gap-1.5">
+                  <HelpCircle className="w-4 h-4 text-[#0f4c3a] shrink-0" />
+                  Hướng dẫn nhanh cho Caddie
+                </p>
+                <p>
+                  1. Nhập <strong>Số CD</strong> (VD: <strong className="font-mono">01</strong>, <strong className="font-mono">78</strong>) hoặc tên đăng nhập.
+                </p>
+                <p>
+                  2. Nhập mật khẩu (bấm biểu tượng <strong>con mắt</strong> để xem lại chữ vừa gõ).
+                </p>
+                <p>
+                  3. <strong>Quên mật khẩu?</strong> Báo Tổ trưởng hoặc Caddie Master để được cấp lại mật khẩu mới.
+                </p>
+              </div>
             </div>
           </div>
 
-          {/* Sandbox 7-Role Quick Login Panel */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-[#e3e8e2] shadow-sm p-5 sm:p-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <div>
-                <h2 className="text-base font-bold text-[#13221d] flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
-                  {isSupabaseLive
-                    ? "Đăng nhập Tài khoản Nội bộ"
-                    : "Tài khoản Demo theo Vai trò"}
-                </h2>
-                <p className="text-xs text-[#54665f] mt-0.5">
-                  {isSupabaseLive
-                    ? "Đang kết nối Supabase Auth Live — vui lòng đăng nhập bằng tài khoản thật."
-                    : "Bấm chọn 1 tài khoản để đăng nhập nhanh (mật khẩu mẫu: Demo@123). CD có thể nhập thẳng số 01, 02, 03 vào ô đăng nhập."}
-                </p>
-              </div>
-              {!isSupabaseLive && (
+          {/* Sandbox Demo Quick Login Panel (chỉ hiển thị ở bản thử nghiệm local) */}
+          {!isSupabaseLive && (
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-[#e3e8e2] shadow-sm p-5 sm:p-8">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h2 className="text-base font-bold text-[#13221d] flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-[#0f4c3a]" />
+                    Tài khoản Demo theo Vai trò
+                  </h2>
+                  <p className="text-xs text-[#54665f] mt-0.5">
+                    Bấm chọn 1 tài khoản để đăng nhập nhanh (mật khẩu mẫu: Demo@123). CD có thể nhập thẳng số 01, 02, 03 vào ô đăng nhập.
+                  </p>
+                </div>
                 <span className="text-[11px] font-mono bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-full">
                   Mật khẩu: Demo@123
                 </span>
-              )}
-            </div>
+              </div>
 
-            {!isSupabaseLive && (
               <div className="grid sm:grid-cols-2 gap-2.5">
                 {demoAccounts.map((acc) => {
                   const primary = getPrimaryRole(acc.roles);
@@ -236,8 +277,8 @@ export function LoginClient({
                   );
                 })}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

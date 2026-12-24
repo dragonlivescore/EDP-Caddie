@@ -7,6 +7,7 @@ import type {
 } from "./interface";
 import {
   FEE_CATEGORY_META,
+  SELF_VOID_WINDOW_MINUTES,
   getFeePeriodByKey,
   getFeePeriodForDate,
   getTodayIsoVietnam,
@@ -14,12 +15,14 @@ import {
   isBookingFeeCategory,
   isNightFeeCategory,
   isWithinSelfSignWindow,
+  isWithinSelfVoidWindow,
 } from "./period";
 import {
   appendAuditLog,
   loadSandboxDb,
   saveSandboxDb,
 } from "@/lib/data/repository";
+import { appendSystemAlertNotification } from "@/lib/notifications/system-alerts";
 import type { SandboxDatabase } from "@/lib/data/seed-200";
 import {
   canManageFeePeriods,
@@ -449,6 +452,20 @@ export function signFeeForUser(
   };
 
   db.feeEntries.unshift(entry);
+  if (!isSelf && targetEmp.userId && targetEmp.userId !== actor.id) {
+    const feeLabel = FEE_CATEGORY_META[entry.feeCategory].label;
+    appendSystemAlertNotification(db, {
+      recipientUserId: targetEmp.userId,
+      actorUserId: actor.id,
+      severity: "info",
+      title: "Bạn vừa được ký fee hộ",
+      message: `${actor.fullName} đã ký hộ ${feeLabel} (${entry.holes} hố · ${entry.feeValue} fee) ngày ${entry.feeDate}.${entry.note ? ` Ghi chú: ${entry.note}` : ""}`,
+      linkUrl: "/my-profile",
+      entityType: "fee_entry",
+      entityId: entry.id,
+      dedupeKey: `fee-proxy-sign:${entry.id}`,
+    });
+  }
   saveSandboxDb(db);
 
   appendAuditLog({
@@ -494,8 +511,19 @@ export function voidFeeEntryForUser(
 
   const emp = db.employees.find((e) => e.id === entry.employeeId);
   if (!emp || !canVoidFeeRecord(actor, entry, emp)) {
+    const isOwnExpiredSelfSign =
+      emp &&
+      actor.employeeId === entry.employeeId &&
+      entry.recordedBy === actor.id &&
+      canSignSelfFee(actor) &&
+      !isWithinSelfVoidWindow(entry.createdAt);
+    if (isOwnExpiredSelfSign) {
+      throw new Error(
+        `FORBIDDEN: Đã quá thời hạn ${SELF_VOID_WINDOW_MINUTES} phút tự hủy nhầm lượt ký fee. Vui lòng báo Tổ trưởng hoặc Caddie Master để hỗ trợ hủy.`
+      );
+    }
     throw new Error(
-      "FORBIDDEN: Bạn không có quyền hủy lượt ký fee này (chỉ Tổ trưởng trong tổ, Hỗ trợ với bản ghi do mình ký, hoặc CD Master / GOM mới được hủy)."
+      `FORBIDDEN: Bạn không có quyền hủy lượt ký fee này (CD chỉ tự hủy lượt do chính mình ký trong vòng ${SELF_VOID_WINDOW_MINUTES} phút; Tổ trưởng hủy trong tổ; Hỗ trợ hủy lượt mình ký; CD Master / GOM hủy toàn bộ).`
     );
   }
 
@@ -506,12 +534,33 @@ export function voidFeeEntryForUser(
     );
   }
 
+  const isSelfVoid =
+    Boolean(actor.employeeId && actor.employeeId === entry.employeeId) &&
+    entry.recordedBy === actor.id &&
+    !actor.roles.some((r) =>
+      ["gom", "caddy_master", "system_admin", "caddy_supervisor", "caddy_assistant"].includes(r)
+    );
+
   const now = new Date().toISOString();
   entry.isVoided = true;
   entry.voidReason = reason.slice(0, 300);
   entry.voidedBy = actor.id;
   entry.voidedAt = now;
   entry.updatedAt = now;
+  if (emp.userId && emp.userId !== actor.id) {
+    const feeLabel = FEE_CATEGORY_META[entry.feeCategory].label;
+    appendSystemAlertNotification(db, {
+      recipientUserId: emp.userId,
+      actorUserId: actor.id,
+      severity: "warning",
+      title: "Một lượt ký fee của bạn đã bị hủy",
+      message: `${actor.fullName} đã hủy lượt ${feeLabel} (${entry.holes} hố) ngày ${entry.feeDate}. Lý do: ${entry.voidReason}`,
+      linkUrl: "/my-profile",
+      entityType: "fee_entry",
+      entityId: entry.id,
+      dedupeKey: `fee-void:${entry.id}`,
+    });
+  }
   saveSandboxDb(db);
 
   appendAuditLog({
@@ -530,8 +579,11 @@ export function voidFeeEntryForUser(
     newData: {
       isVoided: true,
       voidReason: entry.voidReason,
+      selfVoid: isSelfVoid,
     },
-    reason: entry.voidReason,
+    reason: isSelfVoid
+      ? `CD tự hủy nhầm trong ${SELF_VOID_WINDOW_MINUTES} phút: ${entry.voidReason}`
+      : entry.voidReason,
   });
 
   return toFeeEntryView(db, actor, entry, false);

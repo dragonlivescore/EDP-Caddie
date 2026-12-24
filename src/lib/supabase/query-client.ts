@@ -36,6 +36,7 @@ export interface SupabaseQueryBuilder<T = Record<string, unknown>>
     options?: { ascending?: boolean }
   ): SupabaseQueryBuilder<T>;
   limit(count: number): SupabaseQueryBuilder<T>;
+  range?(from: number, to: number): SupabaseQueryBuilder<T>;
   single(): PromiseLike<SupabaseQueryResult<T>>;
   maybeSingle(): PromiseLike<SupabaseQueryResult<T>>;
 }

@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "Dragon EDP",
     description:
       "Hệ thống quản lý hồ sơ CD theo Mã số CD, thống kê Phạt – Xin nghỉ – Xin đổi ca và phát triển nhân sự nội bộ (Mobile-First).",
-    start_url: "/admin",
+    start_url: "/",
     display: "standalone",
     background_color: "#f7f8f5",
     theme_color: "#0f4c3a",

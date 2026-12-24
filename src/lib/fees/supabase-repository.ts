@@ -5,6 +5,7 @@ import type {
   SignFeeInput,
   VoidFeeInput,
 } from "./interface";
+import { getFeePeriodByKey, getFeePeriodForDate } from "./period";
 import {
   getFeePeriodOverviewForUser,
   recordFeeExportAudit,
@@ -12,19 +13,34 @@ import {
   signFeeForUser,
   voidFeeEntryForUser,
 } from "./repository";
-import { feeEntryToRow, feePeriodToRow } from "./supabase-mappers";
-import { runWithDbSnapshot } from "@/lib/data/repository";
-import type { SandboxDatabase } from "@/lib/data/seed-200";
-import { auditLogToRow } from "@/lib/data/supabase-mappers";
+import {
+  feeEntryToRow,
+  feePeriodToRow,
+  rowToFeeEntry,
+  rowToFeePeriod,
+} from "./supabase-mappers";
+import {
+  createEmptySandboxDatabase,
+  runWithDbSnapshot,
+} from "@/lib/data/repository";
+import {
+  auditLogToRow,
+  rowToEmployee,
+  rowToTeam,
+  type SqlRow,
+} from "@/lib/data/supabase-mappers";
 import type { SupabaseClientFactory } from "@/lib/data/supabase-repository";
 import {
+  formatSupabaseError,
   insertRows,
   loadSnapshotFromSupabase,
   updateRowById,
   upsertRows,
 } from "@/lib/data/supabase-snapshot";
+import { notificationToRow } from "@/lib/notifications/supabase-mappers";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { normalizeCdCode } from "@/lib/utils";
 import type {
   FeeEntryView,
   FeePeriodOverview,
@@ -49,29 +65,254 @@ export class SupabaseFeeRepository implements FeeRepository {
     return client;
   }
 
-  private async runMutation<T>(fn: (snapshot: SandboxDatabase) => T): Promise<T> {
+  private async fetchSingleByEq(
+    client: SupabaseLikeClient,
+    table: string,
+    column: string,
+    value: unknown
+  ): Promise<SqlRow | null> {
+    const { data, error } = await client
+      .from(table)
+      .select("*")
+      .eq(column, value)
+      .maybeSingle();
+    if (error) {
+      throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
+    }
+    return (data as SqlRow | null) ?? null;
+  }
+
+  private async fetchActiveEmployeeByCdCode(
+    client: SupabaseLikeClient,
+    cdCode: string
+  ): Promise<SqlRow | null> {
+    const norm = normalizeCdCode(cdCode);
+    if (!norm) return null;
+    const { data, error } = await client
+      .from("employees")
+      .select("*")
+      .eq("cd_code", norm)
+      .neq("employment_status", "resigned")
+      .maybeSingle();
+    if (error) {
+      throw formatSupabaseError("Lỗi đọc dữ liệu bảng employees", error);
+    }
+    return (data as SqlRow | null) ?? null;
+  }
+
+  async getFeePeriodOverviewForUser(
+    actor: SessionUser,
+    filters?: FeePeriodQueryFilters
+  ): Promise<FeePeriodOverview> {
     const client = await this.getClient();
+    const resolved = getFeePeriodByKey(filters?.periodCode);
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
       employees: true,
       privateDetails: true,
       fees: true,
+      feeFilter: {
+        startDate: resolved.startDate,
+        endDate: resolved.endDate,
+        periodCode: resolved.periodCode,
+        employeeId: filters?.employeeId,
+      },
     });
+    return runWithDbSnapshot(snapshot, () =>
+      getFeePeriodOverviewForUser(actor, filters)
+    );
+  }
+
+  async signFeeForUser(
+    actor: SessionUser,
+    input: SignFeeInput
+  ): Promise<FeeEntryView> {
+    const client = await this.getClient();
+    const feeDate = (input.feeDate ?? "").trim();
+    const isValidDate = /^\d{4}-\d{2}-\d{2}$/.test(feeDate);
+    const periodCode = isValidDate
+      ? getFeePeriodForDate(feeDate).periodCode
+      : null;
+    const clientRequestId = input.clientRequestId?.trim() || null;
+
+    const targetEmpPromise: Promise<SqlRow | null> = input.employeeId
+      ? this.fetchSingleByEq(client, "employees", "id", input.employeeId)
+      : input.cdCode && input.cdCode.trim().length > 0
+        ? this.fetchActiveEmployeeByCdCode(client, input.cdCode)
+        : actor.employeeId
+          ? this.fetchSingleByEq(client, "employees", "id", actor.employeeId)
+          : Promise.resolve(null);
+
+    const [targetEmpRow, periodRow, existingEntryRow] = await Promise.all([
+      targetEmpPromise,
+      periodCode
+        ? this.fetchSingleByEq(client, "fee_periods", "period_code", periodCode)
+        : Promise.resolve(null),
+      clientRequestId
+        ? this.fetchSingleByEq(
+            client,
+            "fee_entries",
+            "client_request_id",
+            clientRequestId
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const snapshot = createEmptySandboxDatabase();
+    if (periodRow) {
+      snapshot.feePeriods.push(rowToFeePeriod(periodRow));
+    }
+
+    const loadedEmpIds = new Set<string>();
+    const teamIdsToFetch = new Set<string>();
+
+    if (targetEmpRow) {
+      const emp = rowToEmployee(targetEmpRow);
+      snapshot.employees.push(emp);
+      loadedEmpIds.add(emp.id);
+      if (emp.teamId) teamIdsToFetch.add(emp.teamId);
+    }
+
+    if (existingEntryRow) {
+      const existingEntry = rowToFeeEntry(existingEntryRow);
+      snapshot.feeEntries.push(existingEntry);
+      const dupPeriodCode = getFeePeriodForDate(existingEntry.feeDate).periodCode;
+      const [dupEmpRow, dupPeriodRow] = await Promise.all([
+        !loadedEmpIds.has(existingEntry.employeeId)
+          ? this.fetchSingleByEq(
+              client,
+              "employees",
+              "id",
+              existingEntry.employeeId
+            )
+          : Promise.resolve(null),
+        dupPeriodCode !== periodCode
+          ? this.fetchSingleByEq(
+              client,
+              "fee_periods",
+              "period_code",
+              dupPeriodCode
+            )
+          : Promise.resolve(null),
+      ]);
+      if (dupEmpRow) {
+        const dupEmp = rowToEmployee(dupEmpRow);
+        snapshot.employees.push(dupEmp);
+        loadedEmpIds.add(dupEmp.id);
+        if (dupEmp.teamId) teamIdsToFetch.add(dupEmp.teamId);
+      }
+      if (dupPeriodRow) {
+        snapshot.feePeriods.push(rowToFeePeriod(dupPeriodRow));
+      }
+    }
+
+    if (teamIdsToFetch.size > 0) {
+      const teamRows = await Promise.all(
+        Array.from(teamIdsToFetch).map((teamId) =>
+          this.fetchSingleByEq(client, "teams", "id", teamId)
+        )
+      );
+      for (const teamRow of teamRows) {
+        if (teamRow) {
+          snapshot.teams.push(rowToTeam(teamRow));
+        }
+      }
+    }
+
+    const prevEntryIds = new Set(snapshot.feeEntries.map((e) => e.id));
+    const prevAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const prevNotifIds = new Set(snapshot.notifications.map((n) => n.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      signFeeForUser(actor, input)
+    );
+
+    const newEntries = snapshot.feeEntries.filter(
+      (e) => !prevEntryIds.has(e.id)
+    );
+    try {
+      await insertRows(client, "fee_entries", newEntries.map(feeEntryToRow));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("23505") || msg.includes("uq_fee_entries_client_request")) {
+        throw new Error(
+          "Lượt ký fee này đã được ghi nhận trước đó (trùng mã chống lặp). Vui lòng tải lại danh sách để kiểm tra."
+        );
+      }
+      throw err;
+    }
+
+    const newAudits = snapshot.auditLogs.filter((a) => !prevAuditIds.has(a.id));
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    const newNotifs = snapshot.notifications.filter(
+      (n) => !prevNotifIds.has(n.id)
+    );
+    if (newNotifs.length > 0) {
+      try {
+        await insertRows(
+          client,
+          "notifications",
+          newNotifs.map(notificationToRow)
+        );
+      } catch (err) {
+        console.warn("[notifications] proxy-sign insert skipped:", err);
+      }
+    }
+
+    return result;
+  }
+
+  async voidFeeEntryForUser(
+    actor: SessionUser,
+    input: VoidFeeInput
+  ): Promise<FeeEntryView> {
+    const client = await this.getClient();
+    const entryRow = await this.fetchSingleByEq(
+      client,
+      "fee_entries",
+      "id",
+      input.entryId
+    );
+    const snapshot = createEmptySandboxDatabase();
+
+    if (entryRow) {
+      const entry = rowToFeeEntry(entryRow);
+      snapshot.feeEntries.push(entry);
+      const periodCode = getFeePeriodForDate(entry.feeDate).periodCode;
+      const [empRow, periodRow] = await Promise.all([
+        this.fetchSingleByEq(client, "employees", "id", entry.employeeId),
+        this.fetchSingleByEq(client, "fee_periods", "period_code", periodCode),
+      ]);
+      if (periodRow) {
+        snapshot.feePeriods.push(rowToFeePeriod(periodRow));
+      }
+      if (empRow) {
+        const emp = rowToEmployee(empRow);
+        snapshot.employees.push(emp);
+        if (emp.teamId) {
+          const teamRow = await this.fetchSingleByEq(
+            client,
+            "teams",
+            "id",
+            emp.teamId
+          );
+          if (teamRow) {
+            snapshot.teams.push(rowToTeam(teamRow));
+          }
+        }
+      }
+    }
 
     const prevEntryById = new Map(
       snapshot.feeEntries.map((e) => [e.id, JSON.stringify(e)])
     );
-    const prevPeriodById = new Map(
-      snapshot.feePeriods.map((p) => [p.id, JSON.stringify(p)])
-    );
     const prevAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const prevNotifIds = new Set(snapshot.notifications.map((n) => n.id));
 
-    const result = runWithDbSnapshot(snapshot, () => fn(snapshot));
-
-    const newEntries = snapshot.feeEntries.filter(
-      (e) => !prevEntryById.has(e.id)
+    const result = runWithDbSnapshot(snapshot, () =>
+      voidFeeEntryForUser(actor, input)
     );
-    await insertRows(client, "fee_entries", newEntries.map(feeEntryToRow));
 
     for (const entry of snapshot.feeEntries) {
       const prev = prevEntryById.get(entry.id);
@@ -85,6 +326,54 @@ export class SupabaseFeeRepository implements FeeRepository {
         });
       }
     }
+
+    const newAudits = snapshot.auditLogs.filter((a) => !prevAuditIds.has(a.id));
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    const newNotifs = snapshot.notifications.filter(
+      (n) => !prevNotifIds.has(n.id)
+    );
+    if (newNotifs.length > 0) {
+      try {
+        await insertRows(
+          client,
+          "notifications",
+          newNotifs.map(notificationToRow)
+        );
+      } catch (err) {
+        console.warn("[notifications] fee-void insert skipped:", err);
+      }
+    }
+
+    return result;
+  }
+
+  async setFeePeriodStatusForUser(
+    actor: SessionUser,
+    input: SetFeePeriodStatusInput
+  ): Promise<FeePeriodRecord> {
+    const client = await this.getClient();
+    const resolved = getFeePeriodByKey(input.periodCode);
+    const existingPeriodRow = await this.fetchSingleByEq(
+      client,
+      "fee_periods",
+      "period_code",
+      resolved.periodCode
+    );
+
+    const snapshot = createEmptySandboxDatabase();
+    if (existingPeriodRow) {
+      snapshot.feePeriods.push(rowToFeePeriod(existingPeriodRow));
+    }
+
+    const prevPeriodById = new Map(
+      snapshot.feePeriods.map((p) => [p.id, JSON.stringify(p)])
+    );
+    const prevAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      setFeePeriodStatusForUser(actor, input)
+    );
 
     const changedPeriods = snapshot.feePeriods.filter(
       (p) =>
@@ -104,49 +393,15 @@ export class SupabaseFeeRepository implements FeeRepository {
     return result;
   }
 
-  async getFeePeriodOverviewForUser(
-    actor: SessionUser,
-    filters?: FeePeriodQueryFilters
-  ): Promise<FeePeriodOverview> {
-    const client = await this.getClient();
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      privateDetails: true,
-      fees: true,
-    });
-    return runWithDbSnapshot(snapshot, () =>
-      getFeePeriodOverviewForUser(actor, filters)
-    );
-  }
-
-  async signFeeForUser(
-    actor: SessionUser,
-    input: SignFeeInput
-  ): Promise<FeeEntryView> {
-    return this.runMutation(() => signFeeForUser(actor, input));
-  }
-
-  async voidFeeEntryForUser(
-    actor: SessionUser,
-    input: VoidFeeInput
-  ): Promise<FeeEntryView> {
-    return this.runMutation(() => voidFeeEntryForUser(actor, input));
-  }
-
-  async setFeePeriodStatusForUser(
-    actor: SessionUser,
-    input: SetFeePeriodStatusInput
-  ): Promise<FeePeriodRecord> {
-    return this.runMutation(() => setFeePeriodStatusForUser(actor, input));
-  }
-
   async recordFeeExportAudit(
     actor: SessionUser,
     meta: { periodCode: string; teamId?: string | null; rowCount: number }
   ): Promise<void> {
-    await this.runMutation(() => {
+    const client = await this.getClient();
+    const snapshot = createEmptySandboxDatabase();
+    runWithDbSnapshot(snapshot, () => {
       recordFeeExportAudit(actor, meta);
     });
+    await insertRows(client, "audit_logs", snapshot.auditLogs.map(auditLogToRow));
   }
 }

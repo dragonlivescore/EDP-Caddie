@@ -1,0 +1,475 @@
+import fs from "node:fs";
+import path from "node:path";
+import ExcelJS from "exceljs";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  addPenaltySupplementForUser,
+  getAdminDashboardStats,
+  listEmployeesForUser,
+  loadSandboxDb,
+  recordAttendanceMarkForUser,
+  recordPenaltyForUser,
+  resetSandboxDatabase,
+  saveSandboxDb,
+} from "@/lib/data/repository";
+import { buildFeePeriodWorkbook } from "@/lib/excel/fees-excel";
+import { detectFeeAnomalies } from "@/lib/fees/anomalies";
+import { getTodayIsoVietnam } from "@/lib/fees/period";
+import {
+  getFeePeriodOverviewForUser,
+  signFeeForUser,
+  voidFeeEntryForUser,
+} from "@/lib/fees/repository";
+import {
+  SandboxAnnouncementRepository,
+  filterActiveAnnouncements,
+} from "@/lib/announcements/repository";
+import { SupabaseAnnouncementRepository } from "@/lib/announcements/supabase-repository";
+import { canManageAnnouncements } from "@/lib/rbac/permissions";
+import type {
+  SupabaseLikeClient,
+  SupabaseQueryBuilder,
+  SupabaseQueryResult,
+} from "@/lib/supabase/query-client";
+import type { FeeEntryView, SessionUser } from "@/types/domain";
+
+const GOM_USER: SessionUser = {
+  id: "usr-gom",
+  email: "gom@edpcaddie.vn",
+  fullName: "Trần Thị Miên (GOM)",
+  roles: ["gom"],
+  primaryRole: "gom",
+  scopedTeamIds: [],
+  employeeId: "emp-gom-1",
+  mode: "sandbox",
+};
+
+const MASTER_USER: SessionUser = {
+  id: "usr-master",
+  email: "master@edpcaddie.vn",
+  fullName: "Nguyễn Hoài Nam (Caddie Master)",
+  roles: ["caddy_master"],
+  primaryRole: "caddy_master",
+  scopedTeamIds: [],
+  employeeId: "emp-master-1",
+  mode: "sandbox",
+};
+
+const SUPERVISOR_T1: SessionUser = {
+  id: "usr-sup-1",
+  email: "totruong1@edpcaddie.vn",
+  fullName: "Tổ trưởng 1",
+  roles: ["caddy_supervisor"],
+  primaryRole: "caddy_supervisor",
+  scopedTeamIds: [],
+  employeeId: "emp-sup-1",
+  mode: "sandbox",
+};
+
+function makeEntry(overrides: Partial<FeeEntryView>): FeeEntryView {
+  return {
+    id: overrides.id ?? "ent-1",
+    employeeId: overrides.employeeId ?? "emp-1",
+    cdCodeSnapshot: overrides.cdCodeSnapshot ?? "01",
+    feeDate: overrides.feeDate ?? "2026-12-20",
+    feeCategory: overrides.feeCategory ?? "daily",
+    holes: overrides.holes ?? 18,
+    feeValue: overrides.feeValue ?? 1,
+    note: overrides.note ?? null,
+    recordedBy: overrides.recordedBy ?? "usr-1",
+    recordedByName: overrides.recordedByName ?? "CD 01",
+    recordedByRole: overrides.recordedByRole ?? "caddy_employee",
+    isVoided: overrides.isVoided ?? false,
+    voidReason: overrides.voidReason ?? null,
+    voidedBy: overrides.voidedBy ?? null,
+    voidedAt: overrides.voidedAt ?? null,
+    clientRequestId: overrides.clientRequestId ?? null,
+    createdAt: overrides.createdAt ?? "2026-12-20T08:00:00.000Z",
+    updatedAt: overrides.updatedAt ?? "2026-12-20T08:00:00.000Z",
+    employeeCode: overrides.employeeCode ?? "CD001",
+    employeeName: overrides.employeeName ?? "Nguyễn Văn A",
+    employeeCdCode: overrides.employeeCdCode ?? "01",
+    teamCode: overrides.teamCode ?? "T1",
+    teamName: overrides.teamName ?? "Tổ 1",
+    canVoid: overrides.canVoid ?? false,
+  };
+}
+
+function createMissingTableSupabaseClient(errorCode: "42P01" | "PGRST205"): SupabaseLikeClient {
+  const err = {
+    code: errorCode,
+    message:
+      errorCode === "PGRST205"
+        ? "Could not find the table 'public.announcements' in the schema cache"
+        : 'relation "public.announcements" does not exist',
+  };
+  const makeBuilder = (): SupabaseQueryBuilder<Record<string, unknown>> => {
+    const b: SupabaseQueryBuilder<Record<string, unknown>> = {
+      select: () => b,
+      insert: () => b,
+      update: () => b,
+      upsert: () => b,
+      delete: () => b,
+      eq: () => b,
+      neq: () => b,
+      in: () => b,
+      is: () => b,
+      gte: () => b,
+      lte: () => b,
+      order: () => b,
+      limit: () => b,
+      single: () => Promise.resolve({ data: null, error: err }),
+      maybeSingle: () => Promise.resolve({ data: null, error: err }),
+      then<TResult1 = SupabaseQueryResult<Record<string, unknown>[]>, TResult2 = never>(
+        onfulfilled?:
+          | ((value: SupabaseQueryResult<Record<string, unknown>[]>) => TResult1 | PromiseLike<TResult1>)
+          | null,
+        onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+      ) {
+        return Promise.resolve({ data: null, error: err }).then(onfulfilled, onrejected);
+      },
+    };
+    return b;
+  };
+  return {
+    from: () => makeBuilder(),
+  };
+}
+
+describe("Phase 13 — Đợt 3: Excel CA LV, Anomaly Detection, System Alerts, Dashboard Đổi CD & Bảng tin", () => {
+  beforeEach(() => {
+    resetSandboxDatabase(GOM_USER);
+  });
+
+  it("computes Excel CA LV with COUNT formula deduplicating multiple shifts on the same day", async () => {
+    const cd = listEmployeesForUser(GOM_USER).find((e) => Boolean(e.cdCode))!;
+    // 2 lượt cùng ngày 2026-12-10 + 1 lượt ngày 2026-12-11 => CA LV = 2
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-10",
+      feeCategory: "daily",
+      holes: 18,
+    });
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-10",
+      feeCategory: "night",
+      holes: 9,
+    });
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-11",
+      feeCategory: "booking",
+      holes: 18,
+    });
+
+    const overview = getFeePeriodOverviewForUser(GOM_USER, {
+      periodCode: "2026-12",
+    });
+    const buffer = await buildFeePeriodWorkbook(overview);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+
+    const dailySheet = wb.getWorksheet("FEE HÀNG NGÀY")!;
+    const bookingSheet = wb.getWorksheet("FEE BOOKING")!;
+    const nightSheet = wb.getWorksheet("FEE ĐÈN ĐÊM")!;
+    const rowIdx =
+      overview.byCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
+    const lastDataRow = overview.byCaddie.length + 2;
+    const footerRowNum = lastDataRow + 2;
+
+    expect(dailySheet.getRow(rowIdx).getCell(39).value).toMatchObject({
+      formula: `COUNT(H${rowIdx}:AK${rowIdx})`,
+      result: 2,
+    });
+    expect(bookingSheet.getRow(rowIdx).getCell(39).value).toMatchObject({
+      formula: `COUNT(H${rowIdx}:AK${rowIdx})`,
+      result: 1,
+    });
+    expect(nightSheet.getRow(rowIdx).getCell(39).value).toMatchObject({
+      formula: `COUNT(H${rowIdx}:AK${rowIdx})`,
+      result: 1,
+    });
+    expect(dailySheet.getRow(footerRowNum).getCell(39).value).toMatchObject({
+      formula: `SUBTOTAL(9,AM3:AM${lastDataRow})`,
+      result: 2,
+    });
+  });
+
+  it("detects duplicate_suspected (<=10m same holes) and excess_holes (>36h/day) while ignoring voided entries", () => {
+    const entries: FeeEntryView[] = [
+      // Suspected duplicate (5 min apart, same holes=18)
+      makeEntry({
+        id: "dup-1",
+        employeeId: "e-dup",
+        feeDate: "2026-12-20",
+        holes: 18,
+        createdAt: "2026-12-20T08:00:00.000Z",
+      }),
+      makeEntry({
+        id: "dup-2",
+        employeeId: "e-dup",
+        feeDate: "2026-12-20",
+        holes: 18,
+        createdAt: "2026-12-20T08:05:00.000Z",
+      }),
+      // Safe: >10 min apart
+      makeEntry({
+        id: "ok-1",
+        employeeId: "e-ok",
+        feeDate: "2026-12-20",
+        holes: 18,
+        createdAt: "2026-12-20T07:00:00.000Z",
+      }),
+      makeEntry({
+        id: "ok-2",
+        employeeId: "e-ok",
+        feeDate: "2026-12-20",
+        holes: 18,
+        createdAt: "2026-12-20T12:00:00.000Z",
+      }),
+      // Safe: different holes within 10 min
+      makeEntry({
+        id: "diff-1",
+        employeeId: "e-diff",
+        feeDate: "2026-12-20",
+        holes: 18,
+        createdAt: "2026-12-20T09:00:00.000Z",
+      }),
+      makeEntry({
+        id: "diff-2",
+        employeeId: "e-diff",
+        feeDate: "2026-12-20",
+        holes: 9,
+        createdAt: "2026-12-20T09:02:00.000Z",
+      }),
+      // Excess holes (>36h/day: 27 + 18 = 45)
+      makeEntry({
+        id: "ex-1",
+        employeeId: "e-ex",
+        feeDate: "2026-12-20",
+        holes: 27,
+        createdAt: "2026-12-20T06:00:00.000Z",
+      }),
+      makeEntry({
+        id: "ex-2",
+        employeeId: "e-ex",
+        feeDate: "2026-12-20",
+        holes: 18,
+        createdAt: "2026-12-20T15:00:00.000Z",
+      }),
+      // Voided entry must be ignored
+      makeEntry({
+        id: "void-1",
+        employeeId: "e-diff",
+        feeDate: "2026-12-20",
+        holes: 36,
+        isVoided: true,
+        createdAt: "2026-12-20T09:01:00.000Z",
+      }),
+    ];
+
+    const report = detectFeeAnomalies(entries);
+    expect(report.duplicateCount).toBe(2);
+    expect(report.excessHolesDaysCount).toBe(1);
+    expect(report.byEntryId["dup-1"]?.reasons).toContain("duplicate_suspected");
+    expect(report.byEntryId["dup-2"]?.reasons).toContain("duplicate_suspected");
+    expect(report.byEntryId["dup-1"]?.duplicateDiffMinutes).toBe(5);
+    expect(report.byEntryId["ex-1"]?.reasons).toContain("excess_holes");
+    expect(report.byEntryId["ex-1"]?.dailyTotalHoles).toBe(45);
+    expect(report.byEntryId["ok-1"]).toBeUndefined();
+    expect(report.byEntryId["diff-1"]).toBeUndefined();
+    expect(report.byEntryId["void-1"]).toBeUndefined();
+  });
+
+  it("sends automated system_alert notifications for proxy-sign, void, penalty, and supplement — never self-alerts", () => {
+    const db = loadSandboxDb();
+    const cd = db.employees.find((e) => Boolean(e.cdCode) && Boolean(e.userId))!;
+    const cdUser: SessionUser = {
+      id: cd.userId!,
+      email: "cd@edpcaddie.vn",
+      fullName: cd.fullName,
+      roles: ["caddy_employee"],
+      primaryRole: "caddy_employee",
+      scopedTeamIds: [],
+      employeeId: cd.id,
+      cdCode: cd.cdCode,
+      mode: "sandbox",
+    };
+    const today = getTodayIsoVietnam();
+    const initialNotifCount = db.notifications.length;
+
+    // 1) Self-sign -> NO notification
+    const selfEntry = signFeeForUser(cdUser, {
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
+    expect(loadSandboxDb().notifications.length).toBe(initialNotifCount);
+
+    // 2) Self-void -> NO notification
+    voidFeeEntryForUser(cdUser, {
+      entryId: selfEntry.id,
+      reason: "Bấm nhầm số hố",
+    });
+    expect(loadSandboxDb().notifications.length).toBe(initialNotifCount);
+
+    // 3) Proxy-sign -> info system_alert
+    const proxyEntry = signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: today,
+      feeCategory: "booking",
+      holes: 18,
+    });
+    let notifs = loadSandboxDb().notifications.filter(
+      (n) => n.userId === cd.userId && n.type === "system_alert"
+    );
+    expect(notifs.some((n) => n.dedupeKey === `fee-proxy-sign:${proxyEntry.id}` && n.severity === "info")).toBe(true);
+
+    // 4) Manager void -> warning system_alert
+    voidFeeEntryForUser(MASTER_USER, {
+      entryId: proxyEntry.id,
+      reason: "Nhập nhầm ngày phục vụ",
+    });
+    notifs = loadSandboxDb().notifications.filter(
+      (n) => n.userId === cd.userId && n.type === "system_alert"
+    );
+    expect(notifs.some((n) => n.dedupeKey === `fee-void:${proxyEntry.id}` && n.severity === "warning")).toBe(true);
+
+    // 5) New penalty -> urgent system_alert
+    const pen = recordPenaltyForUser(MASTER_USER, {
+      employeeId: cd.id,
+      incidentDate: today,
+      violationContent: "Đi muộn ca làm việc",
+      penaltyMode: "days",
+      penaltyDays: 1,
+    });
+    notifs = loadSandboxDb().notifications.filter(
+      (n) => n.userId === cd.userId && n.type === "system_alert"
+    );
+    expect(notifs.some((n) => n.dedupeKey === `penalty-new:${pen.id}` && n.severity === "urgent" && n.linkUrl === "/my-profile?tab=ops")).toBe(true);
+
+    // 6) Penalty supplement -> warning system_alert
+    const updatedPen = addPenaltySupplementForUser(MASTER_USER, pen.id, {
+      supplementMode: "days",
+      additionalPenaltyDays: 1,
+      reason: "Tái phạm trong tuần, tăng thêm 1 ngày phạt",
+    });
+    const suppId = updatedPen.supplements[0]?.id;
+    notifs = loadSandboxDb().notifications.filter(
+      (n) => n.userId === cd.userId && n.type === "system_alert"
+    );
+    expect(notifs.some((n) => n.dedupeKey === `penalty-supp:${suppId}` && n.severity === "warning")).toBe(true);
+  });
+
+  it("exposes todayCaddieChanges and per-team caddie change counts in AdminDashboardStats", () => {
+    const db = loadSandboxDb();
+    const cdT1 = db.employees.find((e) => Boolean(e.cdCode) && e.teamId === db.teams.find((t) => t.code === "T1")?.id)!;
+    const today = getTodayIsoVietnam();
+    recordAttendanceMarkForUser(GOM_USER, {
+      employeeId: cdT1.id,
+      markType: "caddie_change_guest",
+      markDate: today,
+      note: "Khách yêu cầu đổi CD giữa hố 9",
+    });
+
+    const stats = getAdminDashboardStats(GOM_USER);
+    expect(stats.opsCurrentMonth.todayCaddieChanges).toBeGreaterThanOrEqual(1);
+    const t1 = stats.byTeam.find((t) => t.code === "T1")!;
+    expect(t1.caddieChangeCount).toBeGreaterThanOrEqual(1);
+    expect(t1.guestRequestedChangeCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("enforces bulletin board RBAC, active filtering, missing-table fallback, and SQL migration 0023", async () => {
+    expect(canManageAnnouncements(GOM_USER)).toBe(true);
+    expect(canManageAnnouncements(MASTER_USER)).toBe(true);
+    expect(canManageAnnouncements(SUPERVISOR_T1)).toBe(false);
+
+    const repo = new SandboxAnnouncementRepository();
+    await expect(
+      repo.createAnnouncementForUser(SUPERVISOR_T1, {
+        title: "Không có quyền",
+        content: "Thử đăng tin bằng tài khoản tổ trưởng",
+      })
+    ).rejects.toThrow(/FORBIDDEN/);
+
+    const activePost = await repo.createAnnouncementForUser(GOM_USER, {
+      title: "Lịch giải đấu thứ Bảy",
+      content: "Toàn bộ CD có mặt trước 05:30.",
+      priority: "important",
+      isPinned: true,
+      expiresAt: "2099-12-31T23:59:59.000Z",
+    });
+    const expiredPost = await repo.createAnnouncementForUser(MASTER_USER, {
+      title: "Tin đã hết hạn",
+      content: "Thông báo cũ không nên hiển thị.",
+      priority: "normal",
+      isPinned: true,
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const unpinnedPost = await repo.createAnnouncementForUser(MASTER_USER, {
+      title: "Tin nháp bỏ ghim",
+      content: "Chưa ghim lên bảng tin CD.",
+      priority: "normal",
+      isPinned: false,
+    });
+
+    const filtered = filterActiveAnnouncements(
+      [activePost, expiredPost, unpinnedPost],
+      "2026-12-24T00:00:00.000Z"
+    );
+    expect(filtered.map((x) => x.id)).toEqual([activePost.id]);
+
+    const activeFromRepo = await repo.listActiveAnnouncements(
+      "2026-12-24T00:00:00.000Z"
+    );
+    expect(activeFromRepo.some((x) => x.id === activePost.id)).toBe(true);
+    expect(activeFromRepo.some((x) => x.id === expiredPost.id)).toBe(false);
+    expect(activeFromRepo.some((x) => x.id === unpinnedPost.id)).toBe(false);
+
+    // Graceful missing-table fallback in Supabase mode (42P01 and PGRST205)
+    const sb42 = new SupabaseAnnouncementRepository(async () =>
+      createMissingTableSupabaseClient("42P01")
+    );
+    const sbPgrst = new SupabaseAnnouncementRepository(async () =>
+      createMissingTableSupabaseClient("PGRST205")
+    );
+    expect(await sb42.listActiveAnnouncements()).toEqual([]);
+    expect(await sb42.listAllAnnouncementsForAdmin(GOM_USER)).toEqual([]);
+    expect(await sbPgrst.listActiveAnnouncements()).toEqual([]);
+    await expect(
+      sbPgrst.createAnnouncementForUser(GOM_USER, {
+        title: "Test missing table",
+        content: "Nội dung kiểm tra lỗi thiếu migration",
+      })
+    ).rejects.toThrow(/0023_announcements_bulletin\.sql/);
+
+    // Verify SQL migration file exists and sets RLS + trigger
+    const sqlPath = path.join(
+      process.cwd(),
+      "supabase",
+      "migrations",
+      "0023_announcements_bulletin.sql"
+    );
+    const sql = fs.readFileSync(sqlPath, "utf8");
+    expect(sql).toContain("create table if not exists public.announcements");
+    expect(sql).toContain("enable row level security");
+    expect(sql).toContain("force row level security");
+    expect(sql).toContain("app.has_any_role");
+    expect(sql).not.toContain("public.has_any_role");
+    expect(sql).toContain("new.created_by_name := old.created_by_name");
+    expect(sql).toContain("expires_at is null or expires_at >= now()");
+    expect(sql).toContain("announcements_select_visible");
+    expect(sql).toContain("announcements_insert_admin");
+    expect(sql).toContain("announcements_update_admin");
+    expect(sql).toContain("announcements_delete_admin");
+    expect(sql).toContain("security invoker");
+    expect(sql).toContain("set search_path = public");
+
+    // Ensure old sandbox snapshots without announcements array don't crash
+    const db = loadSandboxDb() as unknown as Record<string, unknown>;
+    delete db.announcements;
+    saveSandboxDb(db as unknown as ReturnType<typeof loadSandboxDb>);
+    expect(await repo.listActiveAnnouncements()).toEqual([]);
+  });
+});

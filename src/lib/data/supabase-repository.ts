@@ -436,6 +436,7 @@ export class SupabaseDataRepository implements DataRepository {
     });
     const beforePenaltyIds = new Set(snapshot.penaltyRecords.map((p) => p.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const beforeNotifIds = new Set(snapshot.notifications.map((n) => n.id));
 
     const view = runWithDbSnapshot(snapshot, () =>
       recordPenaltyForUser(user, input)
@@ -447,6 +448,9 @@ export class SupabaseDataRepository implements DataRepository {
     const newAudits = snapshot.auditLogs.filter(
       (a) => !beforeAuditIds.has(a.id)
     );
+    const newNotifs = snapshot.notifications.filter(
+      (n) => !beforeNotifIds.has(n.id)
+    );
 
     if (newPenalties.length > 0) {
       await insertRows(
@@ -457,6 +461,17 @@ export class SupabaseDataRepository implements DataRepository {
     }
     if (newAudits.length > 0) {
       await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    }
+    if (newNotifs.length > 0) {
+      try {
+        await insertRows(
+          client,
+          "notifications",
+          newNotifs.map(notificationToRow)
+        );
+      } catch (err) {
+        console.warn("[notifications] penalty-new insert skipped:", err);
+      }
     }
     return view;
   }
@@ -518,6 +533,7 @@ export class SupabaseDataRepository implements DataRepository {
       (targetBefore?.supplements ?? []).map((s) => s.id)
     );
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const beforeNotifIds = new Set(snapshot.notifications.map((n) => n.id));
 
     const view = runWithDbSnapshot(snapshot, () =>
       addPenaltySupplementForUser(user, penaltyId, input)
@@ -530,6 +546,9 @@ export class SupabaseDataRepository implements DataRepository {
     const newAudits = snapshot.auditLogs.filter(
       (a) => !beforeAuditIds.has(a.id)
     );
+    const newNotifs = snapshot.notifications.filter(
+      (n) => !beforeNotifIds.has(n.id)
+    );
 
     await insertRows(
       client,
@@ -537,6 +556,17 @@ export class SupabaseDataRepository implements DataRepository {
       newSups.map(penaltySupplementToRow)
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    if (newNotifs.length > 0) {
+      try {
+        await insertRows(
+          client,
+          "notifications",
+          newNotifs.map(notificationToRow)
+        );
+      } catch (err) {
+        console.warn("[notifications] penalty-supp insert skipped:", err);
+      }
+    }
     return view;
   }
 

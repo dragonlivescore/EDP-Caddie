@@ -1,5 +1,5 @@
 export const LOGIN_PAIR_MAX_FAILURES = 5;
-export const LOGIN_IP_MAX_FAILURES = 10;
+export const LOGIN_IP_MAX_FAILURES = 100;
 export const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const MAX_RATE_LIMIT_BUCKETS = 5000;
 
@@ -127,10 +127,22 @@ export function recordLoginFailure(params: {
 export function clearLoginFailureOnSuccess(params: {
   clientIp: string;
   identifier: string;
+  now?: number;
 }): void {
+  const now = params.now ?? Date.now();
   const buckets = getBuckets();
-  const { pairKey } = getKeys(params.clientIp, params.identifier);
+  const { pairKey, ipKey } = getKeys(params.clientIp, params.identifier);
+  const hadPairFailure = Boolean(getActiveBucket(buckets, pairKey, now));
   buckets.delete(pairKey);
+  if (hadPairFailure) {
+    const ipBucket = getActiveBucket(buckets, ipKey, now);
+    if (ipBucket) {
+      ipBucket.count -= 1;
+      if (ipBucket.count <= 0) {
+        buckets.delete(ipKey);
+      }
+    }
+  }
 }
 
 export function resetAllLoginRateLimits(): void {

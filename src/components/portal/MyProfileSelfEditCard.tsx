@@ -187,7 +187,7 @@ export function MyProfileSelfEditCard({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="09xxxxxxxx"
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div>
@@ -199,7 +199,7 @@ export function MyProfileSelfEditCard({
                 value={personalEmail}
                 onChange={(e) => setPersonalEmail(e.target.value)}
                 placeholder="ten@example.com"
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div className="sm:col-span-2">
@@ -210,7 +210,7 @@ export function MyProfileSelfEditCard({
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Số nhà, đường, phường/xã, tỉnh/thành..."
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div>
@@ -221,7 +221,7 @@ export function MyProfileSelfEditCard({
                 value={emergencyContactName}
                 onChange={(e) => setEmergencyContactName(e.target.value)}
                 placeholder="Họ tên người thân"
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div>
@@ -232,7 +232,7 @@ export function MyProfileSelfEditCard({
                 value={emergencyContactPhone}
                 onChange={(e) => setEmergencyContactPhone(e.target.value)}
                 placeholder="09xxxxxxxx"
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div>
@@ -243,7 +243,7 @@ export function MyProfileSelfEditCard({
                 value={educationLevel}
                 onChange={(e) => setEducationLevel(e.target.value)}
                 placeholder="VD: Cao đẳng, Đại học..."
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div>
@@ -254,7 +254,7 @@ export function MyProfileSelfEditCard({
                 value={personalityInput}
                 onChange={(e) => setPersonalityInput(e.target.value)}
                 placeholder="Chu đáo, Nhanh nhẹn, Tiếng Anh giao tiếp..."
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
             <div className="sm:col-span-2">
@@ -265,7 +265,7 @@ export function MyProfileSelfEditCard({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="VD: Mới đổi số điện thoại chính..."
-                className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
+                className="w-full px-3 py-2.5 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
               />
             </div>
           </div>

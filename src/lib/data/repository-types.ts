@@ -107,6 +107,9 @@ export interface AdminDashboardStats {
     totalPenaltyDays: number;
     leaveCount: number;
     shiftSwapCount: number;
+    caddieChangeCount: number;
+    guestRequestedChangeCount: number;
+    selfRequestedChangeCount: number;
   }>;
   byGrade: Array<{
     grade: CaddieGrade;
@@ -118,6 +121,7 @@ export interface AdminDashboardStats {
     todayPenalties: number;
     todayLeaves: number;
     todaySwaps: number;
+    todayCaddieChanges: number;
   };
   opsMonthlyTrend: OpsStatisticsResult["monthlyTrend"];
   pendingPenaltySupplementsCount: number;
