@@ -102,6 +102,9 @@ export function FeeTrackerClient({
 }: Props) {
   const [overview, setOverview] = useState<FeePeriodOverview>(initialOverview);
   const [periodCode, setPeriodCode] = useState<string>(initialOverview.periodCode);
+  const [logCategoryFilter, setLogCategoryFilter] = useState<
+    "all" | "booking" | "night"
+  >("all");
   const [isBookingChecked, setIsBookingChecked] = useState<boolean>(false);
   const [isNightChecked, setIsNightChecked] = useState<boolean>(false);
   const activeCategory: FeeCategory =
@@ -115,7 +118,6 @@ export function FeeTrackerClient({
   const [subView, setSubView] = useState<"entries" | "summary">("entries");
   const [filterTeamId, setFilterTeamId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [showAllCategoriesInLog, setShowAllCategoriesInLog] = useState(false);
   const [showVoided, setShowVoided] = useState(true);
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("");
   const [onlyAnomalies, setOnlyAnomalies] = useState<boolean>(false);
@@ -277,35 +279,36 @@ export function FeeTrackerClient({
       .slice(0, 6);
   }, [canSignAny, caddies, cdInput, matchedCaddie]);
 
-  const activeCategoryStats = useMemo(() => {
+  const activeFilterStats = useMemo(() => {
     const activeEntries = overview.entries.filter((e) => {
       if (e.isVoided) return false;
-      if (activeCategory === "daily") return true;
-      if (activeCategory === "booking") return isBookingFeeCategory(e.feeCategory);
-      if (activeCategory === "night") return isNightFeeCategory(e.feeCategory);
-      return e.feeCategory === "booking_night";
+      if (logCategoryFilter === "all") return true;
+      if (logCategoryFilter === "booking") {
+        return isBookingFeeCategory(e.feeCategory);
+      }
+      return isNightFeeCategory(e.feeCategory);
     });
     const holes = activeEntries.reduce((acc, e) => acc + e.holes, 0);
     const fee =
-      activeCategory === "daily"
+      logCategoryFilter === "all"
         ? overview.totals.dailyFee
-        : activeCategory === "booking"
+        : logCategoryFilter === "booking"
           ? overview.totals.bookingFee
-          : activeCategory === "night"
-            ? overview.totals.nightFee
-            : Math.round(
-                activeEntries.reduce((acc, e) => acc + e.feeValue, 0) * 100
-              ) / 100;
+          : overview.totals.nightFee;
     const count =
-      activeCategory === "daily"
+      logCategoryFilter === "all"
         ? overview.totals.dailyEntries
-        : activeCategory === "booking"
+        : logCategoryFilter === "booking"
           ? overview.totals.bookingEntries
-          : activeCategory === "night"
-            ? overview.totals.nightEntries
-            : activeEntries.length;
-    return { count, holes, fee };
-  }, [activeCategory, overview]);
+          : overview.totals.nightEntries;
+    const label =
+      logCategoryFilter === "all"
+        ? "Tổng ngày"
+        : logCategoryFilter === "booking"
+          ? "Đánh dấu Booking"
+          : "Đánh dấu Đèn đêm";
+    return { count, holes, fee, label };
+  }, [logCategoryFilter, overview]);
 
   const anomalyReport = useMemo(
     () => detectFeeAnomalies(overview.entries),
@@ -339,22 +342,17 @@ export function FeeTrackerClient({
       if (onlyAnomalies && !anomalyReport.byEntryId[e.id]) return false;
       if (!showVoided && e.isVoided) return false;
       if (selectedDateFilter && e.feeDate !== selectedDateFilter) return false;
-      if (!showAllCategoriesInLog && activeCategory !== "daily") {
-        if (
-          activeCategory === "booking" &&
-          !isBookingFeeCategory(e.feeCategory)
-        ) {
-          return false;
-        }
-        if (activeCategory === "night" && !isNightFeeCategory(e.feeCategory)) {
-          return false;
-        }
-        if (
-          activeCategory === "booking_night" &&
-          e.feeCategory !== "booking_night"
-        ) {
-          return false;
-        }
+      if (
+        logCategoryFilter === "booking" &&
+        !isBookingFeeCategory(e.feeCategory)
+      ) {
+        return false;
+      }
+      if (
+        logCategoryFilter === "night" &&
+        !isNightFeeCategory(e.feeCategory)
+      ) {
+        return false;
       }
       if (!q) return true;
       if (qCd && e.employeeCdCode === qCd) return true;
@@ -367,13 +365,12 @@ export function FeeTrackerClient({
       );
     });
   }, [
-    activeCategory,
     anomalyReport.byEntryId,
+    logCategoryFilter,
     onlyAnomalies,
     overview.entries,
     searchQuery,
     selectedDateFilter,
-    showAllCategoriesInLog,
     showVoided,
   ]);
 
@@ -454,8 +451,8 @@ export function FeeTrackerClient({
 
     const signedCategoryDesc =
       activeCategory === "daily"
-        ? "FEE HÀNG NGÀY"
-        : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[activeCategory].label}`;
+        ? "Fee thường"
+        : `1 lượt fee (Đánh dấu: ${FEE_CATEGORY_META[activeCategory].shortLabel})`;
 
     // Single caddie self-sign fallback or online/offline batch sign
     const isOffline =
@@ -575,6 +572,8 @@ export function FeeTrackerClient({
       }
       if (failedCaddies.length === 0) {
         setNote("");
+        setIsBookingChecked(false);
+        setIsNightChecked(false);
       }
 
       if (successCount > 0) {
@@ -845,39 +844,36 @@ export function FeeTrackerClient({
           </div>
         )}
 
-        {/* Fee hàng ngày mặc định (Tổng trong ngày) + 2 dấu tích lớn Booking & Đèn đêm */}
+        {/* Tổng hợp kỳ: Tổng Fee hàng ngày + Trong đó Booking / Đèn đêm (chọn để lọc bảng) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {/* Mặc định: Fee hàng ngày (Tổng fee trong ngày) */}
+          {/* Tổng Fee hàng ngày (tất cả lượt) */}
           <button
             type="button"
-            onClick={() => {
-              setIsBookingChecked(false);
-              setIsNightChecked(false);
-            }}
-            className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center justify-between gap-3 ${
-              activeCategory === "daily"
+            onClick={() => setLogCategoryFilter("all")}
+            className={`min-h-[72px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center justify-between gap-3 cursor-pointer ${
+              logCategoryFilter === "all"
                 ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
-                : "bg-[#edf8f2] text-[#15342d] border-[#08634e]/40 hover:border-[#08634e]"
+                : "bg-[#edf8f2] text-[#15342d] border-[#08634e]/30 hover:border-[#08634e]"
             }`}
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-sm font-extrabold leading-tight">
-                  Fee hàng ngày
+                  Tổng Fee hàng ngày
                 </p>
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    activeCategory === "daily"
+                    logCategoryFilter === "all"
                       ? "bg-white/20 text-[#f6e2b3]"
                       : "bg-[#08634e]/10 text-[#08634e]"
                   }`}
                 >
-                  Mặc định · Tổng ngày
+                  Tất cả lượt
                 </span>
               </div>
               <p
                 className={`text-xs font-mono mt-1.5 ${
-                  activeCategory === "daily"
+                  logCategoryFilter === "all"
                     ? "text-[#e7cf96] font-bold"
                     : "text-[#31594c] font-semibold"
                 }`}
@@ -886,54 +882,36 @@ export function FeeTrackerClient({
                 {overview.totals.dailyEntries} lượt
               </p>
             </div>
-            <span
-              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                activeCategory === "daily"
-                  ? "bg-white/20 text-white"
-                  : "bg-[#08634e] text-white"
-              }`}
-              aria-hidden="true"
-            >
-              <Check className="w-4 h-4 stroke-[3]" />
-            </span>
           </button>
 
-          {/* Dấu tích lớn 1: Fee Booking (có thể tích đồng thời với Đèn đêm) */}
+          {/* Trong đó: Đánh dấu Booking */}
           <button
             type="button"
-            role="checkbox"
-            aria-checked={isBookingChecked}
-            onClick={() => setIsBookingChecked((prev) => !prev)}
-            className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center gap-3.5 cursor-pointer ${
-              isBookingChecked
+            onClick={() =>
+              setLogCategoryFilter((prev) =>
+                prev === "booking" ? "all" : "booking"
+              )
+            }
+            className={`min-h-[72px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center justify-between gap-3 cursor-pointer ${
+              logCategoryFilter === "booking"
                 ? "bg-[#eef2ff] text-[#1e1b4b] border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs"
                 : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-indigo-400 hover:bg-[#f6f8ff]"
             }`}
           >
-            <span
-              className={`w-8 h-8 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
-                isBookingChecked
-                  ? "bg-indigo-600 border-indigo-600 text-white shadow-xs"
-                  : "bg-white border-indigo-300 text-transparent"
-              }`}
-              aria-hidden="true"
-            >
-              <Check className="w-5 h-5 stroke-[3]" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm sm:text-base font-extrabold leading-tight">
-                  Fee Booking
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-sm font-extrabold leading-tight">
+                  Trong đó: Booking
                 </p>
-                {isBookingChecked && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white shrink-0">
-                    Đang tích chọn
+                {logCategoryFilter === "booking" && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                    Đang lọc
                   </span>
                 )}
               </div>
               <p
-                className={`text-xs font-mono mt-1 ${
-                  isBookingChecked
+                className={`text-xs font-mono mt-1.5 ${
+                  logCategoryFilter === "booking"
                     ? "text-indigo-800 font-bold"
                     : "text-[#536d64]"
                 }`}
@@ -944,42 +922,34 @@ export function FeeTrackerClient({
             </div>
           </button>
 
-          {/* Dấu tích lớn 2: Fee Đèn đêm (có thể tích đồng thời với Booking) */}
+          {/* Trong đó: Đánh dấu Đèn đêm */}
           <button
             type="button"
-            role="checkbox"
-            aria-checked={isNightChecked}
-            onClick={() => setIsNightChecked((prev) => !prev)}
-            className={`min-h-[76px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center gap-3.5 cursor-pointer ${
-              isNightChecked
+            onClick={() =>
+              setLogCategoryFilter((prev) =>
+                prev === "night" ? "all" : "night"
+              )
+            }
+            className={`min-h-[72px] rounded-2xl border-2 px-4 py-3 text-left transition flex items-center justify-between gap-3 cursor-pointer ${
+              logCategoryFilter === "night"
                 ? "bg-[#fff8e6] text-[#78350f] border-amber-500 ring-2 ring-amber-500/25 shadow-xs"
                 : "bg-white text-[#15342d] border-[#cfe5d8] hover:border-amber-400 hover:bg-[#fffcf2]"
             }`}
           >
-            <span
-              className={`w-8 h-8 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
-                isNightChecked
-                  ? "bg-amber-600 border-amber-600 text-white shadow-xs"
-                  : "bg-white border-amber-400 text-transparent"
-              }`}
-              aria-hidden="true"
-            >
-              <Check className="w-5 h-5 stroke-[3]" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm sm:text-base font-extrabold leading-tight">
-                  Fee Đèn đêm
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-sm font-extrabold leading-tight">
+                  Trong đó: Đèn đêm
                 </p>
-                {isNightChecked && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-600 text-white shrink-0">
-                    Đang tích chọn
+                {logCategoryFilter === "night" && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-600 text-white">
+                    Đang lọc
                   </span>
                 )}
               </div>
               <p
-                className={`text-xs font-mono mt-1 ${
-                  isNightChecked
+                className={`text-xs font-mono mt-1.5 ${
+                  logCategoryFilter === "night"
                     ? "text-amber-900 font-bold"
                     : "text-[#536d64]"
                 }`}
@@ -996,10 +966,10 @@ export function FeeTrackerClient({
       <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
         <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
           <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
-            Lượt ký ({FEE_CATEGORY_META[activeCategory].shortLabel})
+            Lượt ký ({activeFilterStats.label})
           </p>
           <p className="text-xl sm:text-3xl font-bold font-mono text-[#15342d] mt-1">
-            {activeCategoryStats.count}
+            {activeFilterStats.count}
           </p>
           <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
             Toàn kỳ: {overview.totals.entryCount} lượt
@@ -1011,7 +981,7 @@ export function FeeTrackerClient({
             Tổng số hố
           </p>
           <p className="text-xl sm:text-3xl font-bold font-mono text-[#08634e] mt-1">
-            {activeCategoryStats.holes}
+            {activeFilterStats.holes}
           </p>
           <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
             Toàn kỳ: {overview.totals.totalHoles} hố
@@ -1023,7 +993,7 @@ export function FeeTrackerClient({
             Tổng hệ số fee
           </p>
           <p className="text-xl sm:text-3xl font-bold font-mono text-[#b45309] mt-1">
-            {formatFeeNumber(activeCategoryStats.fee)}
+            {formatFeeNumber(activeFilterStats.fee)}
           </p>
           <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
             Tổng hàng ngày: {formatFeeNumber(overview.totals.dailyFee)}
@@ -1075,41 +1045,121 @@ export function FeeTrackerClient({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
             <div>
               <h2 className="text-sm sm:text-base font-bold text-[#15342d]">
-                Ký nhanh ·{" "}
-                {activeCategory === "daily"
-                  ? "FEE HÀNG NGÀY"
-                  : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[activeCategory].label}`}
+                Ký nhanh lượt fee
               </h2>
               <p className="text-xs text-[#536d64]">
                 {canSignAny
-                  ? "Mặc định tính vào tổng Fee hàng ngày. Tích chọn Fee Booking hoặc Fee Đèn đêm ở trên nếu áp dụng."
-                  : `Tự ký fee cho bản thân trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất (mặc định tính vào tổng Fee hàng ngày).`}
+                  ? "Mỗi lượt ký luôn tính là 1 fee vào Tổng Fee hàng ngày. Tích chọn Booking và/hoặc Đèn đêm nếu áp dụng (chỉ để đánh dấu phân loại, không cộng thêm fee)."
+                  : `Tự ký fee trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất (mỗi lượt luôn tính là 1 fee vào Tổng Fee hàng ngày).`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.daily}`}
-              >
-                FEE HÀNG NGÀY
-              </span>
-              {isBookingChecked && (
+              {!isBookingChecked && !isNightChecked ? (
                 <span
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.booking}`}
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.daily}`}
                 >
-                  + FEE BOOKING
+                  Fee thường
                 </span>
-              )}
-              {isNightChecked && (
-                <span
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.night}`}
-                >
-                  + FEE ĐÈN ĐÊM
-                </span>
+              ) : (
+                <>
+                  {isBookingChecked && (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.booking}`}
+                    >
+                      Đánh dấu: Booking
+                    </span>
+                  )}
+                  {isNightChecked && (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${CATEGORY_BADGE_CLASS.night}`}
+                    >
+                      Đánh dấu: Đèn đêm
+                    </span>
+                  )}
+                </>
               )}
             </div>
           </div>
 
           <form onSubmit={handleSignSubmit} className="space-y-4">
+            {/* 2 dấu tích lớn ngay trong form ký (có thể tích đồng thời cả hai) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isBookingChecked}
+                onClick={() => setIsBookingChecked((prev) => !prev)}
+                className={`min-h-[64px] rounded-2xl border-2 px-4 py-2.5 text-left transition flex items-center gap-3.5 cursor-pointer ${
+                  isBookingChecked
+                    ? "bg-[#eef2ff] text-[#1e1b4b] border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs"
+                    : "bg-[#f8fbf9] text-[#15342d] border-[#cfe5d8] hover:border-indigo-400 hover:bg-[#f6f8ff]"
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
+                    isBookingChecked
+                      ? "bg-indigo-600 border-indigo-600 text-white shadow-xs"
+                      : "bg-white border-indigo-300 text-transparent"
+                  }`}
+                  aria-hidden="true"
+                >
+                  <Check className="w-4.5 h-4.5 stroke-[3]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-extrabold leading-tight">
+                      Đánh dấu Fee Booking
+                    </p>
+                    {isBookingChecked && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white shrink-0">
+                        Đang chọn
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#536d64] mt-0.5">
+                    Vẫn tính 1 fee trong tổng ngày · xuất thêm vào bảng Booking
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isNightChecked}
+                onClick={() => setIsNightChecked((prev) => !prev)}
+                className={`min-h-[64px] rounded-2xl border-2 px-4 py-2.5 text-left transition flex items-center gap-3.5 cursor-pointer ${
+                  isNightChecked
+                    ? "bg-[#fff8e6] text-[#78350f] border-amber-500 ring-2 ring-amber-500/25 shadow-xs"
+                    : "bg-[#f8fbf9] text-[#15342d] border-[#cfe5d8] hover:border-amber-400 hover:bg-[#fffcf2]"
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
+                    isNightChecked
+                      ? "bg-amber-600 border-amber-600 text-white shadow-xs"
+                      : "bg-white border-amber-400 text-transparent"
+                  }`}
+                  aria-hidden="true"
+                >
+                  <Check className="w-4.5 h-4.5 stroke-[3]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-extrabold leading-tight">
+                      Đánh dấu Fee Đèn đêm
+                    </p>
+                    {isNightChecked && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-600 text-white shrink-0">
+                        Đang chọn
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#536d64] mt-0.5">
+                    Vẫn tính 1 fee trong tổng ngày · xuất thêm vào bảng Đèn đêm
+                  </p>
+                </div>
+              </button>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               {/* Target Caddie input */}
               <div className="md:col-span-6 space-y-1.5 relative">
@@ -1310,7 +1360,7 @@ export function FeeTrackerClient({
                     ? `Ký Fee hàng loạt cho ${resolvedTargetCaddies.length} CD · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
                     : activeCategory === "daily"
                       ? `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
-                      : `Xác nhận ký fee (+ ${FEE_CATEGORY_META[activeCategory].shortLabel}) · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
+                      : `Xác nhận ký fee [${FEE_CATEGORY_META[activeCategory].shortLabel}] · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
               </button>
             </div>
           </form>
@@ -1390,15 +1440,15 @@ export function FeeTrackerClient({
 
             {subView === "entries" && (
               <div className="flex flex-wrap items-center gap-3 text-xs text-[#536d64]">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showAllCategoriesInLog}
-                    onChange={(e) => setShowAllCategoriesInLog(e.target.checked)}
-                    className="rounded border-[#cfe5d8] text-[#08634e]"
-                  />
-                  Hiện cả 3 loại fee
-                </label>
+                {logCategoryFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setLogCategoryFilter("all")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#edf8f2] text-[#08634e] border border-[#bfe3d1] font-semibold cursor-pointer"
+                  >
+                    Đang lọc: {activeFilterStats.label} <X className="w-3 h-3" />
+                  </button>
+                )}
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1569,24 +1619,29 @@ export function FeeTrackerClient({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.daily}`}
-                          >
-                            Hàng ngày
-                          </span>
-                          {isBookingFeeCategory(entry.feeCategory) && (
+                          {entry.feeCategory === "daily" ? (
                             <span
-                              className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.booking}`}
+                              className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.daily}`}
                             >
-                              + Booking
+                              Fee thường
                             </span>
-                          )}
-                          {isNightFeeCategory(entry.feeCategory) && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.night}`}
-                            >
-                              + Đèn đêm
-                            </span>
+                          ) : (
+                            <>
+                              {isBookingFeeCategory(entry.feeCategory) && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.booking}`}
+                                >
+                                  Booking
+                                </span>
+                              )}
+                              {isNightFeeCategory(entry.feeCategory) && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.night}`}
+                                >
+                                  Đèn đêm
+                                </span>
+                              )}
+                            </>
                           )}
                           <span className="text-[#536d64]">
                             Ký bởi: {entry.recordedByName}
@@ -1689,24 +1744,29 @@ export function FeeTrackerClient({
                           </td>
                           <td className="px-3 py-3">
                             <div className="flex flex-wrap items-center gap-1">
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.daily}`}
-                              >
-                                Hàng ngày
-                              </span>
-                              {isBookingFeeCategory(entry.feeCategory) && (
+                              {entry.feeCategory === "daily" ? (
                                 <span
-                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.booking}`}
+                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.daily}`}
                                 >
-                                  + Booking
+                                  Fee thường
                                 </span>
-                              )}
-                              {isNightFeeCategory(entry.feeCategory) && (
-                                <span
-                                  className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.night}`}
-                                >
-                                  + Đèn đêm
-                                </span>
+                              ) : (
+                                <>
+                                  {isBookingFeeCategory(entry.feeCategory) && (
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.booking}`}
+                                    >
+                                      Booking
+                                    </span>
+                                  )}
+                                  {isNightFeeCategory(entry.feeCategory) && (
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-full border font-semibold text-[11px] ${CATEGORY_BADGE_CLASS.night}`}
+                                    >
+                                      Đèn đêm
+                                    </span>
+                                  )}
+                                </>
                               )}
                             </div>
                           </td>

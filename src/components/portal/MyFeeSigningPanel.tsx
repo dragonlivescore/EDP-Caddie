@@ -327,8 +327,8 @@ export function MyFeeSigningPanel({
       setIsNightChecked(false);
       const signedDesc =
         category === "daily"
-          ? "FEE HÀNG NGÀY"
-          : `FEE HÀNG NGÀY + ${FEE_CATEGORY_META[category].label}`;
+          ? "Fee thường"
+          : `1 lượt fee (Đánh dấu: ${FEE_CATEGORY_META[category].shortLabel})`;
       setFeedback({
         type: "success",
         text: `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. Nếu bấm nhầm, bạn có thể tự hủy trong vòng ${SELF_VOID_WINDOW_MINUTES} phút.`,
@@ -522,7 +522,7 @@ export function MyFeeSigningPanel({
       <div className="grid grid-cols-3 gap-2.5">
         <div className="rounded-xl bg-[#fef9c3] border border-amber-300/70 p-3">
           <p className="text-[11px] text-[#854d0e] font-bold">
-            Hàng ngày (Tổng)
+            Tổng Fee hàng ngày
           </p>
           <p className="text-lg font-bold font-mono text-[#854d0e] mt-0.5">
             {formatFeeNumber(mySummary?.dailyTotal ?? 0)}{" "}
@@ -532,13 +532,17 @@ export function MyFeeSigningPanel({
           </p>
         </div>
         <div className="rounded-xl bg-[#f4f6ff] border border-indigo-100 p-3">
-          <p className="text-[11px] text-indigo-800 font-semibold">Booking</p>
+          <p className="text-[11px] text-indigo-800 font-semibold">
+            Trong đó: Booking
+          </p>
           <p className="text-lg font-bold font-mono text-indigo-800 mt-0.5">
             {formatFeeNumber(mySummary?.bookingTotal ?? 0)}
           </p>
         </div>
         <div className="rounded-xl bg-[#fffaf0] border border-amber-200/80 p-3">
-          <p className="text-[11px] text-amber-800 font-semibold">Đèn đêm</p>
+          <p className="text-[11px] text-amber-800 font-semibold">
+            Trong đó: Đèn đêm
+          </p>
           <p className="text-lg font-bold font-mono text-amber-800 mt-0.5">
             {formatFeeNumber(mySummary?.nightTotal ?? 0)}
           </p>
@@ -576,9 +580,10 @@ export function MyFeeSigningPanel({
           {/* Mặc định tính vào Fee hàng ngày + 2 dấu tích lớn Booking & Đèn đêm */}
           <div className="space-y-2">
             <span className="text-xs font-semibold text-[#15342d] block">
-              Mặc định tính vào{" "}
-              <span className="text-[#08634e] font-bold">Fee hàng ngày</span>.
-              Đánh dấu nếu là lượt đặc biệt:
+              Mỗi lượt ký luôn tính là{" "}
+              <span className="text-[#08634e] font-bold">1 fee</span> vào Tổng
+              Fee hàng ngày. Tích chọn bên dưới chỉ để đánh dấu phân loại (không
+              nhân đôi fee):
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -763,8 +768,8 @@ export function MyFeeSigningPanel({
             {submitting
               ? "Đang lưu lượt ký..."
               : category === "daily"
-                ? `Ký Hàng ngày · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`
-                : `Ký Hàng ngày + ${FEE_CATEGORY_META[category].shortLabel} · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`}
+                ? `Ký fee · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`
+                : `Ký fee [${FEE_CATEGORY_META[category].shortLabel}] · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`}
           </button>
 
           <p className="text-[11px] text-[#536d64] flex items-start gap-1.5">
@@ -878,24 +883,29 @@ export function MyFeeSigningPanel({
                       <span className="font-mono font-bold text-[#15342d]">
                         {formatDateVi(entry.feeDate)}
                       </span>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.daily}`}
-                      >
-                        Hàng ngày
-                      </span>
-                      {isBookingFeeCategory(entry.feeCategory) && (
+                      {entry.feeCategory === "daily" ? (
                         <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.booking}`}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.daily}`}
                         >
-                          + Booking
+                          Fee thường
                         </span>
-                      )}
-                      {isNightFeeCategory(entry.feeCategory) && (
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.night}`}
-                        >
-                          + Đèn đêm
-                        </span>
+                      ) : (
+                        <>
+                          {isBookingFeeCategory(entry.feeCategory) && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.booking}`}
+                            >
+                              Booking
+                            </span>
+                          )}
+                          {isNightFeeCategory(entry.feeCategory) && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.night}`}
+                            >
+                              Đèn đêm
+                            </span>
+                          )}
+                        </>
                       )}
                       {entry.isVoided && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
@@ -989,11 +999,11 @@ export function MyFeeSigningPanel({
                 </strong>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[#536d64]">Bảng fee</span>
+                <span className="text-[#536d64]">Phân loại</span>
                 <strong className="text-[#08634e] text-right">
                   {category === "daily"
-                    ? "Hàng ngày"
-                    : `Hàng ngày + ${FEE_CATEGORY_META[category].shortLabel}`}
+                    ? "Fee thường (tính vào tổng ngày)"
+                    : `Đánh dấu: ${FEE_CATEGORY_META[category].shortLabel} (vẫn tính 1 fee ngày)`}
                 </strong>
               </div>
               <div className="flex justify-between gap-2">
