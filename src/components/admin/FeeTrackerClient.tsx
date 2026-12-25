@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import {
   AlertTriangle,
   Ban,
@@ -10,7 +9,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudOff,
-  Download,
   Lock,
   LockOpen,
   RefreshCw,
@@ -20,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
+import { FeeExcelExportButton } from "@/components/admin/FeeExcelExportButton";
 import {
   FEE_CATEGORY_META,
   FEE_HOLE_OPTIONS,
@@ -702,11 +701,6 @@ export function FeeTrackerClient({
     }
   };
 
-  const exportParams = new URLSearchParams();
-  exportParams.set("periodCode", overview.periodCode);
-  if (filterTeamId) exportParams.set("teamId", filterTeamId);
-  const exportHref = `/api/fees/export?${exportParams.toString()}`;
-
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Offline / Queue Banner */}
@@ -805,14 +799,12 @@ export function FeeTrackerClient({
 
           <div className="flex flex-wrap items-center gap-2">
             {canExport && (
-              <Link
-                href={exportHref}
-                prefetch={false}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#08634e] text-white text-xs sm:text-sm font-bold hover:bg-[#0f4c3a] transition shadow-2xs"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>Xuất Excel 3 bảng</span>
-              </Link>
+              <FeeExcelExportButton
+                periodCode={overview.periodCode}
+                teamId={filterTeamId || undefined}
+                label="Xuất Excel 3 bảng"
+                onStatusChange={setFeedback}
+              />
             )}
 
             {canManagePeriods && (

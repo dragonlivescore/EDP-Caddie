@@ -69,6 +69,7 @@ export interface CoreSnapshotScope {
     endDate?: string;
     periodCode?: string;
     employeeId?: string;
+    excludeVoided?: boolean;
   };
 }
 
@@ -233,6 +234,13 @@ export async function loadSnapshotFromSupabase(
       op: "eq",
       column: "employee_id",
       value: scope.feeFilter.employeeId,
+    });
+  }
+  if (scope.feeFilter?.excludeVoided) {
+    feeEntryFilters.push({
+      op: "eq",
+      column: "is_voided",
+      value: false,
     });
   }
   const feePeriodFilters: SelectRowFilter[] = [];

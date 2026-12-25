@@ -116,6 +116,7 @@ export class SupabaseFeeRepository implements FeeRepository {
         endDate: resolved.endDate,
         periodCode: resolved.periodCode,
         employeeId: filters?.employeeId,
+        excludeVoided: filters?.includeVoided === false,
       },
     });
     return runWithDbSnapshot(snapshot, () =>

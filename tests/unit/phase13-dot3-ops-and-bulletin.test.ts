@@ -13,6 +13,10 @@ import {
   saveSandboxDb,
 } from "@/lib/data/repository";
 import { buildFeePeriodWorkbook } from "@/lib/excel/fees-excel";
+import {
+  buildFeePeriodWorkbookBytes,
+  getFeeExportFileName,
+} from "@/lib/excel/fees-excel-builder";
 import { detectFeeAnomalies } from "@/lib/fees/anomalies";
 import { getTodayIsoVietnam } from "@/lib/fees/period";
 import {
@@ -471,5 +475,48 @@ describe("Phase 13 — Đợt 3: Excel CA LV, Anomaly Detection, System Alerts, 
     delete db.announcements;
     saveSandboxDb(db as unknown as ReturnType<typeof loadSandboxDb>);
     expect(await repo.listActiveAnnouncements()).toEqual([]);
+  });
+
+  it("builds identical 3-sheet Excel bytes via client-side builder without Node Buffer", async () => {
+    const cd = listEmployeesForUser(GOM_USER).find((e) => Boolean(e.cdCode))!;
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-10",
+      feeCategory: "booking_night",
+      holes: 18,
+    });
+
+    const overview = getFeePeriodOverviewForUser(GOM_USER, {
+      periodCode: "2026-12",
+      includeVoided: false,
+    });
+    expect(getFeeExportFileName(overview.periodCode)).toBe("FEE_THANG_12.2026.xlsx");
+
+    const bytes = await buildFeePeriodWorkbookBytes({
+      periodCode: overview.periodCode,
+      dates: overview.dates,
+      byCaddie: overview.byCaddie,
+    });
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(bytes.byteLength).toBeGreaterThan(2000);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual([
+      "FEE HÀNG NGÀY",
+      "FEE BOOKING",
+      "FEE ĐÈN ĐÊM",
+    ]);
+
+    const rowIdx =
+      overview.byCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
+    expect(wb.getWorksheet("FEE HÀNG NGÀY")!.getRow(rowIdx).getCell(38).value).toMatchObject({
+      formula: `SUM(H${rowIdx}:AK${rowIdx})`,
+      result: 1,
+    });
+    expect(wb.getWorksheet("FEE HÀNG NGÀY")!.getRow(rowIdx).getCell(39).value).toMatchObject({
+      formula: `COUNT(H${rowIdx}:AK${rowIdx})`,
+      result: 1,
+    });
   });
 });

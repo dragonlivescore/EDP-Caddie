@@ -37,6 +37,7 @@ import {
 import { ExecutiveDashboardCharts } from "@/components/admin/ExecutiveDashboardCharts";
 import { ProfileChangeRequestsPanel } from "@/components/admin/ProfileChangeRequestsPanel";
 import { BulletinManagerCard } from "@/components/admin/BulletinManagerCard";
+import { FeeExcelExportButton } from "@/components/admin/FeeExcelExportButton";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import {
   formatDateVi,
@@ -296,14 +297,11 @@ export default async function AdminDashboardPage({
                 </span>
               </Link>
               {isSecretary ? (
-                <Link
-                  href={`/api/fees/export?periodCode=${encodeURIComponent(feePeriod.periodKey)}`}
-                  prefetch={false}
-                  className="inline-flex items-center justify-center gap-1.5 text-xs font-bold bg-[#fef9c3] text-[#854d0e] border border-amber-300 px-3.5 py-2.5 rounded-xl hover:bg-amber-100 transition"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Xuất Excel Fee 3 bảng</span>
-                </Link>
+                <FeeExcelExportButton
+                  periodCode={feePeriod.periodKey}
+                  label="Xuất Excel Fee 3 bảng"
+                  className="inline-flex items-center justify-center gap-1.5 text-xs font-bold bg-[#fef9c3] text-[#854d0e] border border-amber-300 px-3.5 py-2.5 rounded-xl hover:bg-amber-100 disabled:opacity-60 transition cursor-pointer"
+                />
               ) : (
                 canExportEmployees && (
                   <Link
