@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
-import { AVATAR_BUCKET, validateAvatarFile } from "@/lib/hr/ops-insights";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  AVATAR_BUCKET,
+  detectAvatarImageSignature,
+  extractAvatarStoragePath,
+  validateAvatarFile,
+} from "@/lib/hr/ops-insights";
+import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
@@ -48,10 +53,26 @@ export async function POST(
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
+    const signature = detectAvatarImageSignature(bytes);
+    if (!signature.ok) {
+      return NextResponse.json({ error: signature.error }, { status: 400 });
+    }
+
+    const supabaseOrigin = isSupabaseConfigured()
+      ? getSupabaseEnv().url || null
+      : null;
+    const oldStoragePath = extractAvatarStoragePath(detail.employee.avatarUrl, {
+      expectedOrigin: supabaseOrigin,
+      expectedEmployeeId: id,
+    });
     let avatarUrl: string;
+    let uploadedObjectPath: string | null = null;
+    let storageClient:
+      | ReturnType<typeof createSupabaseAdminClient>
+      | Awaited<ReturnType<typeof createSupabaseServerClient>> = null;
 
     if (isSupabaseConfigured()) {
-      const storageClient =
+      storageClient =
         createSupabaseAdminClient() ?? (await createSupabaseServerClient());
       if (!storageClient) {
         return NextResponse.json(
@@ -60,36 +81,63 @@ export async function POST(
         );
       }
 
-      const objectPath = `${id}/${Date.now()}.${validation.ext}`;
+      const objectPath = `${id}/${Date.now()}.${signature.ext}`;
       const { error: uploadError } = await storageClient.storage
         .from(AVATAR_BUCKET)
         .upload(objectPath, bytes, {
-          contentType: file.type,
+          contentType: signature.mime,
+          cacheControl: "31536000",
           upsert: true,
         });
 
       if (uploadError) {
+        console.error("[avatar-upload] Supabase Storage upload failed:", uploadError);
         return NextResponse.json(
-          { error: `Không thể tải ảnh lên Storage: ${uploadError.message}` },
+          { error: "Không thể tải ảnh chân dung lên bộ nhớ lưu trữ." },
           { status: 500 }
         );
       }
 
+      uploadedObjectPath = objectPath;
       const { data: pub } = storageClient.storage
         .from(AVATAR_BUCKET)
         .getPublicUrl(objectPath);
       avatarUrl = pub.publicUrl;
     } else {
       const base64 = Buffer.from(bytes).toString("base64");
-      avatarUrl = `data:${file.type};base64,${base64}`;
+      avatarUrl = `data:${signature.mime};base64,${base64}`;
     }
 
-    const updated = await repo.updateEmployeeForUser(
-      session,
-      id,
-      { avatarUrl },
-      "Cập nhật ảnh chân dung nhân sự"
-    );
+    let updated;
+    try {
+      updated = await repo.updateEmployeeForUser(
+        session,
+        id,
+        { avatarUrl },
+        "Cập nhật ảnh chân dung nhân sự"
+      );
+    } catch (dbErr) {
+      if (storageClient && uploadedObjectPath) {
+        await storageClient.storage
+          .from(AVATAR_BUCKET)
+          .remove([uploadedObjectPath])
+          .catch(() => undefined);
+      }
+      throw dbErr;
+    }
+
+    if (
+      storageClient &&
+      oldStoragePath &&
+      oldStoragePath !== uploadedObjectPath
+    ) {
+      await storageClient.storage
+        .from(AVATAR_BUCKET)
+        .remove([oldStoragePath])
+        .catch((err) => {
+          console.warn("[avatar-upload] Failed to remove old avatar:", err);
+        });
+    }
 
     return NextResponse.json(
       { data: { avatarUrl: updated.avatarUrl, employee: updated } },
@@ -98,7 +146,8 @@ export async function POST(
   } catch (err) {
     const msg =
       err instanceof Error ? err.message : "Không thể tải ảnh chân dung";
-    return NextResponse.json({ error: msg }, { status: 400 });
+    const status = msg.startsWith("FORBIDDEN") ? 403 : 400;
+    return NextResponse.json({ error: msg }, { status });
   }
 }
 
@@ -110,27 +159,55 @@ export async function DELETE(
   if (!auth.session) return auth.errorResponse;
   const session = auth.session;
 
-  const { id } = await context.params;
-  const repo = getDataRepository();
-  const detail = await repo.getEmployeeDetailForUser(session, id);
-  if (!detail) {
-    return NextResponse.json(
-      { error: "Không tìm thấy hồ sơ nhân sự." },
-      { status: 404 }
-    );
-  }
-  if (!detail.employee.canEdit) {
-    return NextResponse.json(
-      { error: "Bạn không có quyền gỡ ảnh chân dung nhân sự này." },
-      { status: 403 }
-    );
-  }
+  try {
+    const { id } = await context.params;
+    const repo = getDataRepository();
+    const detail = await repo.getEmployeeDetailForUser(session, id);
+    if (!detail) {
+      return NextResponse.json(
+        { error: "Không tìm thấy hồ sơ nhân sự." },
+        { status: 404 }
+      );
+    }
+    if (!detail.employee.canEdit) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền gỡ ảnh chân dung nhân sự này." },
+        { status: 403 }
+      );
+    }
 
-  const updated = await repo.updateEmployeeForUser(
-    session,
-    id,
-    { avatarUrl: null },
-    "Gỡ ảnh chân dung nhân sự"
-  );
-  return NextResponse.json({ data: { avatarUrl: null, employee: updated } });
+    const supabaseOrigin = isSupabaseConfigured()
+      ? getSupabaseEnv().url || null
+      : null;
+    const oldStoragePath = extractAvatarStoragePath(detail.employee.avatarUrl, {
+      expectedOrigin: supabaseOrigin,
+      expectedEmployeeId: id,
+    });
+    const updated = await repo.updateEmployeeForUser(
+      session,
+      id,
+      { avatarUrl: null },
+      "Gỡ ảnh chân dung nhân sự"
+    );
+
+    if (isSupabaseConfigured() && oldStoragePath) {
+      const storageClient =
+        createSupabaseAdminClient() ?? (await createSupabaseServerClient());
+      if (storageClient) {
+        await storageClient.storage
+          .from(AVATAR_BUCKET)
+          .remove([oldStoragePath])
+          .catch((err) => {
+            console.warn("[avatar-delete] Failed to remove old avatar:", err);
+          });
+      }
+    }
+
+    return NextResponse.json({ data: { avatarUrl: null, employee: updated } });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : "Không thể gỡ ảnh chân dung";
+    const status = msg.startsWith("FORBIDDEN") ? 403 : 400;
+    return NextResponse.json({ error: msg }, { status });
+  }
 }

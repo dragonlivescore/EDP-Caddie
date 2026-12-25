@@ -49,7 +49,7 @@ export async function POST(
   } catch (err) {
     const msg =
       err instanceof Error ? err.message : "Gán kỳ đánh giá hàng loạt thất bại";
-    if (msg === "FORBIDDEN") {
+    if (msg === "FORBIDDEN" || msg.startsWith("FORBIDDEN:")) {
       return NextResponse.json(
         { error: "Bạn không có quyền gán nhân sự vào kỳ đánh giá này." },
         { status: 403 }

@@ -204,11 +204,23 @@ export async function updateRowById(
   client: SupabaseLikeClient,
   table: string,
   id: string,
-  values: SqlRow
+  values: SqlRow,
+  extraEq?: Record<string, unknown>
 ): Promise<void> {
-  const { error } = await client.from(table).update(values).eq("id", id);
+  let query = client.from(table).update(values).eq("id", id);
+  if (extraEq) {
+    for (const [col, val] of Object.entries(extraEq)) {
+      query = query.eq(col, val);
+    }
+  }
+  const { data, error } = await query.select("id").maybeSingle();
   if (error) {
     throw formatSupabaseError(`Lỗi cập nhật bản ghi bảng ${table}`, error);
+  }
+  if (!data) {
+    throw new Error(
+      `FORBIDDEN: Không thể cập nhật bản ghi trên bảng ${table} (không có quyền, bản ghi đã thay đổi hoặc kỳ đã khóa).`
+    );
   }
 }
 

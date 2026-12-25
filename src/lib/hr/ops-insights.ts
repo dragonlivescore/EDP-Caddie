@@ -41,6 +41,105 @@ export function validateAvatarFile(file: {
   return { ok: true, ext };
 }
 
+export function detectAvatarImageSignature(bytes: Uint8Array):
+  | {
+      ok: true;
+      mime: (typeof ALLOWED_AVATAR_MIME_TYPES)[number];
+      ext: "jpg" | "png" | "webp";
+    }
+  | { ok: false; error: string } {
+  if (bytes.length < 12) {
+    return {
+      ok: false,
+      error: "Tệp ảnh không hợp lệ hoặc bị hỏng.",
+    };
+  }
+
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ok: true, mime: "image/jpeg", ext: "jpg" };
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { ok: true, mime: "image/png", ext: "png" };
+  }
+
+  // WebP: "RIFF" .... "WEBP"
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { ok: true, mime: "image/webp", ext: "webp" };
+  }
+
+  return {
+    ok: false,
+    error: "Nội dung tệp không phải ảnh JPG, PNG hoặc WebP hợp lệ.",
+  };
+}
+
+export function extractAvatarStoragePath(
+  avatarUrl: string | null | undefined,
+  options?: {
+    bucket?: string;
+    expectedOrigin?: string | null;
+    expectedEmployeeId?: string | null;
+  }
+): string | null {
+  if (!avatarUrl || typeof avatarUrl !== "string") return null;
+  const trimmed = avatarUrl.trim();
+  if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+    return null;
+  }
+  const bucket = options?.bucket ?? AVATAR_BUCKET;
+  try {
+    const url = new URL(trimmed);
+    if (options?.expectedOrigin) {
+      const normalizedExpected = new URL(options.expectedOrigin).origin;
+      if (url.origin !== normalizedExpected) {
+        return null;
+      }
+    }
+    const marker = `/storage/v1/object/public/${bucket}/`;
+    const idx = url.pathname.indexOf(marker);
+    if (idx < 0) return null;
+    const rawPath = decodeURIComponent(url.pathname.slice(idx + marker.length));
+    if (
+      !rawPath ||
+      rawPath.startsWith("/") ||
+      rawPath.includes("..") ||
+      rawPath.includes("\\")
+    ) {
+      return null;
+    }
+    if (options?.expectedEmployeeId) {
+      const prefix = `${options.expectedEmployeeId}/`;
+      if (!rawPath.startsWith(prefix) || rawPath.length <= prefix.length) {
+        return null;
+      }
+    }
+    return rawPath;
+  } catch {
+    return null;
+  }
+}
+
 // =============================================================================
 // 2. Hợp đồng & Nhắc việc hết hạn
 // =============================================================================

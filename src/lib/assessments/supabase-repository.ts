@@ -39,6 +39,7 @@ import {
   type SqlRow,
 } from "@/lib/data/supabase-mappers";
 import {
+  formatSupabaseError,
   insertRows,
   loadSnapshotFromSupabase,
   updateRowById,
@@ -525,12 +526,19 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       deleteCycleForUser(actor, cycleId, reason)
     );
 
-    const { error: delErr } = await client
+    const { data: deletedRow, error: delErr } = await client
       .from("assessment_cycles")
       .delete()
-      .eq("id", cycleId);
+      .eq("id", cycleId)
+      .select("id")
+      .maybeSingle();
     if (delErr) {
-      throw new Error(`Không thể xóa kỳ đánh giá: ${delErr.message}`);
+      throw formatSupabaseError("Không thể xóa kỳ đánh giá", delErr);
+    }
+    if (!deletedRow) {
+      throw new Error(
+        "FORBIDDEN: Không thể xóa kỳ đánh giá (không có quyền, kỳ không tồn tại hoặc đã công bố/khóa)."
+      );
     }
 
     const newAudits = snapshot.auditLogs.filter(

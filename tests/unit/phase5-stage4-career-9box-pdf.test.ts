@@ -249,12 +249,14 @@ function createFakeSupabaseForTalent() {
       }
       if (this.op === "update") {
         const patch = (this.payload as SqlRow) ?? {};
+        const updated: SqlRow[] = [];
         for (let i = 0; i < rows.length; i += 1) {
           if (this.filters.every((fn) => fn(rows[i]))) {
             rows[i] = { ...rows[i], ...structuredClone(patch) };
+            updated.push(structuredClone(rows[i]));
           }
         }
-        return { data: [], error: null };
+        return { data: updated, error: null };
       }
       return {
         data: rows

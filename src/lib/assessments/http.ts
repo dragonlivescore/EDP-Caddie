@@ -30,9 +30,14 @@ export function handleAssessmentApiError(err: unknown) {
       { status: 403 }
     );
   }
-  if (msg === "FORBIDDEN") {
+  if (msg === "FORBIDDEN" || msg.startsWith("FORBIDDEN:")) {
     return NextResponse.json(
-      { error: "Bạn không có quyền truy cập hoặc thao tác trên tài nguyên này." },
+      {
+        error:
+          msg === "FORBIDDEN"
+            ? "Bạn không có quyền truy cập hoặc thao tác trên tài nguyên này."
+            : msg.replace(/^FORBIDDEN:\s*/, ""),
+      },
       { status: 403 }
     );
   }

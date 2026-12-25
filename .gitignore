@@ -10,8 +10,14 @@
 /build
 
 # Environment & Local Sandbox DB
-.env*.local
+.env
+.env.*
+!.env.example
 .edp-sandbox-data/
+/.vitest/
+
+# Real staff Excel & local credentials
+docs/danh_sach_caddie.xlsx
 
 # Debug & OS
 npm-debug.log*

@@ -643,25 +643,37 @@ export class SupabaseDataRepository implements DataRepository {
         (p) => p.id === input.recordId
       );
       if (updated) {
-        await updateRowById(client, "penalty_records", updated.id, {
-          is_voided: updated.isVoided,
-          void_reason: updated.voidReason,
-          voided_by: updated.voidedBy,
-          voided_at: updated.voidedAt,
-          updated_at: updated.updatedAt,
-        });
+        await updateRowById(
+          client,
+          "penalty_records",
+          updated.id,
+          {
+            is_voided: updated.isVoided,
+            void_reason: updated.voidReason,
+            voided_by: updated.voidedBy,
+            voided_at: updated.voidedAt,
+            updated_at: updated.updatedAt,
+          },
+          { is_voided: false }
+        );
       }
     } else {
       const updated = snapshot.attendanceMarks.find(
         (m) => m.id === input.recordId
       );
       if (updated) {
-        await updateRowById(client, "attendance_marks", updated.id, {
-          is_voided: updated.isVoided,
-          void_reason: updated.voidReason,
-          voided_by: updated.voidedBy,
-          voided_at: updated.voidedAt,
-        });
+        await updateRowById(
+          client,
+          "attendance_marks",
+          updated.id,
+          {
+            is_voided: updated.isVoided,
+            void_reason: updated.voidReason,
+            voided_by: updated.voidedBy,
+            voided_at: updated.voidedAt,
+          },
+          { is_voided: false }
+        );
       }
     }
 

@@ -318,13 +318,19 @@ export class SupabaseFeeRepository implements FeeRepository {
     for (const entry of snapshot.feeEntries) {
       const prev = prevEntryById.get(entry.id);
       if (prev && prev !== JSON.stringify(entry)) {
-        await updateRowById(client, "fee_entries", entry.id, {
-          is_voided: entry.isVoided,
-          void_reason: entry.voidReason,
-          voided_by: entry.voidedBy,
-          voided_at: entry.voidedAt,
-          updated_at: entry.updatedAt,
-        });
+        await updateRowById(
+          client,
+          "fee_entries",
+          entry.id,
+          {
+            is_voided: entry.isVoided,
+            void_reason: entry.voidReason,
+            voided_by: entry.voidedBy,
+            voided_at: entry.voidedAt,
+            updated_at: entry.updatedAt,
+          },
+          { is_voided: false }
+        );
       }
     }
 
