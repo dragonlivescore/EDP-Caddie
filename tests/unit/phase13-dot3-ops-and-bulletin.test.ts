@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   addPenaltySupplementForUser,
   getAdminDashboardStats,
+  listAuditLogsForUser,
   listEmployeesForUser,
   loadSandboxDb,
   recordAttendanceMarkForUser,
@@ -12,6 +13,8 @@ import {
   resetSandboxDatabase,
   saveSandboxDb,
 } from "@/lib/data/repository";
+import { SupabaseDataRepository } from "@/lib/data/supabase-repository";
+import { FEE_AUDIT_ACTIONS } from "@/lib/audit/categories";
 import { buildFeePeriodWorkbook } from "@/lib/excel/fees-excel";
 import {
   buildFeePeriodWorkbookBytes,
@@ -615,5 +618,114 @@ describe("Phase 13 — Đợt 3: Excel CA LV, Anomaly Detection, System Alerts, 
     expect(formatDateVi("2026-12-25T20:30:00.000Z")).toBe("26/12/2026");
     // Pure YYYY-MM-DD stays unchanged
     expect(formatDateVi("2026-12-25")).toBe("25/12/2026");
+  });
+
+  it("separates fee audit logs from system audit logs in both sandbox and Supabase SQL filters", async () => {
+    const cd = listEmployeesForUser(GOM_USER).find((e) => Boolean(e.cdCode))!;
+    const today = getTodayIsoVietnam();
+
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
+    recordPenaltyForUser(MASTER_USER, {
+      employeeId: cd.id,
+      incidentDate: today,
+      violationContent: "Đi muộn kiểm tra audit tab",
+      penaltyMode: "days",
+      penaltyDays: 1,
+    });
+
+    const systemLogs = listAuditLogsForUser(GOM_USER, { category: "system" });
+    const feeLogs = listAuditLogsForUser(GOM_USER, { category: "fees" });
+    const allLogs = listAuditLogsForUser(GOM_USER);
+
+    expect(feeLogs.length).toBeGreaterThanOrEqual(1);
+    expect(feeLogs.every((l) => (FEE_AUDIT_ACTIONS as readonly string[]).includes(l.action))).toBe(true);
+    expect(systemLogs.some((l) => l.action === "RECORD_PENALTY")).toBe(true);
+    expect(systemLogs.some((l) => (FEE_AUDIT_ACTIONS as readonly string[]).includes(l.action))).toBe(false);
+    expect(allLogs.length).toBe(systemLogs.length + feeLogs.length);
+    // Mismatched category + action returns empty
+    expect(
+      listAuditLogsForUser(GOM_USER, { category: "system", action: "FEE_ENTRY_SIGNED" })
+    ).toEqual([]);
+    expect(
+      listAuditLogsForUser(GOM_USER, { category: "fees", action: "RECORD_PENALTY" })
+    ).toEqual([]);
+    // Searching by cdCode stored in newData works on the fee tab
+    if (cd.cdCode) {
+      const feeByCd = listAuditLogsForUser(GOM_USER, {
+        category: "fees",
+        search: cd.cdCode,
+      });
+      expect(feeByCd.some((l) => l.action === "FEE_ENTRY_SIGNED")).toBe(true);
+    }
+
+    // Verify Supabase query builder receives SQL-level filters so fee noise can't crowd out system logs
+    const recordedCalls: Array<{ op: string; col: string; val: unknown }> = [];
+    const mockClient: SupabaseLikeClient = {
+      from: () => {
+        const b: SupabaseQueryBuilder<Record<string, unknown>> = {
+          select: () => b,
+          insert: () => b,
+          update: () => b,
+          upsert: () => b,
+          delete: () => b,
+          eq: (col, val) => {
+            recordedCalls.push({ op: "eq", col, val });
+            return b;
+          },
+          neq: (col, val) => {
+            recordedCalls.push({ op: "neq", col, val });
+            return b;
+          },
+          in: (col, val) => {
+            recordedCalls.push({ op: "in", col, val });
+            return b;
+          },
+          is: () => b,
+          gte: () => b,
+          lte: () => b,
+          order: () => b,
+          limit: () => b,
+          single: () => Promise.resolve({ data: null, error: null }),
+          maybeSingle: () => Promise.resolve({ data: null, error: null }),
+          then: (onfulfilled, onrejected) =>
+            Promise.resolve({ data: [], error: null }).then(onfulfilled, onrejected),
+        };
+        return b;
+      },
+    };
+    const sbRepo = new SupabaseDataRepository(async () => mockClient);
+
+    await sbRepo.listAuditLogsForUser(GOM_USER, { category: "system", limit: 150 });
+    expect(recordedCalls.filter((c) => c.op === "neq" && c.col === "action").map((c) => c.val)).toEqual(
+      [...FEE_AUDIT_ACTIONS]
+    );
+
+    recordedCalls.length = 0;
+    await sbRepo.listAuditLogsForUser(GOM_USER, { category: "fees", limit: 150 });
+    expect(recordedCalls).toEqual([
+      { op: "in", col: "action", val: [...FEE_AUDIT_ACTIONS] },
+    ]);
+
+    // Contradictory category + action short-circuits without hitting Supabase
+    recordedCalls.length = 0;
+    const emptyMismatch = await sbRepo.listAuditLogsForUser(GOM_USER, {
+      category: "system",
+      action: "FEE_ENTRY_SIGNED",
+    });
+    expect(emptyMismatch).toEqual([]);
+    expect(recordedCalls).toEqual([]);
+
+    // Unauthorized direct repo call throws FORBIDDEN before querying Supabase
+    await expect(
+      sbRepo.listAuditLogsForUser(SUPERVISOR_T1, {
+        category: "system",
+        action: "FEE_ENTRY_SIGNED",
+      })
+    ).rejects.toThrow(/FORBIDDEN/);
   });
 });

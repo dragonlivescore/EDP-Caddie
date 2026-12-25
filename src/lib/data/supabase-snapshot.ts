@@ -58,6 +58,7 @@ export interface CoreSnapshotScope {
   users?: boolean;
   auditLogs?: boolean;
   auditLogsLimit?: number;
+  auditLogsFilters?: SelectRowFilter[];
   assessments?: boolean;
   idp?: boolean;
   talent?: boolean;
@@ -74,7 +75,7 @@ export interface CoreSnapshotScope {
 }
 
 export interface SelectRowFilter {
-  op: "eq" | "neq" | "gte" | "lte";
+  op: "eq" | "neq" | "gte" | "lte" | "in";
   column: string;
   value: unknown;
 }
@@ -108,6 +109,9 @@ export async function selectAllRows(
       else if (f.op === "neq") query = query.neq(f.column, f.value);
       else if (f.op === "gte") query = query.gte(f.column, f.value);
       else if (f.op === "lte") query = query.lte(f.column, f.value);
+      else if (f.op === "in" && Array.isArray(f.value)) {
+        query = query.in(f.column, f.value);
+      }
     }
     if (options?.orderBy) {
       query = query.order(options.orderBy.column, {
@@ -347,6 +351,7 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.auditLogs
       ? selectAllRows(client, "audit_logs", {
+          filters: scope.auditLogsFilters,
           orderBy: { column: "created_at", ascending: false },
           limit: scope.auditLogsLimit ?? 200,
         })

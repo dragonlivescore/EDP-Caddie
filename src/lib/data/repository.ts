@@ -78,6 +78,7 @@ import type {
   UserAccount,
 } from "@/types/domain";
 import { createNotificationInDb } from "@/lib/notifications/repository";
+import { isFeeAuditAction, type AuditLogCategory } from "@/lib/audit/categories";
 import { appendSystemAlertNotification } from "@/lib/notifications/system-alerts";
 import { getTodayIsoVietnam } from "@/lib/fees/period";
 import { getContractExpiryStatus } from "@/lib/hr/ops-insights";
@@ -2466,21 +2467,34 @@ export function updateUserAccountForAdmin(
 
 export function listAuditLogsForUser(
   user: SessionUser,
-  filters?: { action?: string; search?: string; limit?: number }
+  filters?: {
+    action?: string;
+    search?: string;
+    category?: AuditLogCategory;
+    limit?: number;
+  }
 ): AuditLogEntry[] {
   if (!hasPermission(user, "audit_logs:read")) {
     throw new Error("FORBIDDEN");
   }
   const db = loadDb();
   const q = filters?.search ? normalizeVietnamese(filters.search) : "";
+  const category = filters?.category ?? "all";
   return db.auditLogs
     .filter((log) => {
+      if (category === "fees" && !isFeeAuditAction(log.action)) {
+        return false;
+      }
+      if (category === "system" && isFeeAuditAction(log.action)) {
+        return false;
+      }
       if (filters?.action && filters.action !== "all" && log.action !== filters.action) {
         return false;
       }
       if (q) {
+        const metaText = `${log.oldData ? JSON.stringify(log.oldData) : ""} ${log.newData ? JSON.stringify(log.newData) : ""}`;
         const hay = normalizeVietnamese(
-          `${log.actorEmailSnapshot} ${log.action} ${log.entityType} ${log.entityId || ""} ${log.reason || ""}`
+          `${log.actorEmailSnapshot} ${log.action} ${log.entityType} ${log.entityId || ""} ${log.reason || ""} ${metaText}`
         );
         if (!hay.includes(q)) return false;
       }

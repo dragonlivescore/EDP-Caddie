@@ -178,7 +178,12 @@ export interface DataRepository {
 
   listAuditLogsForUser(
     user: SessionUser,
-    filters?: { action?: string; search?: string; limit?: number }
+    filters?: {
+      action?: string;
+      search?: string;
+      category?: "system" | "fees" | "all";
+      limit?: number;
+    }
   ): Promise<AuditLogEntry[]>;
 
   getAdminDashboardStats(user: SessionUser): Promise<AdminDashboardStats>;

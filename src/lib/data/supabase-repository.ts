@@ -50,10 +50,16 @@ import {
 } from "./supabase-mappers";
 import { notificationToRow } from "@/lib/notifications/supabase-mappers";
 import {
+  FEE_AUDIT_ACTIONS,
+  isFeeAuditAction,
+  type AuditLogCategory,
+} from "@/lib/audit/categories";
+import {
   formatSupabaseError,
   insertRows,
   loadSnapshotFromSupabase,
   selectAllRows,
+  type SelectRowFilter,
   updateRowById,
   upsertRows,
 } from "./supabase-snapshot";
@@ -982,12 +988,48 @@ export class SupabaseDataRepository implements DataRepository {
 
   async listAuditLogsForUser(
     user: SessionUser,
-    filters?: { action?: string; search?: string; limit?: number }
+    filters?: {
+      action?: string;
+      search?: string;
+      category?: AuditLogCategory;
+      limit?: number;
+    }
   ): Promise<AuditLogEntry[]> {
+    if (!hasPermission(user, "audit_logs:read")) {
+      throw new Error("FORBIDDEN");
+    }
     const client = await this.getClient();
+    const category = filters?.category ?? "all";
+    const action = filters?.action;
+    const auditLogsFilters: SelectRowFilter[] = [];
+
+    if (action && action !== "all") {
+      if (
+        (category === "fees" && !isFeeAuditAction(action)) ||
+        (category === "system" && isFeeAuditAction(action))
+      ) {
+        return [];
+      }
+      auditLogsFilters.push({ op: "eq", column: "action", value: action });
+    } else if (category === "fees") {
+      auditLogsFilters.push({
+        op: "in",
+        column: "action",
+        value: [...FEE_AUDIT_ACTIONS],
+      });
+    } else if (category === "system") {
+      for (const feeAction of FEE_AUDIT_ACTIONS) {
+        auditLogsFilters.push({ op: "neq", column: "action", value: feeAction });
+      }
+    }
+
+    const baseLimit = filters?.limit ?? 200;
     const snapshot = await loadSnapshotFromSupabase(client, {
       auditLogs: true,
-      auditLogsLimit: filters?.limit ?? 200,
+      auditLogsFilters,
+      auditLogsLimit: filters?.search?.trim()
+        ? Math.max(baseLimit, 500)
+        : baseLimit,
     });
     return runWithDbSnapshot(snapshot, () =>
       listAuditLogsForUser(user, filters)

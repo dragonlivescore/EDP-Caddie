@@ -238,7 +238,12 @@ export class SandboxDataRepository implements DataRepository {
 
   async listAuditLogsForUser(
     user: SessionUser,
-    filters?: { action?: string; search?: string; limit?: number }
+    filters?: {
+      action?: string;
+      search?: string;
+      category?: "system" | "fees" | "all";
+      limit?: number;
+    }
   ): Promise<AuditLogEntry[]> {
     return listAuditLogsForUser(user, filters);
   }
