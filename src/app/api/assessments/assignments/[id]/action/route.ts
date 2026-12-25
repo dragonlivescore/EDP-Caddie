@@ -80,6 +80,7 @@ export async function POST(
       decision: payload.decision,
       resolutionNote: payload.resolutionNote,
       adjustedFinalScore: payload.adjustedFinalScore,
+      expectedAssignmentId: id,
     });
     return NextResponse.json({ data });
   } catch (err) {

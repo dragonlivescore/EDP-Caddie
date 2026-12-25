@@ -50,12 +50,14 @@ export async function GET(request: Request) {
     reason: `Xuất Excel thống kê Phạt – Xin nghỉ – Đổi ca – Đổi CD (${stats.fromDate} → ${stats.toDate})`,
   });
 
+  const safeFrom = stats.fromDate.replace(/[^A-Za-z0-9._-]/g, "");
+  const safeTo = stats.toDate.replace(/[^A-Za-z0-9._-]/g, "");
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {
       "Content-Type":
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="EDP_ThongKe_Phat_Nghi_DoiCa_${stats.fromDate}_den_${stats.toDate}.xlsx"`,
+      "Content-Disposition": `attachment; filename="EDP_ThongKe_Phat_Nghi_DoiCa_${safeFrom}_den_${safeTo}.xlsx"`,
     },
   });
 }

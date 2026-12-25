@@ -28,12 +28,13 @@ function isMissingAnnouncementsTableError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const e = err as { code?: unknown; message?: unknown; details?: unknown };
   const code = typeof e.code === "string" ? e.code : "";
-  if (code === "42P01" || code === "PGRST205") return true;
-  const msg = `${typeof e.message === "string" ? e.message : ""} ${typeof e.details === "string" ? e.details : ""}`;
+  const msg = `${typeof e.message === "string" ? e.message : ""} ${typeof e.details === "string" ? e.details : ""}`.toLowerCase();
+  if (code === "42P01" || code === "PGRST205") {
+    return msg.length === 0 || msg.includes("announcements");
+  }
   return (
-    msg.includes("does not exist") ||
-    msg.includes("Could not find the table") ||
-    msg.includes("schema cache")
+    msg.includes("announcements") &&
+    (msg.includes("does not exist") || msg.includes("could not find the table"))
   );
 }
 

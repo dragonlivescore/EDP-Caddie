@@ -36,16 +36,34 @@ import {
   calibrationRecordToRow,
   cycleUnlockLogToRow,
   employeeHistoryEventToRow,
+  rowToAssessmentAppeal,
+  rowToAssessmentAssignment,
+  rowToAssessmentCycle,
+  rowToAssessmentEvidence,
+  rowToAssessmentResponse,
+  rowToCalibrationRecord,
+  rowsToCompetencyFrameworks,
   type SqlRow,
 } from "@/lib/data/supabase-mappers";
 import {
   formatSupabaseError,
   insertRows,
   loadSnapshotFromSupabase,
+  selectAllRows,
   updateRowById,
   upsertRows,
 } from "@/lib/data/supabase-snapshot";
-import { idpGoalToRow, idpPlanToRow } from "@/lib/idp/supabase-mappers";
+import {
+  idpGoalToRow,
+  idpPlanToRow,
+  rowToCourseEnrollment,
+  rowToIdpGoal,
+  rowToIdpProgressLog,
+  rowToOnboardingItem,
+  rowToTrainingCourse,
+  rowToTrainingSession,
+  rowToTrainingSessionReport,
+} from "@/lib/idp/supabase-mappers";
 import type { SupabaseClientFactory } from "@/lib/data/supabase-repository";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -307,6 +325,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       snapshot.assessmentAssignments.map((a) => a.id)
     );
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const prevFwLockById = new Map(
+      snapshot.competencyFrameworks.map((f) => [f.id, f.isLocked])
+    );
 
     const view = runWithDbSnapshot(snapshot, () =>
       createCycleForUser(actor, input)
@@ -340,6 +361,16 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       }
       throw asgErr;
     }
+
+    for (const fw of snapshot.competencyFrameworks) {
+      if (prevFwLockById.get(fw.id) === false && fw.isLocked) {
+        await updateRowById(client, "competency_frameworks", fw.id, {
+          is_locked: true,
+          updated_at: fw.updatedAt,
+        });
+      }
+    }
+
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     return view;
   }
@@ -609,7 +640,184 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     assignmentId: string
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const { data: asgRow, error: asgErr } = await client
+      .from("assessment_assignments")
+      .select("*")
+      .eq("id", assignmentId)
+      .maybeSingle();
+    if (asgErr) {
+      throw formatSupabaseError("Lỗi đọc phiếu đánh giá", asgErr);
+    }
+    if (!asgRow) {
+      throw new Error("NOT_FOUND");
+    }
+
+    const assignment = rowToAssessmentAssignment(asgRow as SqlRow);
+    const { data: cycleRow, error: cycleErr } = await client
+      .from("assessment_cycles")
+      .select("*")
+      .eq("id", assignment.cycleId)
+      .maybeSingle();
+    if (cycleErr) {
+      throw formatSupabaseError("Lỗi đọc kỳ đánh giá", cycleErr);
+    }
+    if (!cycleRow) {
+      throw new Error("NOT_FOUND");
+    }
+    const cycle = rowToAssessmentCycle(cycleRow as SqlRow);
+
+    const [
+      snapshot,
+      fwRows,
+      grpRows,
+      respRows,
+      evRows,
+      calRows,
+      appealRows,
+      userRows,
+      courseRows,
+      enrollmentRows,
+      onboardingRows,
+      trainingReportRows,
+      idpGoalRows,
+    ] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+        ops: true,
+        opsFilter: {
+          startDate: cycle.startDate,
+          endDate: cycle.endDate,
+          employeeId: assignment.employeeId,
+        },
+      }),
+      selectAllRows(client, "competency_frameworks", {
+        filters: [{ op: "eq", column: "id", value: cycle.frameworkId }],
+      }),
+      selectAllRows(client, "competency_groups", {
+        filters: [{ op: "eq", column: "framework_id", value: cycle.frameworkId }],
+        orderBy: { column: "display_order", ascending: true },
+      }),
+      selectAllRows(client, "assessment_responses", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "assessment_evidence", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "created_at", ascending: false },
+        secondaryOrderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "calibration_records", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "created_at", ascending: false },
+      }),
+      selectAllRows(client, "assessment_appeals", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "created_at", ascending: false },
+      }),
+      selectAllRows(client, "users", {
+        select: "id, full_name",
+      }),
+      selectAllRows(client, "training_courses", {
+        orderBy: { column: "code", ascending: true },
+      }),
+      selectAllRows(client, "course_enrollments", {
+        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+      }),
+      selectAllRows(client, "onboarding_checklists", {
+        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+      }),
+      selectAllRows(client, "training_session_reports", {
+        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+        orderBy: { column: "updated_at", ascending: false },
+        secondaryOrderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "idp_goals", {
+        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+        orderBy: { column: "due_date", ascending: true },
+      }),
+    ]);
+
+    const groupIds = grpRows
+      .map((g) => (typeof g.id === "string" ? g.id : ""))
+      .filter(Boolean);
+    const sessionIds = Array.from(
+      new Set(
+        trainingReportRows
+          .map((r) => (typeof r.session_id === "string" ? r.session_id : ""))
+          .filter(Boolean)
+      )
+    );
+    const goalIds = Array.from(
+      new Set(
+        idpGoalRows
+          .map((g) => (typeof g.id === "string" ? g.id : ""))
+          .filter(Boolean)
+      )
+    );
+
+    const [critRows, trainingSessionRows, idpLogRows] = await Promise.all([
+      groupIds.length > 0
+        ? selectAllRows(client, "competency_criteria", {
+            filters: [{ op: "in", column: "group_id", value: groupIds }],
+            orderBy: { column: "display_order", ascending: true },
+          })
+        : Promise.resolve([]),
+      sessionIds.length > 0
+        ? selectAllRows(client, "training_sessions", {
+            filters: [{ op: "in", column: "id", value: sessionIds }],
+          })
+        : Promise.resolve([]),
+      goalIds.length > 0
+        ? selectAllRows(client, "idp_progress_logs", {
+            filters: [{ op: "in", column: "goal_id", value: goalIds }],
+            orderBy: { column: "created_at", ascending: false },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const criteriaIds = critRows
+      .map((c) => (typeof c.id === "string" ? c.id : ""))
+      .filter(Boolean);
+    const indRows =
+      criteriaIds.length > 0
+        ? await selectAllRows(client, "behavior_indicators", {
+            filters: [{ op: "in", column: "criteria_id", value: criteriaIds }],
+            orderBy: { column: "level", ascending: true },
+          })
+        : [];
+
+    const userNamesById = new Map<string, string>();
+    for (const u of userRows) {
+      if (typeof u.id === "string" && typeof u.full_name === "string") {
+        userNamesById.set(u.id, u.full_name);
+      }
+    }
+
+    snapshot.competencyFrameworks = rowsToCompetencyFrameworks({
+      frameworks: fwRows,
+      groups: grpRows,
+      criteria: critRows,
+      indicators: indRows,
+    });
+    snapshot.assessmentCycles = [cycle];
+    snapshot.assessmentAssignments = [assignment];
+    snapshot.assessmentResponses = respRows.map(rowToAssessmentResponse);
+    snapshot.assessmentEvidence = evRows.map((r) =>
+      rowToAssessmentEvidence(r, userNamesById)
+    );
+    snapshot.calibrationRecords = calRows.map(rowToCalibrationRecord);
+    snapshot.assessmentAppeals = appealRows.map(rowToAssessmentAppeal);
+    snapshot.trainingCourses = courseRows.map(rowToTrainingCourse);
+    snapshot.courseEnrollments = enrollmentRows.map(rowToCourseEnrollment);
+    snapshot.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
+    snapshot.trainingSessions = trainingSessionRows.map(rowToTrainingSession);
+    snapshot.trainingSessionReports = trainingReportRows.map(
+      rowToTrainingSessionReport
+    );
+    snapshot.idpGoals = idpGoalRows.map(rowToIdpGoal);
+    snapshot.idpProgressLogs = idpLogRows.map(rowToIdpProgressLog);
+
     return runWithDbSnapshot(snapshot, () =>
       getAssignmentDetailForUser(actor, assignmentId)
     );
@@ -669,7 +877,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       (a) => a.id === assignmentId
     );
     if (asg) {
-      await updateRowById(client, "assessment_assignments", asg.id, {
+      const updatePayload: SqlRow = {
         status: asg.status,
         self_total_score: asg.selfTotalScore,
         manager_total_score: asg.managerTotalScore,
@@ -680,7 +888,12 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         self_submitted_at: asg.selfSubmittedAt,
         manager_submitted_at: asg.managerSubmittedAt,
         updated_at: asg.updatedAt,
-      });
+      };
+      // Trigger 0020 khóa cột revision_note với tự đánh giá (self): chỉ cập nhật revision_note từ luồng manager/trainer
+      if (input.responderType !== "self") {
+        updatePayload.revision_note = asg.revisionNote ?? null;
+      }
+      await updateRowById(client, "assessment_assignments", asg.id, updatePayload);
     }
 
     const newAudits = snapshot.auditLogs.filter(
@@ -714,6 +927,8 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         unlocked_milestones: asg.unlockedMilestones,
         milestone_history_json: asg.milestoneHistory,
         group_scores_json: asg.groupScoresJson,
+        self_total_score: asg.selfTotalScore,
+        manager_total_score: asg.managerTotalScore,
         updated_at: asg.updatedAt,
       });
     }
@@ -856,6 +1071,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       decision: "accepted" | "rejected";
       resolutionNote: string;
       adjustedFinalScore?: number;
+      expectedAssignmentId?: string;
     }
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
@@ -885,6 +1101,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       if (asg) {
         await updateRowById(client, "assessment_assignments", asg.id, {
           status: asg.status,
+          calibrated_total_score: asg.calibratedTotalScore,
           final_total_score: asg.finalTotalScore,
           updated_at: asg.updatedAt,
         });
@@ -914,8 +1131,25 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       assignment: AssessmentAssignmentListItem;
     }>
   > {
+    if (!actor.employeeId) return [];
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const [snapshot, myAssignmentRows, cycleRows] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+      }),
+      selectAllRows(client, "assessment_assignments", {
+        filters: [{ op: "eq", column: "employee_id", value: actor.employeeId }],
+        orderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "assessment_cycles", {
+        orderBy: { column: "start_date", ascending: false },
+      }),
+    ]);
+    snapshot.assessmentAssignments = myAssignmentRows.map(
+      rowToAssessmentAssignment
+    );
+    snapshot.assessmentCycles = cycleRows.map(rowToAssessmentCycle);
     return runWithDbSnapshot(snapshot, () => listMyAssessmentsForUser(actor));
   }
 
@@ -923,7 +1157,11 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     cycle: AssessmentCycleView | null;
   }> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      assessmentsLight: true,
+    });
     return runWithDbSnapshot(snapshot, () =>
       getActiveCycleDashboardSnippet(actor)
     );

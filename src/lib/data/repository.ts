@@ -35,6 +35,7 @@ import {
   getCurrentMonthKey,
   getMonthDateRange,
   getTodayIsoLocal,
+  isValidIsoCalendarDate,
   matchesCdCodeExact,
   normalizeCdCode,
   normalizeVietnamese,
@@ -432,8 +433,14 @@ function buildQuickOpsMapForMonth(
     if (p.isVoided) continue;
     if (p.incidentDate < fromDate || p.incidentDate > toDate) continue;
     const item = ensure(p.employeeId);
+    const supplementDays = (p.supplements || []).reduce(
+      (acc, s) => acc + (s.additionalPenaltyDays || 0),
+      0
+    );
     item.penaltyCount += 1;
-    item.totalPenaltyDays = Number((item.totalPenaltyDays + p.penaltyDays).toFixed(1));
+    item.totalPenaltyDays = Number(
+      (item.totalPenaltyDays + p.penaltyDays + supplementDays).toFixed(1)
+    );
   }
 
   for (const m of db.attendanceMarks) {
@@ -442,7 +449,7 @@ function buildQuickOpsMapForMonth(
     const item = ensure(m.employeeId);
     if (m.markType === "leave") {
       item.leaveCount += 1;
-    } else {
+    } else if (m.markType === "shift_swap") {
       item.shiftSwapCount += 1;
       if (m.swapPartnerEmployeeId) {
         const partner = ensure(m.swapPartnerEmployeeId);
@@ -1822,7 +1829,13 @@ export function getOpsStatisticsForUser(
   let fromDate: string;
   let toDate: string;
 
-  if (filters.fromDate && filters.toDate) {
+  const hasValidRange = Boolean(
+    filters.fromDate &&
+      filters.toDate &&
+      isValidIsoCalendarDate(filters.fromDate) &&
+      isValidIsoCalendarDate(filters.toDate)
+  );
+  if (hasValidRange && filters.fromDate && filters.toDate) {
     fromDate = filters.fromDate <= filters.toDate ? filters.fromDate : filters.toDate;
     toDate = filters.fromDate <= filters.toDate ? filters.toDate : filters.fromDate;
   } else {

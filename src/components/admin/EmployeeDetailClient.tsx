@@ -19,6 +19,7 @@ import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
 import { EmployeeOpsPanel } from "@/components/portal/EmployeeOpsPanel";
 import { CaddieTrainingReportsPanel } from "@/components/admin/CaddieTrainingReportsPanel";
+import { compressAvatarImageFile } from "@/lib/hr/client-image-compress";
 import {
   CONTRACT_LABEL_PRESETS,
   CORE_LANGUAGES,
@@ -152,8 +153,9 @@ export function EmployeeDetailClient({
     }
     setAvatarUploading(true);
     try {
+      const preparedFile = await compressAvatarImageFile(file);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", preparedFile);
       const res = await fetch(`/api/employees/${employee.id}/avatar`, {
         method: "POST",
         body: fd,

@@ -185,6 +185,7 @@ export interface AssessmentRepository {
       decision: "accepted" | "rejected";
       resolutionNote: string;
       adjustedFinalScore?: number;
+      expectedAssignmentId?: string;
     }
   ): Promise<AssessmentAssignmentDetail>;
 

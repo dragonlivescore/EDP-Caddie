@@ -17,9 +17,10 @@ export async function GET(
       id
     );
     const pdfBuffer = buildCaddieProfilePdfBuffer(data);
-    const fileLabel = data.employee.cdCode
+    const rawLabel = data.employee.cdCode
       ? `CD_${data.employee.cdCode}`
       : data.employee.employeeCode;
+    const fileLabel = rawLabel.replace(/[^A-Za-z0-9._-]/g, "_") || "Caddie";
 
     return new NextResponse(new Uint8Array(pdfBuffer), {
       status: 200,

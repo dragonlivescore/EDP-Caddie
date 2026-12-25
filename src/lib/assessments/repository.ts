@@ -2046,8 +2046,12 @@ export function calibrateAssignmentForUser(
   if (!assignment) throw new Error("NOT_FOUND");
   const cycle = db.assessmentCycles.find((c) => c.id === assignment.cycleId);
   if (!cycle) throw new Error("NOT_FOUND");
-  if (cycle.status === "locked") {
-    throw new AssessmentValidationError("Kỳ đánh giá đã khóa, không thể hiệu chỉnh.");
+  if (cycle.status === "locked" || cycle.status === "published") {
+    throw new AssessmentValidationError(
+      cycle.status === "locked"
+        ? "Kỳ đánh giá đã khóa, không thể hiệu chỉnh."
+        : "Kỳ đánh giá đã công bố kết quả, không thể hiệu chỉnh trực tiếp (chỉ điều chỉnh qua quy trình khiếu nại)."
+    );
   }
   if (actor.employeeId && actor.employeeId === assignment.employeeId) {
     throw new Error("FORBIDDEN_SELF_EVAL");
@@ -2265,6 +2269,7 @@ export function resolveAppealForUser(
     decision: "accepted" | "rejected";
     resolutionNote: string;
     adjustedFinalScore?: number;
+    expectedAssignmentId?: string;
   }
 ): AssessmentAssignmentDetail {
   if (!actor.roles.includes("gom") && !actor.roles.includes("caddy_master")) {
@@ -2273,6 +2278,17 @@ export function resolveAppealForUser(
   const db = loadSandboxDb();
   const appeal = db.assessmentAppeals.find((ap) => ap.id === appealId);
   if (!appeal) throw new Error("NOT_FOUND");
+  if (
+    input.expectedAssignmentId &&
+    appeal.assignmentId !== input.expectedAssignmentId
+  ) {
+    throw new Error("NOT_FOUND");
+  }
+  if (appeal.status !== "pending") {
+    throw new AssessmentValidationError(
+      "Yêu cầu xem xét lại này đã được xử lý trước đó."
+    );
+  }
   const assignment = db.assessmentAssignments.find(
     (a) => a.id === appeal.assignmentId
   );

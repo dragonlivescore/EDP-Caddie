@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ArrowLeft, Download, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
 import { formatCompetencyGroupLabel } from "@/lib/assessments/scoring";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { getTalentRepository } from "@/lib/talent/provider";
 import { formatDateVi, formatExperienceLabel } from "@/lib/utils";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
@@ -24,6 +26,9 @@ export default async function CaddieReportPrintPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  if (!isEdpModulesEnabled()) {
+    redirect("/admin");
+  }
   const session = await requireAdminSession();
   const { id } = await params;
 

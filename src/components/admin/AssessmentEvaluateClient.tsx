@@ -572,57 +572,65 @@ export function AssessmentEvaluateClient({
         )}
 
       {/* Group Selector Pills */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {applicableGroups.map((g) => {
-          const liveG = liveScoring.groups.find((x) => x.groupId === g.id);
-          const active = g.code === activeGroup.code;
-          return (
-            <button
-              key={g.id}
-              type="button"
-              onClick={() => setActiveGroupCode(g.code)}
-              className={cn(
-                "px-3.5 py-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition cursor-pointer",
-                active
-                  ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
-                  : "bg-white text-[#13221d] border-[#d6ddd5] hover:bg-[#f7f8f5]"
-              )}
-            >
-              {formatCompetencyGroupLabel(g.code)}: {g.name} ({g.weightPercent}%)
-              {detail.permissions.canSeeTotalScore &&
-                liveG?.score !== null &&
-                liveG && (
-                  <span className="ml-1.5 font-mono opacity-90">
-                    · {liveG.score.toFixed(2)}
-                  </span>
-                )}
-            </button>
-          );
-        })}
-      </div>
+      {applicableGroups.length === 0 || !activeGroup ? (
+        <div className="p-6 rounded-2xl bg-white border border-[#e3e8e2] text-center text-xs text-[#54665f]">
+          Khung năng lực hiện chưa có nhóm tiêu chí áp dụng cho phiếu đánh giá này.
+        </div>
+      ) : (
+        <>
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {applicableGroups.map((g) => {
+              const liveG = liveScoring.groups.find((x) => x.groupId === g.id);
+              const active = g.code === activeGroup.code;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setActiveGroupCode(g.code)}
+                  className={cn(
+                    "px-3.5 py-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition cursor-pointer",
+                    active
+                      ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
+                      : "bg-white text-[#13221d] border-[#d6ddd5] hover:bg-[#f7f8f5]"
+                  )}
+                >
+                  {formatCompetencyGroupLabel(g.code)}: {g.name} ({g.weightPercent}%)
+                  {detail.permissions.canSeeTotalScore &&
+                    liveG?.score !== null &&
+                    liveG && (
+                      <span className="ml-1.5 font-mono opacity-90">
+                        · {liveG.score.toFixed(2)}
+                      </span>
+                    )}
+                </button>
+              );
+            })}
+          </div>
 
-      <EvaluateMilestonePanel
-        detail={detail}
-        activeGroupCode={activeGroup.code}
-        milestoneNote={milestoneNote}
-        setMilestoneNote={setMilestoneNote}
-        saving={saving}
-        onToggleMilestone={(code) => void handleToggleMilestone(code)}
-      />
+          <EvaluateMilestonePanel
+            detail={detail}
+            activeGroupCode={activeGroup.code}
+            milestoneNote={milestoneNote}
+            setMilestoneNote={setMilestoneNote}
+            saving={saving}
+            onToggleMilestone={(code) => void handleToggleMilestone(code)}
+          />
 
-      <EvaluateCriteriaList
-        detail={detail}
-        activeGroup={activeGroup}
-        responderTab={responderTab}
-        canEditCurrentTab={canEditCurrentTab}
-        draftMap={draftMap}
-        setDraftMap={setDraftMap}
-        existingEvidenceForTab={existingEvidenceForTab}
-        pendingEvidence={pendingEvidence}
-        evDraftInputs={evDraftInputs}
-        setEvDraftInputs={setEvDraftInputs}
-        onAddEvidenceLocal={addEvidenceLocal}
-      />
+          <EvaluateCriteriaList
+            detail={detail}
+            activeGroup={activeGroup}
+            responderTab={responderTab}
+            canEditCurrentTab={canEditCurrentTab}
+            draftMap={draftMap}
+            setDraftMap={setDraftMap}
+            existingEvidenceForTab={existingEvidenceForTab}
+            pendingEvidence={pendingEvidence}
+            evDraftInputs={evDraftInputs}
+            setEvDraftInputs={setEvDraftInputs}
+            onAddEvidenceLocal={addEvidenceLocal}
+          />
+        </>
+      )}
 
       {canEditCurrentTab && (
         <div className="sticky bottom-16 lg:bottom-4 z-20 bg-white/95 backdrop-blur border border-[#d6ddd5] rounded-2xl p-3.5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

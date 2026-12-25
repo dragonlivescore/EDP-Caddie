@@ -20,6 +20,7 @@ import {
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { FeeExcelExportButton } from "@/components/admin/FeeExcelExportButton";
 import {
+  BOOKING_NIGHT_FLAT_FEE_VALUE,
   FEE_CATEGORY_META,
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
@@ -338,21 +339,32 @@ export function FeeTrackerClient({
 
   const dailyReconciliation = useMemo(() => {
     if (!selectedDateFilter) return null;
-    const activeDayEntries = overview.entries.filter(
-      (e) => !e.isVoided && e.feeDate === selectedDateFilter
-    );
+    const activeDayEntries = overview.entries.filter((e) => {
+      if (e.isVoided || e.feeDate !== selectedDateFilter) return false;
+      if (logCategoryFilter === "booking") {
+        return isBookingFeeCategory(e.feeCategory);
+      }
+      if (logCategoryFilter === "night") {
+        return isNightFeeCategory(e.feeCategory);
+      }
+      return true;
+    });
     const uniqueCaddies = new Set(activeDayEntries.map((e) => e.employeeId));
     const totalFee =
-      Math.round(
-        activeDayEntries.reduce((acc, e) => acc + e.feeValue, 0) * 100
-      ) / 100;
+      logCategoryFilter === "all"
+        ? Math.round(
+            activeDayEntries.reduce((acc, e) => acc + e.feeValue, 0) * 100
+          ) / 100
+        : Math.round(
+            activeDayEntries.length * BOOKING_NIGHT_FLAT_FEE_VALUE * 100
+          ) / 100;
     return {
       dateIso: selectedDateFilter,
       caddieCount: uniqueCaddies.size,
       entryCount: activeDayEntries.length,
       totalFee,
     };
-  }, [overview.entries, selectedDateFilter]);
+  }, [logCategoryFilter, overview.entries, selectedDateFilter]);
 
   const filteredEntries = useMemo(() => {
     const q = normalizeVietnamese(searchQuery);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   CalendarOff,
@@ -147,6 +147,9 @@ export function OpsTrackerClient({
     [caddies]
   );
 
+  const statsFetchSeqRef = useRef(0);
+  const statsAbortRef = useRef<AbortController | null>(null);
+
   const fetchStats = useCallback(
     async (opts: {
       mode: PeriodMode;
@@ -155,6 +158,10 @@ export function OpsTrackerClient({
       to: string;
       team: string;
     }) => {
+      const seq = ++statsFetchSeqRef.current;
+      statsAbortRef.current?.abort();
+      const controller = new AbortController();
+      statsAbortRef.current = controller;
       setLoading(true);
       try {
         const qs = new URLSearchParams();
@@ -165,11 +172,14 @@ export function OpsTrackerClient({
         }
         if (opts.team !== "all") qs.set("teamId", opts.team);
 
-        const res = await fetch(`/api/ops/stats?${qs.toString()}`);
-        const json = (await res.json()) as {
+        const res = await fetch(`/api/ops/stats?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        const json = (await res.json().catch(() => ({}))) as {
           data?: OpsStatisticsResult;
           error?: string;
         };
+        if (seq !== statsFetchSeqRef.current) return;
         if (res.ok && json.data) {
           setStats(json.data);
           setFromDate(json.data.fromDate);
@@ -177,8 +187,18 @@ export function OpsTrackerClient({
         } else if (json.error) {
           setToast({ type: "err", text: json.error });
         }
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        if (seq === statsFetchSeqRef.current) {
+          setToast({
+            type: "err",
+            text: "Không thể tải dữ liệu thống kê vận hành.",
+          });
+        }
       } finally {
-        setLoading(false);
+        if (seq === statsFetchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     []
@@ -479,7 +499,11 @@ export function OpsTrackerClient({
             clientRequestId,
           }),
         });
-        const json = (await res.json()) as { error?: string };
+        if (res.status >= 500) {
+          queueItemAndToast();
+          return;
+        }
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) {
           setToast({ type: "err", text: json.error || "Không thể ghi nhận phạt." });
           return;
@@ -507,7 +531,11 @@ export function OpsTrackerClient({
             clientRequestId,
           }),
         });
-        const json = (await res.json()) as { error?: string };
+        if (res.status >= 500) {
+          queueItemAndToast();
+          return;
+        }
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) {
           setToast({ type: "err", text: json.error || "Không thể đánh dấu." });
           return;
@@ -526,8 +554,18 @@ export function OpsTrackerClient({
       }
       setQuickOpen(false);
       refreshCurrent();
-    } catch {
-      queueItemAndToast();
+    } catch (err) {
+      if (err instanceof TypeError) {
+        queueItemAndToast();
+      } else {
+        setToast({
+          type: "err",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Không thể gửi thao tác vận hành.",
+        });
+      }
     } finally {
       setSubmitting(false);
     }

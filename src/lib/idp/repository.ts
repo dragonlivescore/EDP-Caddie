@@ -1046,6 +1046,15 @@ export function recordCourseEnrollmentForUser(
   if (!canManageTrainingSessions(actor) && !canManageIdpForEmployee(actor, emp)) {
     throw new Error("Bạn không có quyền ghi nhận kết quả đào tạo cho nhân sự này.");
   }
+  if (
+    actor.employeeId &&
+    actor.employeeId === emp.id &&
+    !actor.roles.includes("system_admin")
+  ) {
+    throw new Error(
+      "FORBIDDEN: Vi phạm tách bạch trách nhiệm (SoD): không thể tự ghi nhận điểm hoặc hoàn thành khóa đào tạo cho chính mình."
+    );
+  }
 
   const now = new Date().toISOString();
   const today = getTodayIsoLocal();

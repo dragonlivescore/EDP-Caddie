@@ -5,7 +5,7 @@ import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { canViewTalent9Box } from "@/lib/rbac/permissions";
 import { NINE_BOX_DEFINITIONS } from "@/lib/talent/constants";
 import { getTalentRepository } from "@/lib/talent/provider";
-import { formatDateVi } from "@/lib/utils";
+import { formatDateTimeVi, formatDateVi } from "@/lib/utils";
 import { PrintReportButton } from "@/components/reports/PrintReportButton";
 
 export const dynamic = "force-dynamic";
@@ -90,7 +90,7 @@ export default async function ExecutiveReportPrintPage() {
           </div>
           <div className="text-xs text-[#54665f] text-right">
             <p>Ngày xuất: {formatDateVi(data.generatedAt)}</p>
-            <p className="font-mono text-[11px]">{data.generatedAt.slice(0, 16).replace("T", " ")}</p>
+            <p className="font-mono text-[11px]">{formatDateTimeVi(data.generatedAt)}</p>
           </div>
         </header>
 

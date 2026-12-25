@@ -1,4 +1,4 @@
-const CACHE_NAME = "dragon-edp-shell-v2";
+const CACHE_NAME = "dragon-edp-shell-v3";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
@@ -59,20 +59,31 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/images/") ||
     url.pathname === "/manifest.webmanifest"
   ) {
+    // Stale-while-revalidate: trả nhanh từ cache đồng thời cập nhật ngầm bản mới nhất
     event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((response) => {
-            if (response.ok && response.type === "basic") {
-              const copy = response.clone();
-              caches
-                .open(CACHE_NAME)
-                .then((cache) => cache.put(request, copy))
-                .catch(() => undefined);
-            }
-            return response;
-          })
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(request).then((cached) => {
+          const networkFetch = fetch(request)
+            .then((response) => {
+              if (response.ok && response.type === "basic") {
+                cache.put(request, response.clone()).catch(() => undefined);
+              }
+              return response;
+            })
+            .catch(
+              () =>
+                cached ||
+                new Response("", {
+                  status: 504,
+                  statusText: "Gateway Timeout",
+                })
+            );
+          if (cached) {
+            event.waitUntil(networkFetch);
+            return cached;
+          }
+          return networkFetch;
+        })
       )
     );
   }

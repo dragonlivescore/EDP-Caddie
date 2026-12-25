@@ -6,6 +6,7 @@ import {
   updateUserProfileForAdmin,
 } from "@/lib/data/account-admin-service";
 import { getDataRepository } from "@/lib/data/provider";
+import { canManageUserAccounts } from "@/lib/rbac/permissions";
 
 const RoleEnum = z.enum([
   "gom",
@@ -120,9 +121,32 @@ export async function PATCH(request: Request) {
     const { userId, reason, fullName, employeeId, roles, scopedTeamIds, isActive } =
       parsed.data;
 
+    // Validate quyền trước khi ghi bất kỳ thay đổi nào (tránh cập nhật roles rồi mới 403 ở profile)
+    const wantsRoleMutation =
+      roles !== undefined || scopedTeamIds !== undefined || isActive !== undefined;
+    const wantsProfileMutation =
+      fullName !== undefined || employeeId !== undefined;
+
+    if (!wantsRoleMutation && !wantsProfileMutation) {
+      return NextResponse.json(
+        { error: "Không có trường dữ liệu nào cần cập nhật." },
+        { status: 400 }
+      );
+    }
+
+    if (wantsProfileMutation && !canManageUserAccounts(auth.session)) {
+      return NextResponse.json(
+        {
+          error:
+            "Chỉ System Admin hoặc Caddie Master mới có quyền sửa thông tin tài khoản.",
+        },
+        { status: 403 }
+      );
+    }
+
     let updated = null;
 
-    if (roles !== undefined || scopedTeamIds !== undefined || isActive !== undefined) {
+    if (wantsRoleMutation) {
       updated = await getDataRepository().updateUserAccountForAdmin(
         auth.session,
         userId,
@@ -131,19 +155,12 @@ export async function PATCH(request: Request) {
       );
     }
 
-    if (fullName !== undefined || employeeId !== undefined) {
+    if (wantsProfileMutation) {
       updated = await updateUserProfileForAdmin(auth.session, userId, {
         fullName,
         employeeId,
         reason,
       });
-    }
-
-    if (!updated) {
-      return NextResponse.json(
-        { error: "Không có trường dữ liệu nào cần cập nhật." },
-        { status: 400 }
-      );
     }
 
     return NextResponse.json({ data: updated });

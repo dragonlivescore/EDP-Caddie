@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { SANDBOX_SESSION_COOKIE } from "@/lib/auth/constants";
 import { isProductionRuntime } from "@/lib/auth/runtime-guard";
+import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -89,7 +90,26 @@ export async function middleware(request: NextRequest) {
     );
   }
 
-  if (pathname.startsWith("/api/auth/")) {
+  // Bảo vệ feature flag EDP ở cả tầng API (chặn truy cập trực tiếp khi cờ đang tắt)
+  if (
+    !isEdpModulesEnabled() &&
+    (pathname.startsWith("/api/assessments") ||
+      pathname.startsWith("/api/idp") ||
+      pathname.startsWith("/api/talent") ||
+      pathname.startsWith("/api/career-path") ||
+      pathname.startsWith("/api/onboarding") ||
+      pathname.startsWith("/api/reports"))
+  ) {
+    return applySecurityHeaders(
+      NextResponse.json(
+        { error: "Phân hệ Đánh giá / IDP / Talent hiện đang tắt." },
+        { status: 404 }
+      )
+    );
+  }
+
+  // Mọi API route đều tự gọi requireActiveApiSession() — bỏ qua gọi auth.getUser() lặp lại ở middleware
+  if (pathname.startsWith("/api/")) {
     return applySecurityHeaders(NextResponse.next());
   }
 

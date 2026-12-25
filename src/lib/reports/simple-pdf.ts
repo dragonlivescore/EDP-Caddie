@@ -5,21 +5,24 @@ import type {
 import { formatCompetencyGroupShortCode } from "@/lib/assessments/scoring";
 import { NINE_BOX_DEFINITIONS } from "@/lib/talent/constants";
 
-function toPdfSafeAscii(input: string): string {
-  const decomp = input
+function toAsciiPlain(input: string): string {
+  return input
     .replace(/đ/g, "d")
     .replace(/Đ/g, "D")
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  return decomp
-    .replace(/[^\x20-\x7e]/g, " ")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, " ");
+}
+
+function toPdfSafeAscii(input: string): string {
+  return toAsciiPlain(input)
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
     .replace(/\)/g, "\\)");
 }
 
 function wrapText(text: string, maxLen = 86): string[] {
-  const clean = toPdfSafeAscii(text).trim();
+  const clean = toAsciiPlain(text).trim();
   if (!clean) return [];
   const words = clean.split(/\s+/);
   const lines: string[] = [];

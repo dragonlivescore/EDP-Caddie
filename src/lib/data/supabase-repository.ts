@@ -133,10 +133,32 @@ function publicViewRowToCard(row: SqlRow): PublicCaddieCard {
   };
 }
 
+const DB_TRIGGER_AUTO_HISTORY_TYPES = new Set([
+  "hire",
+  "cd_code_change",
+  "team_change",
+  "position_change",
+  "grade_change",
+  "contract_change",
+  "status_change",
+]);
+
 export class SupabaseDataRepository implements DataRepository {
   readonly mode = "supabase" as const;
 
   constructor(private readonly customClientFactory?: SupabaseClientFactory) {}
+
+  /**
+   * Trên Supabase thật, trigger `trg_employees_auto_history` đã tự động chèn các sự kiện
+   * lifecycle vào `employee_history`. Lọc bỏ các loại này để tránh chèn trùng vĩnh viễn.
+   * (Giữ nguyên khi chạy test với customClientFactory giả lập không có Postgres trigger.)
+   */
+  private filterManualHistoryEvents(
+    events: EmployeeHistoryEvent[]
+  ): EmployeeHistoryEvent[] {
+    if (this.customClientFactory) return events;
+    return events.filter((ev) => !DB_TRIGGER_AUTO_HISTORY_TYPES.has(ev.eventType));
+  }
 
   private async getClient(): Promise<SupabaseLikeClient> {
     const client = this.customClientFactory
@@ -303,10 +325,11 @@ export class SupabaseDataRepository implements DataRepository {
       "reporting_lines",
       newLines.map(reportingLineToRow)
     );
+    const historyToInsert = this.filterManualHistoryEvents(newHistory);
     await insertRows(
       client,
       "employee_history",
-      newHistory.map(employeeHistoryEventToRow)
+      historyToInsert.map(employeeHistoryEventToRow)
     );
     await insertRows(
       client,
@@ -391,10 +414,11 @@ export class SupabaseDataRepository implements DataRepository {
     const newAudits = snapshot.auditLogs.filter(
       (a) => !beforeAuditIds.has(a.id)
     );
+    const historyToInsert = this.filterManualHistoryEvents(newHistory);
     await insertRows(
       client,
       "employee_history",
-      newHistory.map(employeeHistoryEventToRow)
+      historyToInsert.map(employeeHistoryEventToRow)
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
 
@@ -893,10 +917,11 @@ export class SupabaseDataRepository implements DataRepository {
       "reporting_lines",
       newLines.map(reportingLineToRow)
     );
+    const historyToInsert = this.filterManualHistoryEvents(newHistory);
     await insertRows(
       client,
       "employee_history",
-      newHistory.map(employeeHistoryEventToRow)
+      historyToInsert.map(employeeHistoryEventToRow)
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
 
@@ -977,7 +1002,9 @@ export class SupabaseDataRepository implements DataRepository {
     }
     const newLines = snapshot.reportingLines.filter((r) => !prevLineById.has(r.id));
     await insertRows(client, "reporting_lines", newLines.map(reportingLineToRow));
-    const newHistory = snapshot.history.filter((h) => !prevHistIds.has(h.id));
+    const newHistory = this.filterManualHistoryEvents(
+      snapshot.history.filter((h) => !prevHistIds.has(h.id))
+    );
     await insertRows(client, "employee_history", newHistory.map(employeeHistoryEventToRow));
     const newAudits = snapshot.auditLogs.filter((a) => !prevAuditIds.has(a.id));
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));

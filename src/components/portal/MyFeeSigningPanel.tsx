@@ -122,7 +122,8 @@ export function MyFeeSigningPanel({
   const [offlineQueue, setOfflineQueue] = useState<OfflineFeeItem[]>([]);
   const [isOnline, setIsOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  // Khởi tạo null để tránh lệch SSR/client hydration với Date.now(); cập nhật ngay sau mount
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
   const refreshSeqRef = useRef(0);
   const periodCodeRef = useRef(initialOverview.periodCode);
@@ -151,8 +152,13 @@ export function MyFeeSigningPanel({
     ? displayedEntries
     : displayedEntries.slice(0, INITIAL_VISIBLE_ENTRIES);
 
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
+
   const hasActiveSelfVoidCandidate = useMemo(
     () =>
+      nowMs !== null &&
       activeEntries.some(
         (e) => e.canVoid && isWithinSelfVoidWindow(e.createdAt, nowMs)
       ),
@@ -967,13 +973,15 @@ export function MyFeeSigningPanel({
             {/* Server Entries */}
             {visibleEntries.map((entry) => {
               const isOwnWithinWindow =
+                nowMs !== null &&
                 !entry.isVoided &&
                 entry.canVoid &&
                 Boolean(currentUserId && entry.recordedBy === currentUserId) &&
                 isWithinSelfVoidWindow(entry.createdAt, nowMs);
-              const remainingMin = isOwnWithinWindow
-                ? getRemainingSelfVoidMinutes(entry.createdAt, nowMs)
-                : 0;
+              const remainingMin =
+                isOwnWithinWindow && nowMs !== null
+                  ? getRemainingSelfVoidMinutes(entry.createdAt, nowMs)
+                  : 0;
               return (
                 <div
                   key={entry.id}

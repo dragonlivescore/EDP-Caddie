@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ClipboardCheck,
@@ -160,7 +160,10 @@ export function AssessmentsHubClient({
     [cycles, selectedCycleId]
   );
 
+  const cycleFetchSeqRef = useRef(0);
+
   async function refreshCycleData(cycleId: string) {
+    const seq = ++cycleFetchSeqRef.current;
     setLoading(true);
     try {
       const [cycleRes, calRes] = await Promise.all([
@@ -169,6 +172,7 @@ export function AssessmentsHubClient({
           ? fetch(`/api/assessments/cycles/${cycleId}/calibration`)
           : Promise.resolve(null),
       ]);
+      if (seq !== cycleFetchSeqRef.current) return;
       if (cycleRes.ok) {
         const json = (await cycleRes.json()) as {
           data: {
@@ -176,6 +180,7 @@ export function AssessmentsHubClient({
             assignments: AssessmentAssignmentListItem[];
           };
         };
+        if (seq !== cycleFetchSeqRef.current) return;
         setCycles((prev) =>
           prev.map((c) => (c.id === cycleId ? json.data.cycle : c))
         );
@@ -183,10 +188,13 @@ export function AssessmentsHubClient({
       }
       if (calRes && calRes.ok) {
         const calJson = (await calRes.json()) as { data: CalibrationOverview };
+        if (seq !== cycleFetchSeqRef.current) return;
         setCalibration(calJson.data);
       }
     } finally {
-      setLoading(false);
+      if (seq === cycleFetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }
 

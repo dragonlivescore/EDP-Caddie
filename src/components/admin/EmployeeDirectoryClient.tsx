@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { StarRatingBadge } from "@/components/ui/StarRatingBadge";
+import { compressAvatarImageFile } from "@/lib/hr/client-image-compress";
 import {
   requiresCdCodeForPosition,
   shouldDisplayCaddieStars,
@@ -536,12 +537,19 @@ export function EmployeeDirectoryClient({
         return;
       }
       if (newAvatarFile && json.data?.id) {
+        const preparedFile = await compressAvatarImageFile(newAvatarFile);
         const fd = new FormData();
-        fd.append("file", newAvatarFile);
-        await fetch(`/api/employees/${json.data.id}/avatar`, {
+        fd.append("file", preparedFile);
+        const avatarRes = await fetch(`/api/employees/${json.data.id}/avatar`, {
           method: "POST",
           body: fd,
         });
+        if (!avatarRes.ok) {
+          console.warn("[EmployeeDirectory] Avatar upload failed after employee creation");
+        }
+      }
+      if (newAvatarPreview) {
+        URL.revokeObjectURL(newAvatarPreview);
       }
       setShowCreate(false);
       setNewAvatarFile(null);
@@ -1009,6 +1017,9 @@ export function EmployeeDirectoryClient({
                     accept="image/jpeg,image/png,image/webp"
                     onChange={(e) => {
                       const f = e.target.files?.[0] ?? null;
+                      if (newAvatarPreview) {
+                        URL.revokeObjectURL(newAvatarPreview);
+                      }
                       if (!f) {
                         setNewAvatarFile(null);
                         setNewAvatarPreview(null);

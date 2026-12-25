@@ -247,6 +247,7 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
       decision: "accepted" | "rejected";
       resolutionNote: string;
       adjustedFinalScore?: number;
+      expectedAssignmentId?: string;
     }
   ): Promise<AssessmentAssignmentDetail> {
     return resolveAppealForUser(actor, appealId, input);
