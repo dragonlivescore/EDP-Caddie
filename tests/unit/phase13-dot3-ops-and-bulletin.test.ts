@@ -30,6 +30,7 @@ import {
 } from "@/lib/announcements/repository";
 import { SupabaseAnnouncementRepository } from "@/lib/announcements/supabase-repository";
 import { canManageAnnouncements } from "@/lib/rbac/permissions";
+import { formatDateTimeVi, formatDateVi } from "@/lib/utils";
 import type {
   SupabaseLikeClient,
   SupabaseQueryBuilder,
@@ -604,5 +605,15 @@ describe("Phase 13 — Đợt 3: Excel CA LV, Anomaly Detection, System Alerts, 
     expect(wb.getWorksheet("FEE ĐÈN ĐÊM")!.getRow(rowIdx).getCell(38).value).toMatchObject({
       result: 2,
     });
+  });
+
+  it("formats timestamps in Asia/Ho_Chi_Minh (UTC+7) regardless of server timezone", () => {
+    // 07:15 UTC = 14:15 GMT+7 (same day)
+    expect(formatDateTimeVi("2026-12-25T07:15:00.000Z")).toBe("14:15 25/12/2026");
+    // 20:30 UTC = 03:30 GMT+7 next day
+    expect(formatDateTimeVi("2026-12-25T20:30:00.000Z")).toBe("03:30 26/12/2026");
+    expect(formatDateVi("2026-12-25T20:30:00.000Z")).toBe("26/12/2026");
+    // Pure YYYY-MM-DD stays unchanged
+    expect(formatDateVi("2026-12-25")).toBe("25/12/2026");
   });
 });
