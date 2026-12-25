@@ -519,4 +519,90 @@ describe("Phase 13 — Đợt 3: Excel CA LV, Anomaly Detection, System Alerts, 
       result: 1,
     });
   });
+
+  it("counts every booking and night entry as flat 1 (18h) while keeping hole-based multiplier on daily fee", async () => {
+    const cd = listEmployeesForUser(GOM_USER).find((e) => Boolean(e.cdCode))!;
+    // 2 lượt Booking trong cùng 1 ngày 2026-12-10 (36h + 9h):
+    // - FEE HÀNG NGÀY ngày 10/12 = 2 + 0.5 = 2.5
+    // - FEE BOOKING ngày 10/12 = 1 + 1 = 2 (nhập 2 lần = 2 lượt)
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-10",
+      feeCategory: "booking",
+      holes: 36,
+    });
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-10",
+      feeCategory: "booking",
+      holes: 9,
+    });
+    // 1 lượt Đèn đêm 27h ngày 2026-12-11 -> daily +1.5, night +1
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-11",
+      feeCategory: "night",
+      holes: 27,
+    });
+    // 1 lượt Booking + Đèn đêm 54h ngày 2026-12-12 -> daily +3, booking +1, night +1
+    signFeeForUser(MASTER_USER, {
+      employeeId: cd.id,
+      feeDate: "2026-12-12",
+      feeCategory: "booking_night",
+      holes: 54,
+    });
+
+    const overview = getFeePeriodOverviewForUser(GOM_USER, {
+      periodCode: "2026-12",
+      includeVoided: false,
+    });
+    const row = overview.byCaddie.find((r) => r.employeeId === cd.id)!;
+
+    expect(overview.totals.dailyFee).toBe(7); // 2 + 0.5 + 1.5 + 3
+    expect(overview.totals.bookingEntries).toBe(3);
+    expect(overview.totals.bookingFee).toBe(3); // 1 + 1 + 1
+    expect(overview.totals.nightEntries).toBe(2);
+    expect(overview.totals.nightFee).toBe(2); // 1 + 1
+
+    expect(row.dailyByDate["2026-12-10"]).toBe(2.5);
+    expect(row.dailyByDate["2026-12-11"]).toBe(1.5);
+    expect(row.dailyByDate["2026-12-12"]).toBe(3);
+    expect(row.dailyTotal).toBe(7);
+
+    expect(row.bookingByDate["2026-12-10"]).toBe(2);
+    expect(row.bookingByDate["2026-12-12"]).toBe(1);
+    expect(row.bookingTotal).toBe(3);
+
+    expect(row.nightByDate["2026-12-11"]).toBe(1);
+    expect(row.nightByDate["2026-12-12"]).toBe(1);
+    expect(row.nightTotal).toBe(2);
+
+    const bytes = await buildFeePeriodWorkbookBytes({
+      periodCode: overview.periodCode,
+      dates: overview.dates,
+      byCaddie: overview.byCaddie,
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+    );
+    const rowIdx =
+      overview.byCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
+    // 2026-12-10 -> col 22, 2026-12-11 -> col 23, 2026-12-12 -> col 24
+    expect(wb.getWorksheet("FEE HÀNG NGÀY")!.getRow(rowIdx).getCell(38).value).toMatchObject({
+      result: 7,
+    });
+    expect(wb.getWorksheet("FEE BOOKING")!.getRow(rowIdx).getCell(22).value).toBe(2);
+    expect(wb.getWorksheet("FEE BOOKING")!.getRow(rowIdx).getCell(38).value).toMatchObject({
+      result: 3,
+    });
+    expect(wb.getWorksheet("FEE BOOKING")!.getRow(rowIdx).getCell(39).value).toMatchObject({
+      result: 2, // 2 active booking days (10/12 and 12/12)
+    });
+    expect(wb.getWorksheet("FEE ĐÈN ĐÊM")!.getRow(rowIdx).getCell(23).value).toBe(1);
+    expect(wb.getWorksheet("FEE ĐÈN ĐÊM")!.getRow(rowIdx).getCell(24).value).toBe(1);
+    expect(wb.getWorksheet("FEE ĐÈN ĐÊM")!.getRow(rowIdx).getCell(38).value).toMatchObject({
+      result: 2,
+    });
+  });
 });

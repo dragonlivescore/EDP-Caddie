@@ -545,7 +545,7 @@ export function MyFeeSigningPanel({
         </div>
         <div className="rounded-xl bg-[#f4f6ff] border border-indigo-100 p-3">
           <p className="text-[11px] text-indigo-800 font-semibold">
-            Trong đó: Booking
+            Fee Booking (1 lượt/lần)
           </p>
           <p className="text-lg font-bold font-mono text-indigo-800 mt-0.5">
             {formatFeeNumber(mySummary?.bookingTotal ?? 0)}
@@ -553,7 +553,7 @@ export function MyFeeSigningPanel({
         </div>
         <div className="rounded-xl bg-[#fffaf0] border border-amber-200/80 p-3">
           <p className="text-[11px] text-amber-800 font-semibold">
-            Trong đó: Đèn đêm
+            Fee Đèn đêm (1 lượt/lần)
           </p>
           <p className="text-lg font-bold font-mono text-amber-800 mt-0.5">
             {formatFeeNumber(mySummary?.nightTotal ?? 0)}
@@ -592,10 +592,13 @@ export function MyFeeSigningPanel({
           {/* Mặc định tính vào Fee hàng ngày + 2 dấu tích lớn Booking & Đèn đêm */}
           <div className="space-y-2">
             <span className="text-xs font-semibold text-[#15342d] block">
-              Mỗi lượt ký luôn tính là{" "}
-              <span className="text-[#08634e] font-bold">1 fee</span> vào Tổng
-              Fee hàng ngày. Tích chọn bên dưới chỉ để đánh dấu phân loại (không
-              nhân đôi fee):
+              <span className="text-[#08634e] font-bold">Fee hàng ngày</span>{" "}
+              tính theo số hố. Riêng{" "}
+              <span className="text-indigo-800 font-bold">Booking</span> &amp;{" "}
+              <span className="text-amber-800 font-bold">Đèn đêm</span> mỗi lần
+              ký luôn tính cố định{" "}
+              <span className="font-bold">1 lượt (18h)</span> — đi 2 lượt thì
+              nhập 2 lần:
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -625,8 +628,8 @@ export function MyFeeSigningPanel({
                   </p>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
                     {isBookingChecked
-                      ? "Đang tích chọn · Đưa vào bảng Booking"
-                      : "Tích chọn nếu là lượt Booking"}
+                      ? "Đang chọn · Bảng Booking tính 1 lượt (18h)/lần ký"
+                      : "Mỗi lần ký tính 1 lượt (18h) vào bảng Booking"}
                   </p>
                 </div>
               </button>
@@ -658,8 +661,8 @@ export function MyFeeSigningPanel({
                   </p>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
                     {isNightChecked
-                      ? "Đang tích chọn · Đưa vào bảng Đèn đêm"
-                      : "Tích chọn nếu là lượt Đèn đêm"}
+                      ? "Đang chọn · Bảng Đèn đêm tính 1 lượt (18h)/lần ký"
+                      : "Mỗi lần ký tính 1 lượt (18h) vào bảng Đèn đêm"}
                   </p>
                 </div>
               </button>
@@ -1095,8 +1098,8 @@ export function MyFeeSigningPanel({
                 <span className="text-[#536d64]">Phân loại</span>
                 <strong className="text-[#08634e] text-right">
                   {category === "daily"
-                    ? "Fee thường (tính vào tổng ngày)"
-                    : `Đánh dấu: ${FEE_CATEGORY_META[category].shortLabel} (vẫn tính 1 fee ngày)`}
+                    ? "Fee thường (tính theo số hố)"
+                    : `${FEE_CATEGORY_META[category].shortLabel} (1 lượt/18h · ngày tính ${selectedOpt.shortFee} fee)`}
                 </strong>
               </div>
               <div className="flex justify-between gap-2">

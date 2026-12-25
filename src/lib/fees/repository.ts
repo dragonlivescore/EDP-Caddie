@@ -6,6 +6,7 @@ import type {
   VoidFeeInput,
 } from "./interface";
 import {
+  BOOKING_NIGHT_FLAT_FEE_VALUE,
   FEE_CATEGORY_META,
   SELF_VOID_WINDOW_MINUTES,
   getFeePeriodByKey,
@@ -241,21 +242,29 @@ export function getFeePeriodOverviewForUser(
     );
     summary.dailyTotal = round2(summary.dailyTotal + entry.feeValue);
 
+    // Fee Booking & Fee Đèn đêm: mỗi lượt ký luôn tính cố định = 1 (1 lượt = 18h),
+    // không nhân hệ số theo số hố (nếu đi 2 lượt trong ngày thì ký 2 lần).
     if (isBookingFeeCategory(entry.feeCategory)) {
       bookingEntries += 1;
-      bookingFee = round2(bookingFee + entry.feeValue);
+      bookingFee = round2(bookingFee + BOOKING_NIGHT_FLAT_FEE_VALUE);
       summary.bookingByDate[entry.feeDate] = round2(
-        (summary.bookingByDate[entry.feeDate] ?? 0) + entry.feeValue
+        (summary.bookingByDate[entry.feeDate] ?? 0) +
+          BOOKING_NIGHT_FLAT_FEE_VALUE
       );
-      summary.bookingTotal = round2(summary.bookingTotal + entry.feeValue);
+      summary.bookingTotal = round2(
+        summary.bookingTotal + BOOKING_NIGHT_FLAT_FEE_VALUE
+      );
     }
     if (isNightFeeCategory(entry.feeCategory)) {
       nightEntries += 1;
-      nightFee = round2(nightFee + entry.feeValue);
+      nightFee = round2(nightFee + BOOKING_NIGHT_FLAT_FEE_VALUE);
       summary.nightByDate[entry.feeDate] = round2(
-        (summary.nightByDate[entry.feeDate] ?? 0) + entry.feeValue
+        (summary.nightByDate[entry.feeDate] ?? 0) +
+          BOOKING_NIGHT_FLAT_FEE_VALUE
       );
-      summary.nightTotal = round2(summary.nightTotal + entry.feeValue);
+      summary.nightTotal = round2(
+        summary.nightTotal + BOOKING_NIGHT_FLAT_FEE_VALUE
+      );
     }
   }
 

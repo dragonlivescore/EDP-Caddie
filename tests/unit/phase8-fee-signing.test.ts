@@ -260,7 +260,8 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
     expect(overview.totals.dailyEntries).toBe(1);
     expect(overview.totals.dailyFee).toBe(0.5);
     expect(overview.totals.nightEntries).toBe(1);
-    expect(overview.totals.nightFee).toBe(0.5);
+    // Đèn đêm & Booking luôn tính cố định 1 lượt (18h)/lần ký (kể cả chọn 9h/27h/36h)
+    expect(overview.totals.nightFee).toBe(1);
     expect(overview.entries[0].canVoid).toBe(false);
 
     // Secretary CANNOT void
@@ -520,16 +521,18 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
     expect(dailySheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
     expect(dailySheet.getRow(rowIdx).getCell(33).value).toBe(1);
 
-    // Sheet 2 (FEE BOOKING) & Sheet 3 (FEE ĐÈN ĐÊM) đều nhận lượt booking_night (21/12 = 1)
+    // Sheet 2 (FEE BOOKING) & Sheet 3 (FEE ĐÈN ĐÊM): mỗi lần ký luôn tính cố định = 1 lượt (18h)
+    // Booking: 10/12 (36h -> 1) + 21/12 (18h -> 1) => tổng = 2
     const bookingTotalCell = bookingSheet.getRow(rowIdx).getCell(38);
-    expect(bookingTotalCell.value).toMatchObject({ result: 3 });
+    expect(bookingTotalCell.value).toMatchObject({ result: 2 });
     expect(bookingSheet.getRow(rowIdx).getCell(8).value).toBeNull();
-    expect(bookingSheet.getRow(rowIdx).getCell(22).value).toBe(2);
+    expect(bookingSheet.getRow(rowIdx).getCell(22).value).toBe(1);
     expect(bookingSheet.getRow(rowIdx).getCell(33).value).toBe(1);
 
+    // Đèn đêm: 20/12 (9h -> 1) + 21/12 (18h -> 1) => tổng = 2
     const nightTotalCell = nightSheet.getRow(rowIdx).getCell(38);
-    expect(nightTotalCell.value).toMatchObject({ result: 1.5 });
-    expect(nightSheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
+    expect(nightTotalCell.value).toMatchObject({ result: 2 });
+    expect(nightSheet.getRow(rowIdx).getCell(32).value).toBe(1);
     expect(nightSheet.getRow(rowIdx).getCell(33).value).toBe(1);
   });
 });

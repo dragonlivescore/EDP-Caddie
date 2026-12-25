@@ -1056,8 +1056,8 @@ export function FeeTrackerClient({
               </h2>
               <p className="text-xs text-[#536d64]">
                 {canSignAny
-                  ? "Mỗi lượt ký luôn tính là 1 fee vào Tổng Fee hàng ngày. Tích chọn Booking và/hoặc Đèn đêm nếu áp dụng (chỉ để đánh dấu phân loại, không cộng thêm fee)."
-                  : `Tự ký fee trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất (mỗi lượt luôn tính là 1 fee vào Tổng Fee hàng ngày).`}
+                  ? "Fee hàng ngày tính theo hệ số số hố (9–72 hố = 0.5–4 fee). Riêng Booking & Đèn đêm mỗi lần ký tính cố định 1 lượt (18h); đi 2 lượt nhập 2 lần."
+                  : `Tự ký fee trong vòng ${SELF_SIGN_LOOKBACK_DAYS} ngày gần nhất (Fee hàng ngày tính theo số hố · Booking/Đèn đêm luôn tính 1 lượt/18h).`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1124,7 +1124,7 @@ export function FeeTrackerClient({
                     )}
                   </div>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
-                    Vẫn tính 1 fee trong tổng ngày · xuất thêm vào bảng Booking
+                    Fee ngày tính theo số hố · bảng Booking luôn tính 1 lượt (18h)/lần ký
                   </p>
                 </div>
               </button>
@@ -1162,7 +1162,7 @@ export function FeeTrackerClient({
                     )}
                   </div>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
-                    Vẫn tính 1 fee trong tổng ngày · xuất thêm vào bảng Đèn đêm
+                    Fee ngày tính theo số hố · bảng Đèn đêm luôn tính 1 lượt (18h)/lần ký
                   </p>
                 </div>
               </button>
@@ -1401,7 +1401,9 @@ export function FeeTrackerClient({
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
               <p className="text-[11px] text-[#536d64]">
-                Có thể ký nhiều lượt trong cùng 1 ngày (hệ thống tự cộng dồn vào ô ngày đó khi xuất Excel).
+                {isBookingChecked || isNightChecked
+                  ? `Fee hàng ngày cộng ${selectedHoleOption.shortFee} (${selectedHoleOption.label}) · riêng Booking/Đèn đêm luôn tính 1 lượt (18h)/lần ký (đi 2 lượt nhập 2 lần).`
+                  : "Có thể ký nhiều lượt trong cùng 1 ngày (hệ thống tự cộng dồn vào ô ngày đó khi xuất Excel)."}
               </p>
               <button
                 type="submit"

@@ -65,8 +65,8 @@ export default async function AdminFeesPage() {
         </h1>
         <p className="text-xs sm:text-sm text-[#536d64] mt-1">
           Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Quản lý 3 bảng{" "}
-          <strong>FEE HÀNG NGÀY</strong>, <strong>FEE BOOKING</strong> và{" "}
-          <strong>FEE ĐÈN ĐÊM</strong> với quy đổi 9–72 hố (0.5–4 fee).
+          <strong>FEE HÀNG NGÀY</strong> (quy đổi 9–72 hố = 0.5–4 fee),{" "}
+          <strong>FEE BOOKING</strong> và <strong>FEE ĐÈN ĐÊM</strong> (mỗi lần ký tính cố định 1 lượt / 18h).
         </p>
       </div>
 

@@ -4,6 +4,13 @@ import { getCurrentFeePeriod, getTodayIsoLocal } from "@/lib/utils";
 export const SELF_SIGN_LOOKBACK_DAYS = 7;
 export const SELF_VOID_WINDOW_MINUTES = 10;
 export const SELF_VOID_WINDOW_MS = SELF_VOID_WINDOW_MINUTES * 60 * 1000;
+/**
+ * Quy ước tính phí Booking & Đèn đêm:
+ * - Fee hàng ngày tính theo hệ số số hố (9h=0.5, 18h=1, 27h=1.5, 36h=2...).
+ * - Riêng Fee Booking & Fee Đèn đêm mỗi lần ký luôn tính cố định = 1 lượt (18h);
+ *   nếu đi 2 lượt trong ngày thì nhập 2 lần ký.
+ */
+export const BOOKING_NIGHT_FLAT_FEE_VALUE = 1;
 
 export function isWithinSelfVoidWindow(
   createdAtIso: string | null | undefined,
