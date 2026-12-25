@@ -61,9 +61,12 @@ export function LoginClient({
         setError(json.error || "Đăng nhập thất bại");
         return;
       }
+      const isSafeNextPath = Boolean(
+        nextPath && /^\/(?![/\\])/.test(nextPath)
+      );
       const destination = json.mustChangePassword
         ? json.redirectTo || "/change-password?forced=1"
-        : nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
+        : isSafeNextPath && nextPath
           ? nextPath
           : json.redirectTo || "/admin";
       router.push(destination);

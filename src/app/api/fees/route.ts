@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireActiveApiSession } from "@/lib/auth/session";
 import { getFeeRepository } from "@/lib/fees/provider";
 import { VALID_FEE_HOLES } from "@/lib/fees/period";
+import { isValidIsoCalendarDate } from "@/lib/utils";
 import type { FeeCategory } from "@/types/domain";
 
 const SignFeeSchema = z.object({
@@ -10,7 +11,10 @@ const SignFeeSchema = z.object({
   cdCode: z.string().trim().min(1).max(20).optional(),
   feeDate: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phục vụ không hợp lệ (YYYY-MM-DD)"),
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phục vụ không hợp lệ (YYYY-MM-DD)")
+    .refine((v) => isValidIsoCalendarDate(v), {
+      message: "Ngày phục vụ không tồn tại trên lịch dương.",
+    }),
   feeCategory: z.enum(["daily", "booking", "night", "booking_night"]),
   holes: z.coerce
     .number()
@@ -97,8 +101,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể ghi nhận ký fee";
-    const status =
-      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền") ? 403 : 400;
-    return NextResponse.json({ error: msg }, { status });
+    const isForbidden =
+      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền");
+    const isTransientServer =
+      msg.startsWith("Lỗi đọc dữ liệu") ||
+      msg.startsWith("Lỗi ghi dữ liệu") ||
+      msg.startsWith("Lỗi cập nhật") ||
+      msg.includes("Chưa xác thực phiên Supabase") ||
+      msg.includes("fetch failed") ||
+      msg.includes("ECONNREFUSED") ||
+      msg.includes("timeout");
+    const status = isForbidden ? 403 : isTransientServer ? 503 : 400;
+    return NextResponse.json(
+      {
+        error: isTransientServer
+          ? "Hệ thống dữ liệu đang bận, vui lòng thử lại sau giây lát."
+          : msg.replace(/^FORBIDDEN:\s*/, ""),
+      },
+      { status }
+    );
   }
 }

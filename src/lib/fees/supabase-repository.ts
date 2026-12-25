@@ -5,7 +5,11 @@ import type {
   SignFeeInput,
   VoidFeeInput,
 } from "./interface";
-import { getFeePeriodByKey, getFeePeriodForDate } from "./period";
+import {
+  getFeePeriodByKey,
+  getFeePeriodForDate,
+  parseStrictFeePeriodKey,
+} from "./period";
 import {
   getFeePeriodOverviewForUser,
   recordFeeExportAudit,
@@ -110,6 +114,7 @@ export class SupabaseFeeRepository implements FeeRepository {
       org: true,
       employees: true,
       privateDetails: true,
+      privateDetailsSelect: "employee_id, gender",
       fees: true,
       feeFilter: {
         startDate: resolved.startDate,
@@ -235,7 +240,28 @@ export class SupabaseFeeRepository implements FeeRepository {
       await insertRows(client, "fee_entries", newEntries.map(feeEntryToRow));
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("23505") || msg.includes("uq_fee_entries_client_request")) {
+      if (
+        clientRequestId &&
+        (msg.includes("23505") || msg.includes("uq_fee_entries_client_request"))
+      ) {
+        // Concurrent idempotent retry: fetch existing row and return cleanly if accessible
+        const existingRow = await this.fetchSingleByEq(
+          client,
+          "fee_entries",
+          "client_request_id",
+          clientRequestId
+        );
+        if (existingRow) {
+          const existingEntry = rowToFeeEntry(existingRow);
+          const replaySnapshot = createEmptySandboxDatabase();
+          replaySnapshot.feeEntries.push(existingEntry);
+          replaySnapshot.employees.push(...snapshot.employees);
+          replaySnapshot.teams.push(...snapshot.teams);
+          replaySnapshot.feePeriods.push(...snapshot.feePeriods);
+          return runWithDbSnapshot(replaySnapshot, () =>
+            signFeeForUser(actor, input)
+          );
+        }
         throw new Error(
           "Lượt ký fee này đã được ghi nhận trước đó (trùng mã chống lặp). Vui lòng tải lại danh sách để kiểm tra."
         );
@@ -360,7 +386,7 @@ export class SupabaseFeeRepository implements FeeRepository {
     input: SetFeePeriodStatusInput
   ): Promise<FeePeriodRecord> {
     const client = await this.getClient();
-    const resolved = getFeePeriodByKey(input.periodCode);
+    const resolved = parseStrictFeePeriodKey(input.periodCode);
     const existingPeriodRow = await this.fetchSingleByEq(
       client,
       "fee_periods",

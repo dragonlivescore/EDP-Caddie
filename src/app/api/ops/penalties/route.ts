@@ -48,7 +48,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể ghi nhận phạt";
-    const status = msg.includes("không có quyền") ? 403 : 400;
-    return NextResponse.json({ error: msg }, { status });
+    const isForbidden =
+      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền");
+    const isTransientServer =
+      msg.startsWith("Lỗi đọc dữ liệu") ||
+      msg.startsWith("Lỗi ghi dữ liệu") ||
+      msg.startsWith("Lỗi cập nhật") ||
+      msg.includes("Chưa xác thực phiên Supabase") ||
+      msg.includes("fetch failed") ||
+      msg.includes("ECONNREFUSED") ||
+      msg.includes("timeout");
+    const status = isForbidden ? 403 : isTransientServer ? 503 : 400;
+    return NextResponse.json(
+      {
+        error: isTransientServer
+          ? "Hệ thống dữ liệu đang bận, vui lòng thử lại sau giây lát."
+          : msg.replace(/^FORBIDDEN:\s*/, ""),
+      },
+      { status }
+    );
   }
 }

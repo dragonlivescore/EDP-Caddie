@@ -482,6 +482,11 @@ export async function resetUserPasswordForAdmin(
       "FORBIDDEN: Chỉ System Admin hoặc Caddie Master mới có quyền reset mật khẩu."
     );
   }
+  if (targetUserId === actor.id) {
+    throw new Error(
+      "FORBIDDEN: Không thể tự reset mật khẩu tài khoản của chính mình tại đây. Vui lòng sử dụng trang Đổi mật khẩu."
+    );
+  }
   const reason = input.reason.trim();
   if (reason.length < 3) {
     throw new Error("Vui lòng nhập lý do reset mật khẩu (tối thiểu 3 ký tự).");

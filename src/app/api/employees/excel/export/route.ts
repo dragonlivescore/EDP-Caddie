@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import { buildEmployeeExportWorkbook } from "@/lib/excel/employees-excel";
+import { getTodayIsoLocal } from "@/lib/utils";
 import { hasPermission } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
@@ -66,7 +67,7 @@ export async function GET(request: Request) {
     headers: {
       "Content-Type":
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="EDP_Caddie_DanhSach_${new Date().toISOString().slice(0, 10)}.xlsx"`,
+      "Content-Disposition": `attachment; filename="EDP_Caddie_DanhSach_${getTodayIsoLocal()}.xlsx"`,
     },
   });
 }

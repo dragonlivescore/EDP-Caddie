@@ -17,6 +17,7 @@ import {
   isNightFeeCategory,
   isWithinSelfSignWindow,
   isWithinSelfVoidWindow,
+  parseStrictFeePeriodKey,
 } from "./period";
 import {
   appendAuditLog,
@@ -32,7 +33,11 @@ import {
   canSignSelfFee,
   canVoidFeeRecord,
 } from "@/lib/rbac/permissions";
-import { normalizeCdCode, sortCdCodeAsc } from "@/lib/utils";
+import {
+  isValidIsoCalendarDate,
+  normalizeCdCode,
+  sortCdCodeAsc,
+} from "@/lib/utils";
 import type {
   Employee,
   FeeCaddiePeriodSummary,
@@ -356,7 +361,7 @@ export function signFeeForUser(
 
   // Validate date & category & holes first
   const feeDate = (input.feeDate ?? "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(feeDate)) {
+  if (!isValidIsoCalendarDate(feeDate)) {
     throw new Error("Ngày phục vụ không hợp lệ (định dạng YYYY-MM-DD).");
   }
   if (!VALID_CATEGORIES.has(input.feeCategory)) {
@@ -365,20 +370,7 @@ export function signFeeForUser(
   const feeValue = holesToFeeValue(Number(input.holes));
   const holes = Number(input.holes) as FeeHoles;
 
-  // Idempotency via clientRequestId (prevents duplicate inserts on mobile retries / offline sync)
   const clientRequestId = input.clientRequestId?.trim() || null;
-  if (clientRequestId) {
-    const duplicate = db.feeEntries.find(
-      (e) => e.clientRequestId === clientRequestId
-    );
-    if (duplicate) {
-      const dupEmp = db.employees.find((e) => e.id === duplicate.employeeId);
-      if (dupEmp && canReadFeesForEmployee(actor, dupEmp)) {
-        const lockInfo = isDateInLockedPeriod(db, duplicate.feeDate);
-        return toFeeEntryView(db, actor, duplicate, lockInfo.locked);
-      }
-    }
-  }
 
   // Resolve target employee
   let targetEmp: Employee | undefined;
@@ -408,7 +400,7 @@ export function signFeeForUser(
     );
   }
 
-  // Permission enforcement (3-layer RBAC)
+  // Permission enforcement (3-layer RBAC) BEFORE returning any idempotent duplicate
   const isSelf = Boolean(actor.employeeId && actor.employeeId === targetEmp.id);
   const hasSignAnyForTarget = canSignAnyFeeForEmployee(actor, targetEmp);
 
@@ -427,6 +419,23 @@ export function signFeeForUser(
     const windowCheck = isWithinSelfSignWindow(feeDate);
     if (!windowCheck.ok) {
       throw new Error(windowCheck.reason ?? "Ngày ký fee nằm ngoài giới hạn cho phép.");
+    }
+  }
+
+  // Idempotency via clientRequestId (AFTER RBAC checks so unauthorized roles never get a 201 replay)
+  if (clientRequestId) {
+    const duplicate = db.feeEntries.find(
+      (e) => e.clientRequestId === clientRequestId
+    );
+    if (duplicate) {
+      const dupEmp = db.employees.find((e) => e.id === duplicate.employeeId);
+      if (
+        dupEmp &&
+        (duplicate.recordedBy === actor.id || canReadFeesForEmployee(actor, dupEmp))
+      ) {
+        const lockInfo = isDateInLockedPeriod(db, duplicate.feeDate);
+        return toFeeEntryView(db, actor, duplicate, lockInfo.locked);
+      }
     }
   }
 
@@ -622,7 +631,7 @@ export function setFeePeriodStatusForUser(
       "FORBIDDEN: Chỉ CD Master, GOM hoặc Quản trị hệ thống mới có quyền khóa/mở khóa kỳ chốt fee."
     );
   }
-  const resolved = getFeePeriodByKey(input.periodCode);
+  const resolved = parseStrictFeePeriodKey(input.periodCode);
   const reason = (input.reason ?? "").trim();
   if (input.status === "open" && reason.length < 3) {
     throw new Error(

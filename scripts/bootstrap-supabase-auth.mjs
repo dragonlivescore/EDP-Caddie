@@ -416,11 +416,22 @@ async function main() {
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  const password = process.env.BOOTSTRAP_DEMO_PASSWORD?.trim() || "Demo@123";
+  const password = (
+    process.env.BOOTSTRAP_INITIAL_PASSWORD ||
+    process.env.BOOTSTRAP_DEMO_PASSWORD ||
+    ""
+  ).trim();
 
   if (!url || !serviceRoleKey) {
     console.error(
       "Thiếu NEXT_PUBLIC_SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY (trong .env.local hoặc biến môi trường)."
+    );
+    process.exit(1);
+  }
+
+  if (!password || password.length < 8) {
+    console.error(
+      "Vui lòng thiết lập biến môi trường BOOTSTRAP_INITIAL_PASSWORD (tối thiểu 8 ký tự, không dùng mật khẩu mặc định cứng)."
     );
     process.exit(1);
   }
@@ -470,31 +481,66 @@ async function main() {
 
     const userId = authUser.id;
 
-    // 1. Upsert public.users
-    const { error: uErr } = await supabase.from("users").upsert(
-      { id: userId, email: emailLower, full_name: rec.displayName, is_active: true },
-      { onConflict: "id" }
-    );
-    if (uErr) throw new Error(`Lỗi upsert public.users (${emailLower}): ${uErr.message}`);
+    // 1. Sync public.users without silently unlocking existing deactivated accounts
+    const { data: existingPublicUser } = await supabase
+      .from("users")
+      .select("id")
+      .eq("id", userId)
+      .maybeSingle();
 
-    // 2. Ensure public.user_roles
+    if (!existingPublicUser) {
+      const { error: uErr } = await supabase.from("users").insert({
+        id: userId,
+        email: emailLower,
+        full_name: rec.displayName,
+        is_active: true,
+        must_change_password: true,
+      });
+      if (uErr) throw new Error(`Lỗi insert public.users (${emailLower}): ${uErr.message}`);
+    } else {
+      const { error: uErr } = await supabase
+        .from("users")
+        .update({ email: emailLower, full_name: rec.displayName })
+        .eq("id", userId);
+      if (uErr) throw new Error(`Lỗi update public.users (${emailLower}): ${uErr.message}`);
+    }
+
+    // 2. Sync public.user_roles (prune stale roles so demoted users do not keep old privileges)
     const roleId = roleIdByCode.get(rec.role);
     if (!roleId) throw new Error(`Không tìm thấy role code: ${rec.role}`);
     const team = teamByCode.get(rec.teamCode);
     if (!team) throw new Error(`Không tìm thấy team code: ${rec.teamCode}`);
     const scopeTeamId = rec.scopeTeam ? team.id : null;
 
-    let existingRoleQuery = supabase
+    const { data: currentRoles, error: listRolesErr } = await supabase
       .from("user_roles")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("role_id", roleId);
-    existingRoleQuery = scopeTeamId
-      ? existingRoleQuery.eq("scope_team_id", scopeTeamId)
-      : existingRoleQuery.is("scope_team_id", null);
+      .select("id, role_id, scope_team_id")
+      .eq("user_id", userId);
+    if (listRolesErr) {
+      throw new Error(`Lỗi đọc user_roles (${emailLower}): ${listRolesErr.message}`);
+    }
 
-    const { data: existingRole } = await existingRoleQuery.maybeSingle();
-    if (!existingRole) {
+    const hasExactRole = (currentRoles || []).some(
+      (r) => r.role_id === roleId && (r.scope_team_id ?? null) === scopeTeamId
+    );
+    const staleRoleIds = (currentRoles || [])
+      .filter(
+        (r) =>
+          !(r.role_id === roleId && (r.scope_team_id ?? null) === scopeTeamId)
+      )
+      .map((r) => r.id);
+
+    if (staleRoleIds.length > 0) {
+      const { error: delRoleErr } = await supabase
+        .from("user_roles")
+        .delete()
+        .in("id", staleRoleIds);
+      if (delRoleErr) {
+        throw new Error(`Lỗi gỡ role cũ của ${emailLower}: ${delRoleErr.message}`);
+      }
+    }
+
+    if (!hasExactRole) {
       const { error: urErr } = await supabase.from("user_roles").insert({
         user_id: userId,
         role_id: roleId,

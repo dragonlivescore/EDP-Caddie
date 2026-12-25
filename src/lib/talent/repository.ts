@@ -96,11 +96,16 @@ function computeTenureMonths(hireDate: string, todayIso: string): number {
 
 export function buildDeltaViewInDb(
   db: SandboxDatabase,
-  employeeId: string
+  employeeId: string,
+  options?: { onlyPublished?: boolean }
 ): AssessmentDeltaView {
-  const cyclesByDateDesc = [...db.assessmentCycles].sort((a, b) =>
-    b.endDate.localeCompare(a.endDate)
-  );
+  const cyclesByDateDesc = [...db.assessmentCycles]
+    .filter((c) =>
+      options?.onlyPublished
+        ? c.status === "published" || c.status === "locked"
+        : true
+    )
+    .sort((a, b) => b.endDate.localeCompare(a.endDate));
 
   const scoredSnapshots: Array<{
     cycleId: string;
@@ -201,7 +206,16 @@ export function getAssessmentDeltaForEmployee(
       groupDeltas: [],
     };
   }
-  return buildDeltaViewInDb(db, employeeId);
+  const restrictToPublishedOnly = Boolean(
+    actor.employeeId &&
+      actor.employeeId === emp.id &&
+      !actor.roles.some(
+        (r) => r === "system_admin" || r === "gom" || r === "caddy_master"
+      )
+  );
+  return buildDeltaViewInDb(db, employeeId, {
+    onlyPublished: restrictToPublishedOnly,
+  });
 }
 
 export function getCareerPathForUser(
@@ -221,8 +235,18 @@ export function getCareerPathForUser(
   const tenureMonths = computeTenureMonths(emp.hireDate, today);
   const penaltyDaysLast6Months = computePenaltyDaysLast6Months(db, emp.id, today);
 
+  const restrictToPublishedOnly = Boolean(
+    actor.employeeId &&
+      actor.employeeId === emp.id &&
+      !actor.roles.some(
+        (r) => r === "system_admin" || r === "gom" || r === "caddy_master"
+      )
+  );
+
   const deltaView = canViewTotalScore(actor, emp)
-    ? buildDeltaViewInDb(db, emp.id)
+    ? buildDeltaViewInDb(db, emp.id, {
+        onlyPublished: restrictToPublishedOnly,
+      })
     : {
         latestCycleId: null,
         latestCycleName: null,
@@ -900,7 +924,20 @@ export function getCaddieProfileReportDataForUser(
     ? getOpsStatisticsForUser(actor, { employeeId })
     : null;
 
+  const restrictToPublishedOnly = Boolean(
+    actor.employeeId &&
+      actor.employeeId === employeeId &&
+      !actor.roles.some(
+        (r) => r === "system_admin" || r === "gom" || r === "caddy_master"
+      )
+  );
+
   const latestCycle = [...db.assessmentCycles]
+    .filter((c) =>
+      restrictToPublishedOnly
+        ? c.status === "published" || c.status === "locked"
+        : true
+    )
     .sort((a, b) => b.endDate.localeCompare(a.endDate))
     .find((c) =>
       db.assessmentAssignments.some(

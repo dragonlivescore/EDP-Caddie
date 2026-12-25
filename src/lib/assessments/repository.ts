@@ -1330,9 +1330,11 @@ export function deleteCycleForUser(
     throw new Error("FORBIDDEN");
   }
 
-  if (cycle.status === "locked") {
+  if (cycle.status === "locked" || cycle.status === "published") {
     throw new AssessmentValidationError(
-      "Không thể xóa kỳ đánh giá đã khóa. Vui lòng mở khóa kỳ trước nếu thực sự cần xóa."
+      cycle.status === "locked"
+        ? "Không thể xóa kỳ đánh giá đã khóa. Vui lòng mở khóa kỳ trước nếu thực sự cần xóa."
+        : "Không thể xóa kỳ đánh giá đã công bố kết quả cho nhân sự."
     );
   }
 

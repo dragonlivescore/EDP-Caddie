@@ -72,6 +72,7 @@ export default async function AdminFeesPage() {
 
       <FeeTrackerClient
         initialOverview={initialOverview}
+        currentUserId={session.id}
         teams={visibleTeams}
         caddies={activeCaddies}
         canSignAny={canSignAny}

@@ -112,28 +112,68 @@ export function formatDateTimeVi(iso: string | null | undefined): string {
   }).format(d);
 }
 
+function getVietnamDateParts(reference: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(reference);
+    const y = Number(parts.find((p) => p.type === "year")?.value);
+    const m = Number(parts.find((p) => p.type === "month")?.value);
+    const d = Number(parts.find((p) => p.type === "day")?.value);
+    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d)) {
+      return { year: y, month: m, day: d };
+    }
+  } catch {
+    // Fallback to runtime local clock
+  }
+  return {
+    year: reference.getFullYear(),
+    month: reference.getMonth() + 1,
+    day: reference.getDate(),
+  };
+}
+
+export function isValidIsoCalendarDate(isoDate: string): boolean {
+  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 export function getTodayIsoLocal(reference: Date = new Date()): string {
-  const y = reference.getFullYear();
-  const m = String(reference.getMonth() + 1).padStart(2, "0");
-  const d = String(reference.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  const { year, month, day } = getVietnamDateParts(reference);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function getCurrentMonthKey(reference: Date = new Date()): string {
-  const y = reference.getFullYear();
-  const m = String(reference.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
+  const { year, month } = getVietnamDateParts(reference);
+  return `${year}-${String(month).padStart(2, "0")}`;
 }
 
 export function getMonthDateRange(monthKey: string): {
   fromDate: string;
   toDate: string;
 } {
-  const match = monthKey.match(/^(\d{4})-(\d{2})$/);
-  const now = new Date();
-  const year = match ? Number(match[1]) : now.getFullYear();
-  const month = match ? Number(match[2]) : now.getMonth() + 1;
-  const lastDay = new Date(year, month, 0).getDate();
+  const match = monthKey.match(/^(\d{4})-(0[1-9]|1[0-2])$/);
+  const nowVn = getVietnamDateParts();
+  const year = match ? Number(match[1]) : nowVn.year;
+  const month = match ? Number(match[2]) : nowVn.month;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const mm = String(month).padStart(2, "0");
   return {
     fromDate: `${year}-${mm}-01`,
@@ -161,9 +201,7 @@ export interface FeePeriodInfo {
  * - Ngày <= 25: kỳ chốt thuộc tháng hiện tại (26/MM-1 – 25/MM).
  */
 export function getCurrentFeePeriod(reference: Date = new Date()): FeePeriodInfo {
-  const year = reference.getFullYear();
-  const month = reference.getMonth() + 1;
-  const day = reference.getDate();
+  const { year, month, day } = getVietnamDateParts(reference);
 
   let startYear = year;
   let startMonth = month;

@@ -5,6 +5,7 @@ import {
   buildUsersExportWorkbook,
   filterUsersForExport,
 } from "@/lib/excel/users-excel";
+import { getTodayIsoLocal } from "@/lib/utils";
 import { canManageUserAccounts } from "@/lib/rbac/permissions";
 
 export async function GET(request: Request) {
@@ -67,7 +68,7 @@ export async function GET(request: Request) {
       console.warn("[users/export] Audit log failed:", auditErr);
     }
 
-    const fileName = `EDP_Caddie_TaiKhoan_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const fileName = `EDP_Caddie_TaiKhoan_${getTodayIsoLocal()}.xlsx`;
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {

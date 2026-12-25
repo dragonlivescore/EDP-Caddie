@@ -59,12 +59,14 @@ import {
 export function OpsTrackerClient({
   initialStats,
   initialMonth,
+  currentUserId,
   caddies,
   teams,
   canWrite,
 }: {
   initialStats: OpsStatisticsResult;
   initialMonth: string;
+  currentUserId: string;
   caddies: EmployeeViewModel[];
   teams: Team[];
   canWrite: boolean;
@@ -196,9 +198,14 @@ export function OpsTrackerClient({
   const handleSyncOfflineQueue = useCallback(async () => {
     setSyncingOffline(true);
     try {
-      const result = await flushOfflineOpsQueue();
-      setPendingOfflineItems(readOfflineOpsQueue());
-      if (result.synced > 0) {
+      const result = await flushOfflineOpsQueue(fetch, currentUserId);
+      setPendingOfflineItems(readOfflineOpsQueue(currentUserId));
+      if (result.authRequired) {
+        setToast({
+          type: "err",
+          text: "Phiên đăng nhập đã hết hạn. Các bản ghi ngoại tuyến vẫn được giữ an toàn — vui lòng đăng nhập lại để đồng bộ.",
+        });
+      } else if (result.synced > 0) {
         setToast({
           type: "ok",
           text: `Đã đồng bộ ${result.synced} bản ghi ngoại tuyến lên hệ thống${result.failed > 0 ? ` (${result.failed} bản ghi bị từ chối)` : ""}.`,
@@ -219,17 +226,17 @@ export function OpsTrackerClient({
     } finally {
       setSyncingOffline(false);
     }
-  }, [fetchStats, periodMode, selectedMonth, fromDate, toDate, teamFilter]);
+  }, [currentUserId, fetchStats, periodMode, selectedMonth, fromDate, toDate, teamFilter]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const syncState = () => {
       setIsOnline(window.navigator.onLine);
-      setPendingOfflineItems(readOfflineOpsQueue());
+      setPendingOfflineItems(readOfflineOpsQueue(currentUserId));
     };
     const onOnline = () => {
       setIsOnline(true);
-      if (readOfflineOpsQueue().length > 0) {
+      if (readOfflineOpsQueue(currentUserId).length > 0) {
         void handleSyncOfflineQueue();
       }
     };
@@ -245,7 +252,7 @@ export function OpsTrackerClient({
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [handleSyncOfflineQueue]);
+  }, [currentUserId, handleSyncOfflineQueue]);
 
   const refreshCurrent = useCallback(() => {
     void fetchStats({
@@ -396,42 +403,48 @@ export function OpsTrackerClient({
     const queueItemAndToast = (): OfflineOpsItem[] => {
       const next =
         quickType === "penalty"
-          ? enqueueOfflineOpsItem({
-              kind: "penalty",
-              clientRequestId,
-              employeeLabel: empLabel,
-              createdAt: new Date().toISOString(),
-              payload: {
-                employeeId: selectedEmpId,
-                incidentDate: actionDate,
-                violationContent,
-                penaltyMode,
-                penaltyDays:
-                  penaltyMode === "custom"
-                    ? Number(penaltyDays || 0)
-                    : Number(penaltyDays),
-                customHandling: penaltyMode === "custom" ? customHandling : null,
-                violationStatus,
-                notes: actionNote || null,
+          ? enqueueOfflineOpsItem(
+              {
+                kind: "penalty",
                 clientRequestId,
+                employeeLabel: empLabel,
+                createdAt: new Date().toISOString(),
+                payload: {
+                  employeeId: selectedEmpId,
+                  incidentDate: actionDate,
+                  violationContent,
+                  penaltyMode,
+                  penaltyDays:
+                    penaltyMode === "custom"
+                      ? Number(penaltyDays || 0)
+                      : Number(penaltyDays),
+                  customHandling: penaltyMode === "custom" ? customHandling : null,
+                  violationStatus,
+                  notes: actionNote || null,
+                  clientRequestId,
+                },
               },
-            })
-          : enqueueOfflineOpsItem({
-              kind: "attendance",
-              clientRequestId,
-              employeeLabel: empLabel,
-              createdAt: new Date().toISOString(),
-              payload: {
-                employeeId: selectedEmpId,
-                markType:
-                  quickType === "caddie_change" ? caddieChangeCase : quickType,
-                markDate: actionDate,
-                swapPartnerEmployeeId:
-                  quickType === "shift_swap" ? partnerEmpId || null : null,
-                note: actionNote || null,
+              currentUserId
+            )
+          : enqueueOfflineOpsItem(
+              {
+                kind: "attendance",
                 clientRequestId,
+                employeeLabel: empLabel,
+                createdAt: new Date().toISOString(),
+                payload: {
+                  employeeId: selectedEmpId,
+                  markType:
+                    quickType === "caddie_change" ? caddieChangeCase : quickType,
+                  markDate: actionDate,
+                  swapPartnerEmployeeId:
+                    quickType === "shift_swap" ? partnerEmpId || null : null,
+                  note: actionNote || null,
+                  clientRequestId,
+                },
               },
-            });
+              currentUserId
+            );
       setPendingOfflineItems(next);
       setToast({
         type: "ok",

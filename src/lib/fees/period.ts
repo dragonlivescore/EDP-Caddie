@@ -1,5 +1,9 @@
 import type { FeeCategory, FeeHoles } from "@/types/domain";
-import { getCurrentFeePeriod, getTodayIsoLocal } from "@/lib/utils";
+import {
+  getCurrentFeePeriod,
+  getTodayIsoLocal,
+  isValidIsoCalendarDate,
+} from "@/lib/utils";
 
 export const SELF_SIGN_LOOKBACK_DAYS = 7;
 export const SELF_VOID_WINDOW_MINUTES = 10;
@@ -140,6 +144,18 @@ function daysInMonth(year: number, month1Based: number): number {
   return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
 }
 
+export function isValidFeePeriodKey(periodCode: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(periodCode.trim());
+}
+
+export function parseStrictFeePeriodKey(periodCode: string): ResolvedFeePeriod {
+  const trimmed = (periodCode ?? "").trim();
+  if (!isValidFeePeriodKey(trimmed)) {
+    throw new Error("Mã kỳ chốt không hợp lệ (định dạng YYYY-MM, tháng 01–12).");
+  }
+  return getFeePeriodByKey(trimmed);
+}
+
 export function getFeePeriodByKey(periodCode?: string): ResolvedFeePeriod {
   const effectiveKey =
     periodCode && /^\d{4}-\d{2}$/.test(periodCode)
@@ -250,7 +266,7 @@ export function isWithinSelfSignWindow(
 ): { ok: boolean; reason?: string; minDate: string; maxDate: string } {
   const maxDate = todayIso;
   const minDate = addDaysIso(todayIso, -lookbackDays);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(feeDateIso)) {
+  if (!isValidIsoCalendarDate(feeDateIso)) {
     return {
       ok: false,
       reason: "Ngày phục vụ không hợp lệ.",

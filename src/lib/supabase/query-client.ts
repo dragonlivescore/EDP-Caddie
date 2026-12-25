@@ -11,18 +11,22 @@ export interface SupabaseErrorLike {
 export interface SupabaseQueryResult<T = Record<string, unknown>> {
   data: T | null;
   error: SupabaseErrorLike | null;
+  count?: number | null;
 }
 
 export interface SupabaseQueryBuilder<T = Record<string, unknown>>
   extends PromiseLike<SupabaseQueryResult<T[]>> {
-  select(columns?: string): SupabaseQueryBuilder<T>;
+  select(
+    columns?: string,
+    options?: { count?: "exact" | "planned" | "estimated"; head?: boolean }
+  ): SupabaseQueryBuilder<T>;
   insert(
     values: Record<string, unknown> | Array<Record<string, unknown>>
   ): SupabaseQueryBuilder<T>;
   update(values: Record<string, unknown>): SupabaseQueryBuilder<T>;
   upsert(
     values: Record<string, unknown> | Array<Record<string, unknown>>,
-    options?: { onConflict?: string }
+    options?: { onConflict?: string; ignoreDuplicates?: boolean }
   ): SupabaseQueryBuilder<T>;
   delete(): SupabaseQueryBuilder<T>;
   eq(column: string, value: unknown): SupabaseQueryBuilder<T>;

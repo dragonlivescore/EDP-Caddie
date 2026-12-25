@@ -7,6 +7,34 @@ import {
 } from "@/lib/excel/employees-excel";
 import { hasPermission } from "@/lib/rbac/permissions";
 
+const MAX_EXCEL_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB
+
+function isSupportedSpreadsheetBytes(buffer: Buffer, fileName: string): boolean {
+  if (buffer.length === 0) return false;
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".csv")) {
+    // Reject binary control bytes in CSV
+    const sampleLen = Math.min(buffer.length, 512);
+    for (let i = 0; i < sampleLen; i += 1) {
+      if (buffer[i] === 0x00) return false;
+    }
+    return true;
+  }
+  if (buffer.length < 4) return false;
+  // ZIP (.xlsx): 50 4B 03 04 or OLE2 (.xls): D0 CF 11 E0
+  const isZip =
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    (buffer[2] === 0x03 || buffer[2] === 0x05 || buffer[2] === 0x07) &&
+    (buffer[3] === 0x04 || buffer[3] === 0x06 || buffer[3] === 0x08);
+  const isOle2 =
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0;
+  return isZip || isOle2;
+}
+
 export async function POST(request: Request) {
   const auth = await requireActiveApiSession();
   if (!auth.session) return auth.errorResponse;
@@ -37,8 +65,30 @@ export async function POST(request: Request) {
       );
     }
 
+    if (file.size <= 0) {
+      return NextResponse.json(
+        { error: "Tệp Excel trống, vui lòng kiểm tra lại." },
+        { status: 400 }
+      );
+    }
+    if (file.size > MAX_EXCEL_IMPORT_BYTES) {
+      return NextResponse.json(
+        { error: "Dung lượng tệp vượt quá giới hạn 5 MB." },
+        { status: 400 }
+      );
+    }
+
     const arrayBuf = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuf);
+    if (!isSupportedSpreadsheetBytes(buffer, file.name || "")) {
+      return NextResponse.json(
+        {
+          error:
+            "Định dạng tệp không hợp lệ. Vui lòng tải lên tệp Excel (.xlsx/.xls) hoặc .csv chuẩn.",
+        },
+        { status: 400 }
+      );
+    }
     const repo = getDataRepository();
     const [existing, { teams, positions }] = await Promise.all([
       repo.getRawEmployeesSnapshotForValidation(),

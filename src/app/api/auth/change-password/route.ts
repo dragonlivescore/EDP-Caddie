@@ -137,49 +137,41 @@ export async function POST(request: Request) {
       clearLoginFailureOnSuccess({ clientIp, identifier: rateIdentifier });
 
       const adminClient = createSupabaseAdminClient();
-      if (adminClient) {
-        const { error: adminUpdateErr } =
-          await adminClient.auth.admin.updateUserById(session.id, {
-            password: newPassword,
-          });
-        if (adminUpdateErr) {
-          return NextResponse.json(
-            { error: `Không thể đổi mật khẩu: ${adminUpdateErr.message}` },
-            { status: 400 }
-          );
-        }
-      } else {
-        const { error: updateErr } = await supabase.auth.updateUser({
-          password: newPassword,
-        });
-        if (updateErr) {
-          return NextResponse.json(
-            { error: `Không thể đổi mật khẩu: ${updateErr.message}` },
-            { status: 400 }
-          );
-        }
-      }
-
-      // Làm mới cookie phiên hiện tại với mật khẩu mới để người dùng không bị đăng xuất
-      try {
-        await supabase.auth.signInWithPassword({
-          email: authEmail,
-          password: newPassword,
-        });
-      } catch (refreshErr) {
-        console.warn("[auth/change-password] Session refresh after password change failed:", refreshErr);
-      }
-
-      const nowIso = new Date().toISOString();
       if (!adminClient) {
         return NextResponse.json(
           {
             error:
-              "Mật khẩu Auth đã cập nhật nhưng máy chủ thiếu SUPABASE_SERVICE_ROLE_KEY để đồng bộ cờ bắt buộc đổi mật khẩu.",
+              "Máy chủ chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để đồng bộ trạng thái đổi mật khẩu. Vui lòng liên hệ System Admin.",
           },
           { status: 500 }
         );
       }
+
+      const { error: adminUpdateErr } =
+        await adminClient.auth.admin.updateUserById(session.id, {
+          password: newPassword,
+        });
+      if (adminUpdateErr) {
+        return NextResponse.json(
+          { error: `Không thể đổi mật khẩu: ${adminUpdateErr.message}` },
+          { status: 400 }
+        );
+      }
+
+      // Làm mới cookie phiên hiện tại với mật khẩu mới và thu hồi các phiên đang mở trên thiết bị khác
+      try {
+        const { error: signInErr } = await supabase.auth.signInWithPassword({
+          email: authEmail,
+          password: newPassword,
+        });
+        if (!signInErr) {
+          await supabase.auth.signOut({ scope: "others" });
+        }
+      } catch (refreshErr) {
+        console.warn("[auth/change-password] Session refresh/revocation after password change failed:", refreshErr);
+      }
+
+      const nowIso = new Date().toISOString();
       const { error: clearErr } = await adminClient
         .from("users")
         .update({

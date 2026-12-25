@@ -16,6 +16,7 @@ import {
   insertRows,
   loadSnapshotFromSupabase,
 } from "@/lib/data/supabase-snapshot";
+import { hasPermission } from "@/lib/rbac/permissions";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { AppNotification, SessionUser } from "@/types/domain";
@@ -43,22 +44,42 @@ export class SupabaseNotificationRepository implements NotificationRepository {
   ): Promise<NotificationListResult> {
     const client = await this.getClient();
     const limit = Math.min(Math.max(options?.limit ?? 30, 1), 100);
-    const { data, error } = await client
+
+    let listQuery = client
       .from("notifications")
       .select("*")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      throw formatSupabaseError("Lỗi đọc thông báo", error);
+      .eq("user_id", user.id);
+    if (options?.unreadOnly) {
+      listQuery = listQuery.eq("is_read", false);
     }
 
-    const items = ((data ?? []) as SqlRow[]).map(rowToNotification);
-    const unreadCount = items.filter((n) => !n.isRead).length;
-    const filtered = options?.unreadOnly ? items.filter((n) => !n.isRead) : items;
+    const [listRes, unreadRes] = await Promise.all([
+      listQuery.order("created_at", { ascending: false }).limit(limit),
+      client
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .eq("is_read", false),
+    ]);
+
+    if (listRes.error) {
+      throw formatSupabaseError("Lỗi đọc thông báo", listRes.error);
+    }
+    if (unreadRes.error) {
+      throw formatSupabaseError(
+        "Lỗi đếm thông báo chưa đọc",
+        unreadRes.error
+      );
+    }
+
+    const items = ((listRes.data ?? []) as SqlRow[]).map(rowToNotification);
+    const unreadCount =
+      typeof unreadRes.count === "number"
+        ? unreadRes.count
+        : (unreadRes.data ?? []).length;
 
     return {
-      items: filtered.slice(0, limit),
+      items,
       unreadCount,
     };
   }
@@ -67,13 +88,17 @@ export class SupabaseNotificationRepository implements NotificationRepository {
     user: SessionUser
   ): Promise<{ createdCount: number; unreadCount: number }> {
     const client = await this.getClient();
+    const canWriteOps = hasPermission(user, "ops_records:write");
     const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
       employees: true,
-      ops: true,
-      assessments: true,
-      idp: true,
+      ops: canWriteOps,
+      opsFilter: canWriteOps
+        ? { onlyCustomActivePenalties: true, skipAttendance: true }
+        : undefined,
+      assessmentsLight: true,
+      idpGoalsOnly: true,
       notifications: true,
+      notificationsUserId: user.id,
     });
 
     const prevIds = new Set(snapshot.notifications.map((n) => n.id));
@@ -86,18 +111,43 @@ export class SupabaseNotificationRepository implements NotificationRepository {
     );
 
     if (newNotifications.length > 0) {
-      try {
-        await insertRows(
-          client,
-          "notifications",
-          newNotifications.map(notificationToRow)
-        );
-      } catch (err) {
-        // Ignore duplicate dedupeKey race if concurrent request inserted first
-        const msg = err instanceof Error ? err.message : "";
-        if (!msg.includes("duplicate") && !msg.includes("23505")) {
-          throw err;
+      const withDedupe = newNotifications
+        .filter((n) => Boolean(n.dedupeKey))
+        .map(notificationToRow);
+      const withoutDedupe = newNotifications
+        .filter((n) => !n.dedupeKey)
+        .map(notificationToRow);
+
+      if (withDedupe.length > 0) {
+        const { error: upsertErr } = await client
+          .from("notifications")
+          .upsert(withDedupe, {
+            onConflict: "user_id,dedupe_key",
+            ignoreDuplicates: true,
+          });
+        if (upsertErr) {
+          const msg = upsertErr.message || "";
+          const code = upsertErr.code || "";
+          if (code === "42P10" || msg.includes("42P10") || msg.includes("no unique or exclusion constraint")) {
+            // Fallback an toàn cho môi trường chưa áp dụng migration 0029
+            for (const row of withDedupe) {
+              const { error: singleErr } = await client
+                .from("notifications")
+                .insert([row]);
+              if (singleErr) {
+                const sMsg = singleErr.message || "";
+                if (!sMsg.includes("duplicate") && !sMsg.includes("23505")) {
+                  throw formatSupabaseError("Lỗi đồng bộ thông báo", singleErr);
+                }
+              }
+            }
+          } else if (!msg.includes("duplicate") && !msg.includes("23505")) {
+            throw formatSupabaseError("Lỗi đồng bộ thông báo", upsertErr);
+          }
         }
+      }
+      if (withoutDedupe.length > 0) {
+        await insertRows(client, "notifications", withoutDedupe);
       }
     }
 
@@ -175,9 +225,9 @@ export class SupabaseNotificationRepository implements NotificationRepository {
     user: SessionUser
   ): Promise<{ updatedCount: number }> {
     const client = await this.getClient();
-    const { data: unreadRows, error: listErr } = await client
+    const { data: unreadRows, count: exactCount, error: listErr } = await client
       .from("notifications")
-      .select("id")
+      .select("id", { count: "exact", head: true })
       .eq("user_id", user.id)
       .eq("is_read", false);
 
@@ -185,7 +235,8 @@ export class SupabaseNotificationRepository implements NotificationRepository {
       throw formatSupabaseError("Lỗi đọc danh sách thông báo chưa đọc", listErr);
     }
 
-    const count = (unreadRows ?? []).length;
+    const count =
+      typeof exactCount === "number" ? exactCount : (unreadRows ?? []).length;
     if (count === 0) {
       return { updatedCount: 0 };
     }

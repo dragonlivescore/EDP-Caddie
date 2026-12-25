@@ -915,6 +915,96 @@ export function updateEmployeeForUser(
     );
   }
 
+  const isFullHrAdmin = user.roles.some(
+    (r) => r === "system_admin" || r === "gom" || r === "caddy_master"
+  );
+  if (!isFullHrAdmin) {
+    const blockedFields: string[] = [];
+    if (
+      input.employeeCode !== undefined &&
+      input.employeeCode.trim().toUpperCase() !== emp.employeeCode
+    ) {
+      blockedFields.push("Mã nhân viên");
+    }
+    if (
+      input.cdCode !== undefined &&
+      normalizeCdCode(input.cdCode) !== emp.cdCode
+    ) {
+      blockedFields.push("Mã số CD");
+    }
+    if (input.teamId !== undefined && input.teamId !== emp.teamId) {
+      blockedFields.push("Tổ / Đội");
+    }
+    if (input.positionId !== undefined && input.positionId !== emp.positionId) {
+      blockedFields.push("Vị trí / Chức danh");
+    }
+    if (
+      input.caddieGrade !== undefined &&
+      input.caddieGrade !== emp.caddieGrade
+    ) {
+      blockedFields.push("Hạng Caddie");
+    }
+    if (
+      input.contractType !== undefined &&
+      input.contractType !== emp.contractType
+    ) {
+      blockedFields.push("Loại hợp đồng");
+    }
+    if (
+      (input.contractEndDate !== undefined &&
+        (input.contractEndDate || null) !== (emp.contractEndDate ?? null)) ||
+      (input.contractLabel !== undefined &&
+        (input.contractLabel?.trim() || null) !== (emp.contractLabel ?? null))
+    ) {
+      blockedFields.push("Thông tin hợp đồng");
+    }
+    if (
+      input.employmentStatus !== undefined &&
+      input.employmentStatus !== emp.employmentStatus
+    ) {
+      blockedFields.push("Trạng thái làm việc");
+    }
+    if (input.hireDate !== undefined && input.hireDate !== emp.hireDate) {
+      blockedFields.push("Ngày vào làm");
+    }
+    if (
+      input.isPublicListed !== undefined &&
+      input.isPublicListed !== emp.isPublicListed
+    ) {
+      blockedFields.push("Hiển thị công khai");
+    }
+    if (input.privateDetails && Object.keys(input.privateDetails).length > 0) {
+      blockedFields.push("Thông tin cá nhân (PII)");
+    }
+    if (blockedFields.length > 0) {
+      throw new Error(
+        `FORBIDDEN: Bạn không có quyền thay đổi các trường quản trị: ${blockedFields.join(", ")}.`
+      );
+    }
+  }
+
+  if (input.avatarUrl !== undefined && input.avatarUrl !== null) {
+    const trimmedAvatar = input.avatarUrl.trim();
+    const isValidHttps =
+      trimmedAvatar.startsWith("https://") &&
+      (() => {
+        try {
+          new URL(trimmedAvatar);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+    const isValidSandboxDataImage = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(
+      trimmedAvatar
+    );
+    if (trimmedAvatar && !isValidHttps && !isValidSandboxDataImage) {
+      throw new Error(
+        "Đường dẫn ảnh chân dung không hợp lệ (chỉ chấp nhận HTTPS hoặc ảnh JPG/PNG/WebP hợp lệ)."
+      );
+    }
+  }
+
   const nextCode = input.employeeCode
     ? input.employeeCode.trim().toUpperCase()
     : emp.employeeCode;

@@ -34,6 +34,7 @@ export default async function AdminOpsPage() {
       <OpsTrackerClient
         initialStats={initialStats}
         initialMonth={currentMonth}
+        currentUserId={session.id}
         caddies={caddies}
         teams={teams}
         canWrite={canWrite}

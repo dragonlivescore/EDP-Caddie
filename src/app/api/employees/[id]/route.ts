@@ -95,7 +95,11 @@ export async function PATCH(
     return NextResponse.json({ data: updated });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Cập nhật thất bại";
-    const status = msg.includes("không có quyền") ? 403 : 400;
-    return NextResponse.json({ error: msg }, { status });
+    const status =
+      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền") ? 403 : 400;
+    return NextResponse.json(
+      { error: msg.replace(/^FORBIDDEN:\s*/, "") },
+      { status }
+    );
   }
 }

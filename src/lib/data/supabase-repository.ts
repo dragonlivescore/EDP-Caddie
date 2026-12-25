@@ -46,6 +46,9 @@ import {
   privateDetailsToRow,
   profileChangeRequestToRow,
   reportingLineToRow,
+  rowToAttendanceMark,
+  rowToPenaltyRecord,
+  rowToPenaltySupplement,
   type SqlRow,
 } from "./supabase-mappers";
 import { notificationToRow } from "@/lib/notifications/supabase-mappers";
@@ -65,6 +68,7 @@ import {
 } from "./supabase-snapshot";
 import { onboardingItemToRow } from "@/lib/idp/supabase-mappers";
 import { hasPermission } from "@/lib/rbac/permissions";
+import { getCurrentMonthKey, getMonthDateRange } from "@/lib/utils";
 import {
   createSupabasePublicClient,
   type SupabaseLikeClient,
@@ -207,12 +211,17 @@ export class SupabaseDataRepository implements DataRepository {
     filters?: EmployeeFilterParams
   ): Promise<EmployeeViewModel[]> {
     const client = await this.getClient();
+    const { fromDate, toDate } = getMonthDateRange(getCurrentMonthKey());
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
       employees: true,
       privateDetails: true,
       reportingLines: true,
       ops: true,
+      opsFilter: {
+        startDate: fromDate,
+        endDate: toDate,
+      },
     });
     return runWithDbSnapshot(snapshot, () =>
       listEmployeesForUser(user, filters)
@@ -231,6 +240,9 @@ export class SupabaseDataRepository implements DataRepository {
       reportingLines: true,
       history: true,
       ops: true,
+      opsFilter: {
+        employeeId,
+      },
     });
     return runWithDbSnapshot(snapshot, () =>
       getEmployeeDetailForUser(user, employeeId)
@@ -435,11 +447,42 @@ export class SupabaseDataRepository implements DataRepository {
     }
   ): Promise<PenaltyRecordView> {
     const client = await this.getClient();
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      ops: Boolean(input.clientRequestId?.trim()),
-    });
+    const clientReqId = input.clientRequestId?.trim() || null;
+    const [snapshot, existingPenaltyRes] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+      }),
+      clientReqId
+        ? client
+            .from("penalty_records")
+            .select("*")
+            .eq("client_request_id", clientReqId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (existingPenaltyRes.error) {
+      throw formatSupabaseError(
+        "Lỗi kiểm tra trùng bản ghi phạt",
+        existingPenaltyRes.error
+      );
+    }
+    if (existingPenaltyRes.data) {
+      const existingRow = existingPenaltyRes.data as SqlRow;
+      const existingId = String(existingRow.id ?? "");
+      const supRows = existingId
+        ? await selectAllRows(client, "penalty_supplements", {
+            filters: [{ op: "eq", column: "penalty_id", value: existingId }],
+            orderBy: { column: "created_at", ascending: true },
+          })
+        : [];
+      const supMap = new Map(
+        existingId
+          ? [[existingId, supRows.map(rowToPenaltySupplement)]]
+          : []
+      );
+      snapshot.penaltyRecords.push(rowToPenaltyRecord(existingRow, supMap));
+    }
     const beforePenaltyIds = new Set(snapshot.penaltyRecords.map((p) => p.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
     const beforeNotifIds = new Set(snapshot.notifications.map((n) => n.id));
@@ -459,11 +502,43 @@ export class SupabaseDataRepository implements DataRepository {
     );
 
     if (newPenalties.length > 0) {
-      await insertRows(
-        client,
-        "penalty_records",
-        newPenalties.map(penaltyRecordToRow)
-      );
+      try {
+        await insertRows(
+          client,
+          "penalty_records",
+          newPenalties.map(penaltyRecordToRow)
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (
+          clientReqId &&
+          (msg.includes("23505") || msg.includes("uq_penalty_records_client_request_id"))
+        ) {
+          const { data: dupRow } = await client
+            .from("penalty_records")
+            .select("*")
+            .eq("client_request_id", clientReqId)
+            .maybeSingle();
+          if (dupRow) {
+            const existingRow = dupRow as SqlRow;
+            const existingId = String(existingRow.id ?? "");
+            const supRows = existingId
+              ? await selectAllRows(client, "penalty_supplements", {
+                  filters: [{ op: "eq", column: "penalty_id", value: existingId }],
+                  orderBy: { column: "created_at", ascending: true },
+                })
+              : [];
+            const supMap = new Map(
+              existingId ? [[existingId, supRows.map(rowToPenaltySupplement)]] : []
+            );
+            snapshot.penaltyRecords = [rowToPenaltyRecord(existingRow, supMap)];
+            return runWithDbSnapshot(snapshot, () =>
+              recordPenaltyForUser(user, input)
+            );
+          }
+        }
+        throw err;
+      }
     }
     if (newAudits.length > 0) {
       await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
@@ -588,11 +663,31 @@ export class SupabaseDataRepository implements DataRepository {
     }
   ): Promise<AttendanceMarkView> {
     const client = await this.getClient();
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      ops: Boolean(input.clientRequestId?.trim()),
-    });
+    const clientReqId = input.clientRequestId?.trim() || null;
+    const [snapshot, existingMarkRes] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+      }),
+      clientReqId
+        ? client
+            .from("attendance_marks")
+            .select("*")
+            .eq("client_request_id", clientReqId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (existingMarkRes.error) {
+      throw formatSupabaseError(
+        "Lỗi kiểm tra trùng bản ghi nghỉ/đổi ca",
+        existingMarkRes.error
+      );
+    }
+    if (existingMarkRes.data) {
+      snapshot.attendanceMarks.push(
+        rowToAttendanceMark(existingMarkRes.data as SqlRow)
+      );
+    }
     const beforeMarkIds = new Set(snapshot.attendanceMarks.map((m) => m.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
@@ -608,11 +703,32 @@ export class SupabaseDataRepository implements DataRepository {
     );
 
     if (newMarks.length > 0) {
-      await insertRows(
-        client,
-        "attendance_marks",
-        newMarks.map(attendanceMarkToRow)
-      );
+      try {
+        await insertRows(
+          client,
+          "attendance_marks",
+          newMarks.map(attendanceMarkToRow)
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (
+          clientReqId &&
+          (msg.includes("23505") || msg.includes("uq_attendance_marks_client_request_id"))
+        ) {
+          const { data: dupRow } = await client
+            .from("attendance_marks")
+            .select("*")
+            .eq("client_request_id", clientReqId)
+            .maybeSingle();
+          if (dupRow) {
+            snapshot.attendanceMarks = [rowToAttendanceMark(dupRow as SqlRow)];
+            return runWithDbSnapshot(snapshot, () =>
+              recordAttendanceMarkForUser(user, input)
+            );
+          }
+        }
+        throw err;
+      }
     }
     if (newAudits.length > 0) {
       await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
@@ -688,10 +804,28 @@ export class SupabaseDataRepository implements DataRepository {
     filters?: OpsStatsFilterParams
   ): Promise<OpsStatisticsResult> {
     const client = await this.getClient();
+    let fromDate: string;
+    let toDate: string;
+    if (filters?.fromDate && filters?.toDate) {
+      fromDate =
+        filters.fromDate <= filters.toDate ? filters.fromDate : filters.toDate;
+      toDate =
+        filters.fromDate <= filters.toDate ? filters.toDate : filters.fromDate;
+    } else {
+      const range = getMonthDateRange(filters?.month || getCurrentMonthKey());
+      fromDate = range.fromDate;
+      toDate = range.toDate;
+    }
+
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
       employees: true,
       ops: true,
+      opsFilter: {
+        startDate: fromDate,
+        endDate: toDate,
+        employeeId: filters?.employeeId,
+      },
     });
     return runWithDbSnapshot(snapshot, () =>
       getOpsStatisticsForUser(user, filters)
@@ -1052,14 +1186,59 @@ export class SupabaseDataRepository implements DataRepository {
     user: SessionUser
   ): Promise<AdminDashboardStats> {
     const client = await this.getClient();
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      privateDetails: true,
-      reportingLines: true,
-      ops: true,
-      auditLogs: hasPermission(user, "audit_logs:read"),
+    const { fromDate, toDate } = getMonthDateRange(getCurrentMonthKey());
+    const [snapshot, customPenaltyRows] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+        privateDetails: true,
+        reportingLines: true,
+        ops: true,
+        opsFilter: {
+          startDate: fromDate,
+          endDate: toDate,
+        },
+        auditLogs: hasPermission(user, "audit_logs:read"),
+      }),
+      // Kéo thêm các án phạt hình thức "Khác" chưa hủy từ các tháng trước để không mất cảnh báo pendingPenaltySupplementsCount
+      selectAllRows(client, "penalty_records", {
+        filters: [
+          { op: "eq", column: "is_voided", value: false },
+          { op: "eq", column: "penalty_mode", value: "custom" },
+        ],
+        orderBy: { column: "created_at", ascending: false },
+        secondaryOrderBy: { column: "id", ascending: true },
+      }),
+    ]);
+
+    const existingPenaltyIds = new Set(snapshot.penaltyRecords.map((p) => p.id));
+    const missingCustomRows = customPenaltyRows.filter((r) => {
+      const rid = typeof r.id === "string" ? r.id : "";
+      return rid && !existingPenaltyIds.has(rid);
     });
+    if (missingCustomRows.length > 0) {
+      const missingIds = missingCustomRows.map((r) => String(r.id));
+      const extraSupRows: SqlRow[] = [];
+      for (let i = 0; i < missingIds.length; i += 200) {
+        const chunk = missingIds.slice(i, i + 200);
+        const rows = await selectAllRows(client, "penalty_supplements", {
+          filters: [{ op: "in", column: "penalty_id", value: chunk }],
+          orderBy: { column: "created_at", ascending: true },
+        });
+        extraSupRows.push(...rows);
+      }
+      const supMap = new Map<string, ReturnType<typeof rowToPenaltySupplement>[]>();
+      for (const sr of extraSupRows) {
+        const sup = rowToPenaltySupplement(sr);
+        const list = supMap.get(sup.penaltyId) ?? [];
+        list.push(sup);
+        supMap.set(sup.penaltyId, list);
+      }
+      for (const pr of missingCustomRows) {
+        snapshot.penaltyRecords.push(rowToPenaltyRecord(pr, supMap));
+      }
+    }
+
     return runWithDbSnapshot(snapshot, () => getAdminDashboardStats(user));
   }
 

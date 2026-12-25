@@ -33,6 +33,8 @@ export function signSessionToken(userId: string): string {
   return `${payload}.${sig}`;
 }
 
+const MAX_SANDBOX_SESSION_AGE_MS = 1000 * 60 * 60 * 24 * 7;
+
 export function verifySessionToken(token: string): string | null {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
@@ -48,8 +50,16 @@ export function verifySessionToken(token: string): string | null {
   try {
     const parsed = JSON.parse(
       Buffer.from(payload, "base64url").toString("utf8")
-    ) as { uid?: string };
-    return typeof parsed.uid === "string" ? parsed.uid : null;
+    ) as { uid?: string; iat?: number };
+    if (typeof parsed.uid !== "string") return null;
+    if (
+      typeof parsed.iat !== "number" ||
+      !Number.isFinite(parsed.iat) ||
+      Date.now() - parsed.iat > MAX_SANDBOX_SESSION_AGE_MS
+    ) {
+      return null;
+    }
+    return parsed.uid;
   } catch {
     return null;
   }

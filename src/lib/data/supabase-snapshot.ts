@@ -52,17 +52,28 @@ export interface CoreSnapshotScope {
   org?: boolean;
   employees?: boolean;
   privateDetails?: boolean;
+  privateDetailsSelect?: string;
   reportingLines?: boolean;
   history?: boolean;
   ops?: boolean;
+  opsFilter?: {
+    startDate?: string;
+    endDate?: string;
+    employeeId?: string;
+    onlyCustomActivePenalties?: boolean;
+    skipAttendance?: boolean;
+  };
   users?: boolean;
   auditLogs?: boolean;
   auditLogsLimit?: number;
   auditLogsFilters?: SelectRowFilter[];
   assessments?: boolean;
+  assessmentsLight?: boolean;
   idp?: boolean;
+  idpGoalsOnly?: boolean;
   talent?: boolean;
   notifications?: boolean;
+  notificationsUserId?: string;
   profileChangeRequests?: boolean;
   fees?: boolean;
   feeFilter?: {
@@ -126,7 +137,9 @@ export async function selectAllRows(
     return query;
   };
 
-  if (typeof options?.limit === "number") {
+  const pageSize = Math.max(1, options?.pageSize ?? DEFAULT_PAGE_SIZE);
+
+  if (typeof options?.limit === "number" && options.limit <= pageSize) {
     const { data, error } = await buildQuery(false).limit(options.limit);
     if (error) {
       throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
@@ -136,20 +149,24 @@ export async function selectAllRows(
 
   const probe = buildQuery(false);
   if (typeof probe.range !== "function") {
-    const { data, error } = await probe;
+    const q = typeof options?.limit === "number" ? probe.limit(options.limit) : probe;
+    const { data, error } = await q;
     if (error) {
       throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
     }
     return (data ?? []) as SqlRow[];
   }
 
-  const pageSize = Math.max(1, options?.pageSize ?? DEFAULT_PAGE_SIZE);
+  const maxRows = typeof options?.limit === "number" ? options.limit : Infinity;
   const results: SqlRow[] = [];
   const seenIds = new Set<string>();
 
   for (let page = 0; page < MAX_PAGINATION_PAGES; page += 1) {
     const from = page * pageSize;
-    const to = from + pageSize - 1;
+    const remaining = maxRows - results.length;
+    if (remaining <= 0) return results;
+    const batchTarget = Math.min(pageSize, remaining);
+    const to = from + batchTarget - 1;
     const pagedQuery = buildQuery(true);
     const { data, error } = await pagedQuery.range!(from, to);
     if (error) {
@@ -162,8 +179,9 @@ export async function selectAllRows(
         seenIds.add(row.id);
       }
       results.push(row);
+      if (results.length >= maxRows) return results;
     }
-    if (batch.length < pageSize) {
+    if (batch.length < batchTarget) {
       return results;
     }
   }
@@ -268,6 +286,90 @@ export async function loadSnapshotFromSupabase(
     });
   }
 
+  const hasOpsFilter = Boolean(
+    scope.opsFilter &&
+      (scope.opsFilter.startDate ||
+        scope.opsFilter.endDate ||
+        scope.opsFilter.employeeId ||
+        scope.opsFilter.onlyCustomActivePenalties)
+  );
+  const penaltyFilters: SelectRowFilter[] = [];
+  const attendanceFilters: SelectRowFilter[] = [];
+  const attendancePartnerFilters: SelectRowFilter[] = [];
+
+  if (scope.opsFilter?.startDate) {
+    penaltyFilters.push({
+      op: "gte",
+      column: "incident_date",
+      value: scope.opsFilter.startDate,
+    });
+    attendanceFilters.push({
+      op: "gte",
+      column: "mark_date",
+      value: scope.opsFilter.startDate,
+    });
+    attendancePartnerFilters.push({
+      op: "gte",
+      column: "mark_date",
+      value: scope.opsFilter.startDate,
+    });
+  }
+  if (scope.opsFilter?.endDate) {
+    penaltyFilters.push({
+      op: "lte",
+      column: "incident_date",
+      value: scope.opsFilter.endDate,
+    });
+    attendanceFilters.push({
+      op: "lte",
+      column: "mark_date",
+      value: scope.opsFilter.endDate,
+    });
+    attendancePartnerFilters.push({
+      op: "lte",
+      column: "mark_date",
+      value: scope.opsFilter.endDate,
+    });
+  }
+  if (scope.opsFilter?.employeeId) {
+    penaltyFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.opsFilter.employeeId,
+    });
+    attendanceFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.opsFilter.employeeId,
+    });
+    attendancePartnerFilters.push({
+      op: "eq",
+      column: "swap_partner_employee_id",
+      value: scope.opsFilter.employeeId,
+    });
+  }
+  if (scope.opsFilter?.onlyCustomActivePenalties) {
+    penaltyFilters.push({ op: "eq", column: "is_voided", value: false });
+    penaltyFilters.push({ op: "eq", column: "penalty_mode", value: "custom" });
+  }
+
+  const notificationFilters: SelectRowFilter[] = [];
+  if (scope.notificationsUserId) {
+    notificationFilters.push({
+      op: "eq",
+      column: "user_id",
+      value: scope.notificationsUserId,
+    });
+  }
+
+  const loadFullAssessments = Boolean(scope.assessments);
+  const loadCyclesAndAssignments = Boolean(
+    scope.assessments || scope.assessmentsLight
+  );
+  const loadFullIdp = Boolean(scope.idp);
+  const loadIdpGoals = Boolean(scope.idp || scope.idpGoalsOnly);
+  const loadAttendance = Boolean(scope.ops && !scope.opsFilter?.skipAttendance);
+
   const [
     deptRows,
     teamRows,
@@ -277,8 +379,9 @@ export async function loadSnapshotFromSupabase(
     lineRows,
     histRows,
     penRows,
-    supRows,
-    attRows,
+    supRowsInitial,
+    attRowsPrimary,
+    attRowsPartner,
     userRows,
     userRoleRows,
     auditRows,
@@ -324,7 +427,9 @@ export async function loadSnapshotFromSupabase(
       ? selectAllRows(client, "employees", { orderBy: { column: "employee_code", ascending: true } })
       : Promise.resolve([]),
     scope.privateDetails
-      ? selectAllRows(client, "employee_private_details")
+      ? selectAllRows(client, "employee_private_details", {
+          select: scope.privateDetailsSelect ?? "*",
+        })
       : Promise.resolve([]),
     scope.reportingLines
       ? selectAllRows(client, "reporting_lines")
@@ -337,23 +442,32 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.ops
       ? selectAllRows(client, "penalty_records", {
+          filters: penaltyFilters.length > 0 ? penaltyFilters : undefined,
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.ops
+    scope.ops && !hasOpsFilter
       ? selectAllRows(client, "penalty_supplements", {
           orderBy: { column: "created_at", ascending: true },
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.ops
+    loadAttendance
       ? selectAllRows(client, "attendance_marks", {
+          filters: attendanceFilters.length > 0 ? attendanceFilters : undefined,
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.users || scope.history || scope.assessments
+    loadAttendance && scope.opsFilter?.employeeId
+      ? selectAllRows(client, "attendance_marks", {
+          filters: attendancePartnerFilters,
+          orderBy: { column: "created_at", ascending: false },
+          secondaryOrderBy: { column: "id", ascending: true },
+        })
+      : Promise.resolve([]),
+    scope.users || scope.history || loadFullAssessments
       ? selectAllRows(client, "users", { orderBy: { column: "created_at", ascending: true } })
       : Promise.resolve([]),
     scope.users
@@ -368,105 +482,105 @@ export async function loadSnapshotFromSupabase(
           limit: scope.auditLogsLimit ?? 200,
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "competency_frameworks", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "competency_groups", {
           orderBy: { column: "display_order", ascending: true },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "competency_criteria", {
           orderBy: { column: "display_order", ascending: true },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "behavior_indicators", {
           orderBy: { column: "level", ascending: true },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadCyclesAndAssignments
       ? selectAllRows(client, "assessment_cycles", {
           orderBy: { column: "start_date", ascending: false },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadCyclesAndAssignments
       ? selectAllRows(client, "assessment_assignments", {
           orderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "assessment_responses", {
           orderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "assessment_evidence", {
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "calibration_records", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "assessment_approvals", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "assessment_appeals", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.assessments
+    loadFullAssessments
       ? selectAllRows(client, "cycle_unlock_logs", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "idp_plans", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadIdpGoals
       ? selectAllRows(client, "idp_goals", {
           orderBy: { column: "due_date", ascending: true },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "idp_progress_logs", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "training_courses", {
           orderBy: { column: "code", ascending: true },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "course_enrollments", {
           orderBy: { column: "updated_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "training_sessions", {
           orderBy: { column: "session_date", ascending: false },
           secondaryOrderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "training_session_reports", {
           orderBy: { column: "updated_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.idp
+    loadFullIdp
       ? selectAllRows(client, "onboarding_checklists", {
           orderBy: { column: "due_date", ascending: true },
         })
@@ -489,6 +603,8 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.notifications
       ? selectAllRows(client, "notifications", {
+          filters:
+            notificationFilters.length > 0 ? notificationFilters : undefined,
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
@@ -514,6 +630,42 @@ export async function loadSnapshotFromSupabase(
         })
       : Promise.resolve([]),
   ]);
+
+  let supRows = supRowsInitial;
+  if (scope.ops && hasOpsFilter && penRows.length > 0) {
+    const penIds = Array.from(
+      new Set(
+        penRows
+          .map((r) => (typeof r.id === "string" ? r.id : ""))
+          .filter(Boolean)
+      )
+    );
+    const collected: SqlRow[] = [];
+    for (let i = 0; i < penIds.length; i += 200) {
+      const chunk = penIds.slice(i, i + 200);
+      const chunkRows = await selectAllRows(client, "penalty_supplements", {
+        filters: [{ op: "in", column: "penalty_id", value: chunk }],
+        orderBy: { column: "created_at", ascending: true },
+        secondaryOrderBy: { column: "id", ascending: true },
+      });
+      collected.push(...chunkRows);
+    }
+    supRows = collected;
+  }
+
+  let attRows = attRowsPrimary;
+  if (attRowsPartner.length > 0) {
+    const seenAtt = new Set(
+      attRowsPrimary.map((r) => (typeof r.id === "string" ? r.id : ""))
+    );
+    attRows = [...attRowsPrimary];
+    for (const row of attRowsPartner) {
+      const rid = typeof row.id === "string" ? row.id : "";
+      if (rid && seenAtt.has(rid)) continue;
+      if (rid) seenAtt.add(rid);
+      attRows.push(row);
+    }
+  }
 
   db.departments = deptRows.map(rowToDepartment);
   db.teams = teamRows.map(rowToTeam);
@@ -569,7 +721,7 @@ export async function loadSnapshotFromSupabase(
 
   db.auditLogs = auditRows.map(rowToAuditLog);
 
-  if (scope.assessments) {
+  if (loadFullAssessments) {
     db.competencyFrameworks = rowsToCompetencyFrameworks({
       frameworks: fwRows,
       groups: grpRows,
@@ -586,9 +738,12 @@ export async function loadSnapshotFromSupabase(
     db.assessmentApprovals = apprRows.map(rowToAssessmentApproval);
     db.assessmentAppeals = aplRows.map(rowToAssessmentAppeal);
     db.cycleUnlockLogs = unlockRows.map(rowToCycleUnlockLog);
+  } else if (loadCyclesAndAssignments) {
+    db.assessmentCycles = cycleRows.map(rowToAssessmentCycle);
+    db.assessmentAssignments = asgRows.map(rowToAssessmentAssignment);
   }
 
-  if (scope.idp) {
+  if (loadFullIdp) {
     db.idpPlans = idpPlanRows.map(rowToIdpPlan);
     db.idpGoals = idpGoalRows.map(rowToIdpGoal);
     db.idpProgressLogs = idpLogRows.map(rowToIdpProgressLog);
@@ -599,6 +754,8 @@ export async function loadSnapshotFromSupabase(
       rowToTrainingSessionReport
     );
     db.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
+  } else if (loadIdpGoals) {
+    db.idpGoals = idpGoalRows.map(rowToIdpGoal);
   }
 
   if (scope.talent) {

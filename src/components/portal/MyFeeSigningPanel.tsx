@@ -231,9 +231,14 @@ export function MyFeeSigningPanel({
   const handleSync = useCallback(async () => {
     setSyncing(true);
     try {
-      const res = await flushOfflineFeeQueue();
-      setOfflineQueue(readOfflineFeeQueue());
-      if (res.synced > 0) {
+      const res = await flushOfflineFeeQueue(fetch, currentUserId);
+      setOfflineQueue(readOfflineFeeQueue(currentUserId));
+      if (res.authRequired) {
+        setFeedback({
+          type: "error",
+          text: "Phiên đăng nhập đã hết hạn. Lượt ký ngoại tuyến vẫn được giữ an toàn — vui lòng đăng nhập lại để đồng bộ.",
+        });
+      } else if (res.synced > 0) {
         setFeedback({
           type: "success",
           text: `Đã đồng bộ thành công ${res.synced} lượt ký fee ngoại tuyến.`,
@@ -243,10 +248,10 @@ export function MyFeeSigningPanel({
     } finally {
       setSyncing(false);
     }
-  }, [refreshOverview]);
+  }, [currentUserId, refreshOverview]);
 
   useEffect(() => {
-    setOfflineQueue(readOfflineFeeQueue());
+    setOfflineQueue(readOfflineFeeQueue(currentUserId));
     if (typeof window !== "undefined") {
       setIsOnline(window.navigator.onLine);
       const onOnline = () => {
@@ -262,7 +267,7 @@ export function MyFeeSigningPanel({
       };
     }
     return undefined;
-  }, [handleSync]);
+  }, [currentUserId, handleSync]);
 
   const selectedOpt =
     FEE_HOLE_OPTIONS.find((o) => o.holes === holes) ?? FEE_HOLE_OPTIONS[1];
@@ -299,12 +304,15 @@ export function MyFeeSigningPanel({
     const label = `CD ${cdCode ?? ""} · ${fullName}`;
 
     if (typeof window !== "undefined" && !window.navigator.onLine) {
-      const next = enqueueOfflineFeeItem({
-        clientRequestId,
-        employeeLabel: label,
-        createdAt: new Date().toISOString(),
-        payload,
-      });
+      const next = enqueueOfflineFeeItem(
+        {
+          clientRequestId,
+          employeeLabel: label,
+          createdAt: new Date().toISOString(),
+          payload,
+        },
+        currentUserId
+      );
       setOfflineQueue(next);
       setNote("");
       setGuestName("");
@@ -327,7 +335,24 @@ export function MyFeeSigningPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
+      if (res.status >= 500) {
+        const next = enqueueOfflineFeeItem(
+          {
+            clientRequestId,
+            employeeLabel: label,
+            createdAt: new Date().toISOString(),
+            payload,
+          },
+          currentUserId
+        );
+        setOfflineQueue(next);
+        setFeedback({
+          type: "info",
+          text: "Máy chủ tạm gián đoạn: đã lưu tạm lượt ký fee vào máy để tự đồng bộ lại.",
+        });
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(json.error || "Không thể ghi nhận ký fee");
       }
@@ -348,12 +373,15 @@ export function MyFeeSigningPanel({
       await refreshOverview(periodCodeRef.current);
     } catch (err) {
       if (err instanceof TypeError) {
-        const next = enqueueOfflineFeeItem({
-          clientRequestId,
-          employeeLabel: label,
-          createdAt: new Date().toISOString(),
-          payload,
-        });
+        const next = enqueueOfflineFeeItem(
+          {
+            clientRequestId,
+            employeeLabel: label,
+            createdAt: new Date().toISOString(),
+            payload,
+          },
+          currentUserId
+        );
         setOfflineQueue(next);
         setFeedback({
           type: "info",

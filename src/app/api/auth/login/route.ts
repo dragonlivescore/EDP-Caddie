@@ -217,6 +217,26 @@ export async function POST(request: Request) {
         );
       }
 
+      // Chặn brute-force qua nhiều alias (01, cd01, #01, MSNV, email) cùng trỏ về 1 tài khoản
+      const canonicalRate = checkLoginRateLimit({
+        clientIp,
+        identifier: resolved.email,
+        canonicalAccount: resolved.email,
+      });
+      if (!canonicalRate.allowed) {
+        return NextResponse.json(
+          {
+            error: `Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau ${canonicalRate.retryAfterSec} giây.`,
+            code: "RATE_LIMITED",
+            retryAfterSec: canonicalRate.retryAfterSec,
+          },
+          {
+            status: 429,
+            headers: { "Retry-After": String(canonicalRate.retryAfterSec) },
+          }
+        );
+      }
+
       const supabase = await createSupabaseServerClient();
       if (!supabase) {
         return NextResponse.json(
@@ -229,7 +249,15 @@ export async function POST(request: Request) {
         password,
       });
       if (error || !data.user) {
-        recordLoginFailure({ clientIp, identifier });
+        recordLoginFailure({
+          clientIp,
+          identifier,
+          extraIdentifiers:
+            identifier.toLowerCase() !== resolved.email
+              ? [resolved.email]
+              : undefined,
+          canonicalAccount: resolved.email,
+        });
         return NextResponse.json(
           { error: "Thông tin đăng nhập hoặc mật khẩu không chính xác." },
           { status: 401 }
@@ -256,7 +284,11 @@ export async function POST(request: Request) {
 
       if (userProfile.is_active === false) {
         await supabase.auth.signOut();
-        recordLoginFailure({ clientIp, identifier });
+        recordLoginFailure({
+          clientIp,
+          identifier,
+          canonicalAccount: resolved.email,
+        });
         return NextResponse.json(
           {
             error:
@@ -267,7 +299,15 @@ export async function POST(request: Request) {
         );
       }
 
-      clearLoginFailureOnSuccess({ clientIp, identifier });
+      clearLoginFailureOnSuccess({
+        clientIp,
+        identifier,
+        extraIdentifiers:
+          identifier.toLowerCase() !== resolved.email
+            ? [resolved.email]
+            : undefined,
+        canonicalAccount: resolved.email,
+      });
 
       if (adminClient) {
         const { error: lastLoginErr } = await adminClient

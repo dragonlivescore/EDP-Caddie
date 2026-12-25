@@ -1,5 +1,10 @@
 import * as XLSX from "xlsx";
-import { normalizeCdCode, normalizeVietnamese } from "@/lib/utils";
+import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
+import {
+  isValidIsoCalendarDate,
+  normalizeCdCode,
+  normalizeVietnamese,
+} from "@/lib/utils";
 import type {
   CaddieGrade,
   ContractType,
@@ -47,18 +52,24 @@ export interface ExcelImportPreview {
   rows: ExcelRowValidationResult[];
 }
 
+const EXCEL_MAX_SCAN_ROWS = 1500;
+
 function parseExcelDate(raw: unknown): string | null {
   if (raw === null || raw === undefined || raw === "") return null;
   if (typeof raw === "number") {
     const parsed = XLSX.SSF.parse_date_code(raw);
     if (!parsed) return null;
-    return `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+    const iso = `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+    return isValidIsoCalendarDate(iso) ? iso : null;
   }
   const str = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return isValidIsoCalendarDate(str) ? str : null;
+  }
   const dmy = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    const iso = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    return isValidIsoCalendarDate(iso) ? iso : null;
   }
   return null;
 }
@@ -156,7 +167,11 @@ export function parseAndValidateEmployeeExcel(
   teams: Team[],
   positions: Position[]
 ): ExcelImportPreview {
-  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const workbook = XLSX.read(buffer, {
+    type: "buffer",
+    cellFormula: false,
+    sheetRows: EXCEL_MAX_SCAN_ROWS,
+  });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) {
     return {
@@ -467,33 +482,33 @@ export function buildEmployeeExportWorkbook(
 
   const rows = employees.map((e) => {
     const base: Array<string | number> = [
-      e.cdCode ?? "",
-      e.fullName,
-      e.employeeCode,
-      e.teamName ?? "",
-      e.positionName,
-      e.caddieGrade ?? "",
+      sanitizeSpreadsheetCell(e.cdCode ?? ""),
+      sanitizeSpreadsheetCell(e.fullName),
+      sanitizeSpreadsheetCell(e.employeeCode),
+      sanitizeSpreadsheetCell(e.teamName ?? ""),
+      sanitizeSpreadsheetCell(e.positionName),
+      sanitizeSpreadsheetCell(e.caddieGrade ?? ""),
       e.contractType === "full_time" ? "Full-time" : "Part-time",
       e.employmentStatus,
       e.hireDate,
       e.experienceYears,
-      e.directManagerName ?? "",
+      sanitizeSpreadsheetCell(e.directManagerName ?? ""),
       e.currentMonthOps?.penaltyCount ?? 0,
       e.currentMonthOps?.totalPenaltyDays ?? 0,
       e.currentMonthOps?.leaveCount ?? 0,
       e.currentMonthOps?.shiftSwapCount ?? 0,
-      e.languages.map((l) => l.label).join(", "),
-      e.personalityTags.join(", "),
+      sanitizeSpreadsheetCell(e.languages.map((l) => l.label).join(", ")),
+      sanitizeSpreadsheetCell(e.personalityTags.join(", ")),
     ];
     if (options.includeTotalScore) {
       base.push(e.canViewTotalScore && e.edpTotalScore !== null ? e.edpTotalScore : "");
     }
     if (options.includePii) {
       base.push(
-        e.privateDetails?.gender ?? "",
-        e.privateDetails?.dateOfBirth ?? "",
-        e.privateDetails?.phone ?? "",
-        e.privateDetails?.adminNotes ?? ""
+        sanitizeSpreadsheetCell(e.privateDetails?.gender ?? ""),
+        sanitizeSpreadsheetCell(e.privateDetails?.dateOfBirth ?? ""),
+        sanitizeSpreadsheetCell(e.privateDetails?.phone ?? ""),
+        sanitizeSpreadsheetCell(e.privateDetails?.adminNotes ?? "")
       );
     }
     return base;
@@ -539,7 +554,8 @@ function parseFlexibleExcelDate(raw: unknown): string | null {
   if (typeof raw === "number") {
     const parsed = XLSX.SSF.parse_date_code(raw);
     if (!parsed || parsed.y < 1990 || parsed.y > 2100) return null;
-    return `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+    const iso = `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+    return isValidIsoCalendarDate(iso) ? iso : null;
   }
   const str = String(raw).trim();
   if (!str) return null;
@@ -548,8 +564,9 @@ function parseFlexibleExcelDate(raw: unknown): string | null {
     const y = Number(ymd[1]);
     const m = Number(ymd[2]);
     const d = Number(ymd[3]);
-    if (y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (y >= 1990 && y <= 2100) {
+      const iso = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (isValidIsoCalendarDate(iso)) return iso;
     }
   }
   const dmy = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
@@ -557,8 +574,9 @@ function parseFlexibleExcelDate(raw: unknown): string | null {
     const d = Number(dmy[1]);
     const m = Number(dmy[2]);
     const y = Number(dmy[3]);
-    if (y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (y >= 1990 && y <= 2100) {
+      const iso = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (isValidIsoCalendarDate(iso)) return iso;
     }
   }
   return null;
@@ -639,7 +657,11 @@ export function parseAndValidateHireDateExcel(
   buffer: Buffer,
   existingEmployees: Employee[]
 ): HireDateSyncPreview {
-  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const workbook = XLSX.read(buffer, {
+    type: "buffer",
+    cellFormula: false,
+    sheetRows: EXCEL_MAX_SCAN_ROWS,
+  });
   const sheetNames = workbook.SheetNames;
   if (sheetNames.length === 0) {
     return {

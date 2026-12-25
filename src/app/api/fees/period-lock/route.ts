@@ -6,7 +6,7 @@ import { getFeeRepository } from "@/lib/fees/provider";
 const SetPeriodStatusSchema = z.object({
   periodCode: z
     .string()
-    .regex(/^\d{4}-\d{2}$/, "Mã kỳ chốt không hợp lệ (YYYY-MM)"),
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Mã kỳ chốt không hợp lệ (YYYY-MM, tháng 01–12)"),
   status: z.enum(["open", "locked"]),
   reason: z.string().max(300).nullable().optional(),
 });

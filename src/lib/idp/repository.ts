@@ -733,6 +733,25 @@ export function updateIdpGoalProgressForUser(
   const now = new Date().toISOString();
   const today = getTodayIsoLocal();
 
+  const isSelfOnly = isSelf && !canManage && !isMentor;
+  if (isSelfOnly) {
+    if (prevStatus === "draft" || input.status === "draft") {
+      throw new Error(
+        "FORBIDDEN: Mục tiêu IDP đang ở trạng thái Nháp hoặc không được phép tự chuyển về Nháp."
+      );
+    }
+    if (input.status === "cancelled") {
+      throw new Error(
+        "FORBIDDEN: Chỉ Quản lý hoặc Mentor mới có quyền hủy mục tiêu IDP."
+      );
+    }
+    if (input.status === "completed") {
+      throw new Error(
+        "FORBIDDEN: Chỉ Mentor hoặc Quản lý mới có quyền xác nhận hoàn thành mục tiêu IDP."
+      );
+    }
+  }
+
   let nextStatus = input.status ?? goal.status;
   let nextProgress =
     input.progressPercent !== undefined
@@ -742,7 +761,7 @@ export function updateIdpGoalProgressForUser(
   if (nextStatus === "completed") {
     nextProgress = 100;
     goal.completedAt = goal.completedAt ?? now;
-  } else if (nextProgress === 100 && !input.status) {
+  } else if (nextProgress === 100 && !input.status && !isSelfOnly) {
     nextStatus = "completed";
     goal.completedAt = goal.completedAt ?? now;
   } else if (nextStatus === "in_progress") {

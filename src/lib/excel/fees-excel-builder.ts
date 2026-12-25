@@ -1,4 +1,5 @@
 import type ExcelJS from "exceljs";
+import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
 import { FEE_CATEGORY_META, FEE_CATEGORY_ORDER } from "@/lib/fees/period";
 import type {
   FeeCaddiePeriodSummary,
@@ -219,14 +220,18 @@ export function populateFeePeriodWorkbook(
       const totalVal = getCategoryTotal(rowData, category);
 
       const cdExcelValue = formatCdCodeForExcel(rowData.cdCode);
+      const safeCdValue =
+        typeof cdExcelValue === "string"
+          ? sanitizeSpreadsheetCell(cdExcelValue)
+          : cdExcelValue;
       const baseValues: Array<string | number | null> = [
         rowIdx + 1,
-        rowData.employeeCode,
-        rowData.fullName,
-        rowData.teamCode ?? "",
-        cdExcelValue,
-        formatGenderForFeeSheet(rowData.gender),
-        formatPositionForFeeSheet(rowData),
+        sanitizeSpreadsheetCell(rowData.employeeCode),
+        sanitizeSpreadsheetCell(rowData.fullName),
+        sanitizeSpreadsheetCell(rowData.teamCode ?? ""),
+        safeCdValue,
+        sanitizeSpreadsheetCell(formatGenderForFeeSheet(rowData.gender)),
+        sanitizeSpreadsheetCell(formatPositionForFeeSheet(rowData)),
       ];
 
       baseValues.forEach((v, idx) => {

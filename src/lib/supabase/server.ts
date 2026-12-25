@@ -40,8 +40,14 @@ export async function createSupabaseServerClient() {
         }>
       ) {
         try {
+          const isProd = process.env.NODE_ENV === "production";
           for (const { name, value, options } of cookiesToSet) {
-            cookieStore.set(name, value, options);
+            cookieStore.set(name, value, {
+              ...options,
+              httpOnly: true,
+              sameSite: "lax",
+              secure: isProd,
+            });
           }
         } catch {
           // Server Component render cannot mutate cookies directly; middleware handles refresh

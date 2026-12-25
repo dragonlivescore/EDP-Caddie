@@ -77,9 +77,15 @@ export async function PATCH(
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể cập nhật IDP";
     const status =
-      msg === "FORBIDDEN" || msg.includes("không có quyền") || msg.includes("Chỉ ")
+      msg === "FORBIDDEN" ||
+      msg.startsWith("FORBIDDEN:") ||
+      msg.includes("không có quyền") ||
+      msg.includes("Chỉ ")
         ? 403
         : 400;
-    return NextResponse.json({ error: msg }, { status });
+    return NextResponse.json(
+      { error: msg.replace(/^FORBIDDEN:\s*/, "") },
+      { status }
+    );
   }
 }

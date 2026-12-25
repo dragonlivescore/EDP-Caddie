@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
 import { PENALTY_STATUS_META, normalizePenaltyStatus } from "@/lib/ops/penalty-status";
 import { formatDateVi } from "@/lib/utils";
 import type { OpsStatisticsResult } from "@/types/domain";
@@ -29,9 +30,9 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
   ];
 
   const summaryRows = stats.byCaddie.map((c) => [
-    c.cdCode ?? c.employeeCode,
-    c.fullName,
-    c.teamName ?? "",
+    sanitizeSpreadsheetCell(c.cdCode ?? c.employeeCode),
+    sanitizeSpreadsheetCell(c.fullName),
+    sanitizeSpreadsheetCell(c.teamName ?? ""),
     c.caddieGrade ? `Hạng ${c.caddieGrade}` : "",
     c.penaltyCount,
     c.totalPenaltyDays,
@@ -40,7 +41,7 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     c.swapSupportCount,
     c.guestRequestedChangeCount,
     c.selfRequestedChangeCount,
-    c.alerts.join("; "),
+    sanitizeSpreadsheetCell(c.alerts.join("; ")),
   ]);
 
   const sheetSummary = XLSX.utils.aoa_to_sheet([
@@ -95,16 +96,16 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
         .filter(Boolean)
         .join("; ");
       return [
-        p.employeeCdCode ?? "",
-        p.employeeName,
-        p.teamName ?? "",
+        sanitizeSpreadsheetCell(p.employeeCdCode ?? ""),
+        sanitizeSpreadsheetCell(p.employeeName),
+        sanitizeSpreadsheetCell(p.teamName ?? ""),
         formatDateVi(p.incidentDate),
-        p.violationContent,
+        sanitizeSpreadsheetCell(p.violationContent),
         PENALTY_STATUS_META[normalizePenaltyStatus(p.violationStatus)].label,
         p.effectivePenaltyDays,
-        handlingSummary,
-        p.notes ?? "",
-        p.recordedByName,
+        sanitizeSpreadsheetCell(handlingSummary),
+        sanitizeSpreadsheetCell(p.notes ?? ""),
+        sanitizeSpreadsheetCell(p.recordedByName),
       ];
     });
   const sheetPenalty = XLSX.utils.aoa_to_sheet([penaltyHeader, ...penaltyRows]);
@@ -136,9 +137,9 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
   const markRows = stats.attendanceMarks
     .filter((m) => !m.isVoided)
     .map((m) => [
-      m.employeeCdCode ?? "",
-      m.employeeName,
-      m.teamName ?? "",
+      sanitizeSpreadsheetCell(m.employeeCdCode ?? ""),
+      sanitizeSpreadsheetCell(m.employeeName),
+      sanitizeSpreadsheetCell(m.teamName ?? ""),
       formatDateVi(m.markDate),
       m.markType === "leave"
         ? "Xin nghỉ"
@@ -147,11 +148,13 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
           : m.markType === "caddie_change_guest"
             ? "Bị khách đổi CD"
             : "Xin đổi CD (phục vụ khách)",
-      m.swapPartnerCdCode
-        ? `[${m.swapPartnerCdCode}] ${m.swapPartnerName || ""}`
-        : "",
-      m.note ?? "",
-      m.recordedByName,
+      sanitizeSpreadsheetCell(
+        m.swapPartnerCdCode
+          ? `[${m.swapPartnerCdCode}] ${m.swapPartnerName || ""}`
+          : ""
+      ),
+      sanitizeSpreadsheetCell(m.note ?? ""),
+      sanitizeSpreadsheetCell(m.recordedByName),
     ]);
   const sheetMark = XLSX.utils.aoa_to_sheet([markHeader, ...markRows]);
   sheetMark["!cols"] = [

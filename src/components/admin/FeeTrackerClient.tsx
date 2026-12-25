@@ -63,6 +63,7 @@ export interface FeeCaddieOption {
 
 interface Props {
   initialOverview: FeePeriodOverview;
+  currentUserId: string;
   teams: Team[];
   caddies: FeeCaddieOption[];
   canSignAny: boolean;
@@ -86,6 +87,7 @@ const CATEGORY_BADGE_CLASS: Record<FeeCategory, string> = {
 
 export function FeeTrackerClient({
   initialOverview,
+  currentUserId,
   teams,
   caddies,
   canSignAny,
@@ -161,6 +163,13 @@ export function FeeTrackerClient({
   const canSignForm = (canSignAny || canSignSelf) && !isLocked;
 
   const fetchSeqRef = useRef(0);
+  const periodCodeRef = useRef(periodCode);
+  periodCodeRef.current = periodCode;
+  const filterTeamIdRef = useRef(filterTeamId);
+  filterTeamIdRef.current = filterTeamId;
+  const submitLockRef = useRef(false);
+  const voidLockRef = useRef(false);
+  const lockActionLockRef = useRef(false);
 
   const fetchPeriodData = useCallback(
     async (targetPeriod: string, teamId?: string) => {
@@ -198,14 +207,22 @@ export function FeeTrackerClient({
   const handleSyncQueue = useCallback(async () => {
     setSyncingQueue(true);
     try {
-      const result = await flushOfflineFeeQueue();
-      setOfflineQueue(readOfflineFeeQueue());
-      if (result.synced > 0) {
+      const result = await flushOfflineFeeQueue(fetch, currentUserId);
+      setOfflineQueue(readOfflineFeeQueue(currentUserId));
+      if (result.authRequired) {
+        setFeedback({
+          type: "error",
+          text: "Phiên đăng nhập đã hết hạn. Các lượt ký ngoại tuyến vẫn được giữ an toàn — vui lòng đăng nhập lại để đồng bộ.",
+        });
+      } else if (result.synced > 0) {
         setFeedback({
           type: "success",
           text: `Đã đồng bộ thành công ${result.synced} lượt ký fee ngoại tuyến.`,
         });
-        await fetchPeriodData(periodCode, filterTeamId || undefined);
+        await fetchPeriodData(
+          periodCodeRef.current,
+          filterTeamIdRef.current || undefined
+        );
       } else if (result.failed > 0) {
         setFeedback({
           type: "error",
@@ -215,10 +232,10 @@ export function FeeTrackerClient({
     } finally {
       setSyncingQueue(false);
     }
-  }, [fetchPeriodData, filterTeamId, periodCode]);
+  }, [currentUserId, fetchPeriodData]);
 
   useEffect(() => {
-    setOfflineQueue(readOfflineFeeQueue());
+    setOfflineQueue(readOfflineFeeQueue(currentUserId));
     if (typeof window !== "undefined") {
       setIsOnline(window.navigator.onLine);
       const onOnline = () => {
@@ -234,7 +251,7 @@ export function FeeTrackerClient({
       };
     }
     return undefined;
-  }, [handleSyncQueue]);
+  }, [currentUserId, handleSyncQueue]);
 
   const handleSwitchPeriod = async (nextPeriodCode: string) => {
     setPeriodCode(nextPeriodCode);
@@ -437,6 +454,7 @@ export function FeeTrackerClient({
 
   const handleSignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     setFeedback(null);
 
     const targets: Array<FeeCaddieOption | null> = canSignAny
@@ -450,6 +468,8 @@ export function FeeTrackerClient({
       });
       return;
     }
+
+    submitLockRef.current = true;
 
     const signedCategoryDesc =
       activeCategory === "daily"
@@ -480,12 +500,15 @@ export function FeeTrackerClient({
         const employeeLabel = targetEmployee
           ? `CD ${targetEmployee.cdCode ?? targetEmployee.employeeCode} · ${targetEmployee.fullName}`
           : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
-        nextQueue = enqueueOfflineFeeItem({
-          clientRequestId,
-          employeeLabel,
-          createdAt: new Date().toISOString(),
-          payload,
-        });
+        nextQueue = enqueueOfflineFeeItem(
+          {
+            clientRequestId,
+            employeeLabel,
+            createdAt: new Date().toISOString(),
+            payload,
+          },
+          currentUserId
+        );
       }
       setOfflineQueue(nextQueue);
       setNote("");
@@ -501,6 +524,7 @@ export function FeeTrackerClient({
         type: "info",
         text: `Đang ngoại tuyến: đã lưu tạm ${targets.length} lượt ký ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee). Hệ thống sẽ tự đồng bộ khi có mạng.`,
       });
+      submitLockRef.current = false;
       return;
     }
 
@@ -534,12 +558,15 @@ export function FeeTrackerClient({
           : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
 
         if (networkDropped) {
-          const next = enqueueOfflineFeeItem({
-            clientRequestId,
-            employeeLabel,
-            createdAt: new Date().toISOString(),
-            payload,
-          });
+          const next = enqueueOfflineFeeItem(
+            {
+              clientRequestId,
+              employeeLabel,
+              createdAt: new Date().toISOString(),
+              payload,
+            },
+            currentUserId
+          );
           setOfflineQueue(next);
           queuedCount += 1;
           continue;
@@ -551,7 +578,22 @@ export function FeeTrackerClient({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           });
-          const json = await res.json();
+          if (res.status >= 500) {
+            networkDropped = true;
+            const next = enqueueOfflineFeeItem(
+              {
+                clientRequestId,
+                employeeLabel,
+                createdAt: new Date().toISOString(),
+                payload,
+              },
+              currentUserId
+            );
+            setOfflineQueue(next);
+            queuedCount += 1;
+            continue;
+          }
+          const json = (await res.json().catch(() => ({}))) as { error?: string };
           if (!res.ok) {
             throw new Error(json.error || "Không thể ghi nhận ký fee");
           }
@@ -559,12 +601,15 @@ export function FeeTrackerClient({
         } catch (err) {
           if (err instanceof TypeError) {
             networkDropped = true;
-            const next = enqueueOfflineFeeItem({
-              clientRequestId,
-              employeeLabel,
-              createdAt: new Date().toISOString(),
-              payload,
-            });
+            const next = enqueueOfflineFeeItem(
+              {
+                clientRequestId,
+                employeeLabel,
+                createdAt: new Date().toISOString(),
+                payload,
+              },
+              currentUserId
+            );
             setOfflineQueue(next);
             queuedCount += 1;
           } else {
@@ -620,13 +665,15 @@ export function FeeTrackerClient({
         });
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleConfirmVoid = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!voidTarget) return;
+    if (!voidTarget || voidLockRef.current || voidSubmitting) return;
+    voidLockRef.current = true;
     setVoidSubmitting(true);
     setFeedback(null);
     try {
@@ -638,7 +685,7 @@ export function FeeTrackerClient({
           reason: voidReason.trim(),
         }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(json.error || "Không thể hủy lượt ký fee");
       }
@@ -648,20 +695,25 @@ export function FeeTrackerClient({
         type: "success",
         text: "Đã hủy lượt ký fee và lưu vết vào Nhật ký kiểm toán.",
       });
-      await fetchPeriodData(periodCode, filterTeamId || undefined);
+      await fetchPeriodData(
+        periodCodeRef.current,
+        filterTeamIdRef.current || undefined
+      );
     } catch (err) {
       setFeedback({
         type: "error",
         text: err instanceof Error ? err.message : "Không thể hủy lượt ký fee",
       });
     } finally {
+      voidLockRef.current = false;
       setVoidSubmitting(false);
     }
   };
 
   const handleConfirmLockAction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lockModalAction) return;
+    if (!lockModalAction || lockActionLockRef.current || lockSubmitting) return;
+    lockActionLockRef.current = true;
     setLockSubmitting(true);
     setFeedback(null);
     try {
@@ -674,7 +726,7 @@ export function FeeTrackerClient({
           reason: lockReason.trim() || null,
         }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(json.error || "Không thể cập nhật trạng thái kỳ chốt");
       }
@@ -687,7 +739,10 @@ export function FeeTrackerClient({
             ? `Đã khóa chốt kỳ fee ${overview.periodLabel}.`
             : `Đã mở khóa lại kỳ fee ${overview.periodLabel}.`,
       });
-      await fetchPeriodData(periodCode, filterTeamId || undefined);
+      await fetchPeriodData(
+        periodCodeRef.current,
+        filterTeamIdRef.current || undefined
+      );
     } catch (err) {
       setFeedback({
         type: "error",
@@ -697,6 +752,7 @@ export function FeeTrackerClient({
             : "Không thể cập nhật trạng thái kỳ chốt",
       });
     } finally {
+      lockActionLockRef.current = false;
       setLockSubmitting(false);
     }
   };
