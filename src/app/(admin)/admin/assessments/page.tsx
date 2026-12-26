@@ -4,7 +4,6 @@ import { requirePermissionSession } from "@/lib/auth/session";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { getCurrentMonthlyPeriodKey } from "@/lib/assessments/monthly-period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
-import { getDataRepository } from "@/lib/data/provider";
 import {
   canApproveFinalAssessment,
   canCalibrateAssessments,
@@ -43,47 +42,22 @@ export default async function AdminAssessmentsPage() {
     );
   }
   const assessmentRepo = getAssessmentRepository();
-  const dataRepo = getDataRepository();
   const currentMonthlyPeriodKey = getCurrentMonthlyPeriodKey();
-
-  // Tự động khởi tạo kỳ đánh giá hàng tháng hiện tại (26 tháng trước → 25 tháng sau) cho quản lý
-  const isEmployeeOnly =
-    session.roles.length > 0 &&
-    session.roles.every((r) => r === "caddy_employee");
-  let initialMonthlyCycle = null;
-  if (!isEmployeeOnly) {
-    try {
-      initialMonthlyCycle = await assessmentRepo.ensureMonthlyCycleForUser(
-        session,
-        currentMonthlyPeriodKey
-      );
-    } catch {
-      // Fallback sang danh sách kỳ sẵn có nếu không tạo được tự động
-    }
-  }
-
-  const [cycles, frameworks, { teams }, myAssessments] = await Promise.all([
-    assessmentRepo.listCyclesForUser(session),
-    assessmentRepo.listFrameworksForUser(session),
-    dataRepo.getOrgMetadata(),
-    session.employeeId
-      ? assessmentRepo.listMyAssessmentsForUser(session)
-      : Promise.resolve([]),
-  ]);
-  const selectedCycleId =
-    initialMonthlyCycle?.id ||
-    cycles.find((c) => c.cycleType === "monthly")?.id ||
-    cycles[0]?.id ||
-    "";
   const canCalibrate = canCalibrateAssessments(session);
-  const [assignments, calibration] = selectedCycleId
-    ? await Promise.all([
-        assessmentRepo.listAssignmentsForCycle(session, selectedCycleId),
-        canCalibrate
-          ? assessmentRepo.getCalibrationOverviewForUser(session, selectedCycleId)
-          : Promise.resolve(null),
-      ])
-    : [[], null];
+
+  const {
+    cycles,
+    frameworks,
+    teams,
+    myAssessments,
+    selectedCycleId,
+    initialMonthlyPeriodKey,
+    assignments,
+    calibration,
+  } = await assessmentRepo.getAssessmentsHubDataForUser(session, {
+    ensurePeriodKey: currentMonthlyPeriodKey,
+    includeCalibration: canCalibrate,
+  });
 
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">
@@ -106,7 +80,7 @@ export default async function AdminAssessmentsPage() {
       <AssessmentsHubClient
         initialCycles={cycles}
         initialSelectedCycleId={selectedCycleId}
-        initialMonthlyPeriodKey={initialMonthlyCycle?.periodKey || currentMonthlyPeriodKey}
+        initialMonthlyPeriodKey={initialMonthlyPeriodKey}
         initialAssignments={assignments}
         initialCalibration={calibration}
         initialFrameworks={frameworks}

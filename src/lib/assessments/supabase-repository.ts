@@ -1,7 +1,9 @@
 import type {
   AssessmentRepository,
+  AssessmentsHubInitialData,
   MonthlyBatchEvaluationItem,
 } from "./interface";
+import { getCurrentMonthlyPeriodKey } from "./monthly-period";
 import {
   acknowledgeOrAppealAssignmentForUser,
   batchSaveMonthlyEvaluationsForUser,
@@ -110,7 +112,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
 
   private async loadSnapshot(
     client: SupabaseLikeClient,
-    options?: { includeHistory?: boolean }
+    options?: { includeHistory?: boolean; includeIdp?: boolean }
   ): Promise<SandboxDatabase> {
     return loadSnapshotFromSupabase(client, {
       org: true,
@@ -118,9 +120,238 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       reportingLines: true,
       ops: true,
       assessments: true,
-      idp: true,
+      idp: Boolean(options?.includeIdp),
       history: Boolean(options?.includeHistory),
     });
+  }
+
+  async getAssessmentsHubDataForUser(
+    actor: SessionUser,
+    options?: {
+      ensurePeriodKey?: string | null;
+      includeCalibration?: boolean;
+    }
+  ): Promise<AssessmentsHubInitialData> {
+    const periodKey = options?.ensurePeriodKey || getCurrentMonthlyPeriodKey();
+    const client = await this.getClient();
+    const adminClient = this.customClientFactory
+      ? null
+      : ((createSupabaseAdminClient() as unknown as SupabaseLikeClient | null) ??
+          null);
+    const readClient = adminClient ?? client;
+    const isEmployeeOnly =
+      actor.roles.length > 0 &&
+      actor.roles.every((r) => r === "caddy_employee");
+
+    // 1 lần tải snapshot duy nhất cho toàn bộ trang /admin/assessments (~21 subrequests, an toàn dưới trần 50 của Cloudflare Workers)
+    // Dùng readClient (adminClient khi khả dụng) để nếu Tổ trưởng mở trang đầu tháng vẫn tạo đủ phiếu cho toàn bộ 4 tổ,
+    // còn toàn bộ dữ liệu trả về đều được lọc RBAC nghiêm ngặt qua listCyclesForUser/listAssignmentsForCycle theo đúng actor.
+    const snapshot = await this.loadSnapshot(readClient);
+
+    let ensuredMonthly: AssessmentCycleView | null = null;
+    if (!isEmployeeOnly) {
+      const existingMonthly = snapshot.assessmentCycles.find(
+        (c) => c.cycleType === "monthly" && c.periodKey === periodKey
+      );
+      if (existingMonthly) {
+        ensuredMonthly =
+          runWithDbSnapshot(snapshot, () => listCyclesForUser(actor)).find(
+            (c) => c.id === existingMonthly.id
+          ) ?? null;
+      } else {
+        const beforeCycleIds = new Set(snapshot.assessmentCycles.map((c) => c.id));
+        const beforeAsgIds = new Set(snapshot.assessmentAssignments.map((a) => a.id));
+        const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+        try {
+          ensuredMonthly = runWithDbSnapshot(snapshot, () =>
+            ensureMonthlyCycleForUser(actor, periodKey)
+          );
+
+          const newCycles = snapshot.assessmentCycles.filter(
+            (c) => !beforeCycleIds.has(c.id)
+          );
+          if (newCycles.length > 0) {
+            const writeClient = adminClient ?? client;
+            const newAssignments = snapshot.assessmentAssignments.filter(
+              (a) => !beforeAsgIds.has(a.id)
+            );
+            const newAudits = snapshot.auditLogs.filter(
+              (a) => !beforeAuditIds.has(a.id)
+            );
+
+            await insertRows(
+              writeClient,
+              "assessment_cycles",
+              newCycles.map(assessmentCycleToRow)
+            );
+            try {
+              await insertRows(
+                writeClient,
+                "assessment_assignments",
+                newAssignments.map(assessmentAssignmentToRow)
+              );
+            } catch (asgErr) {
+              for (const c of newCycles) {
+                await writeClient.from("assessment_cycles").delete().eq("id", c.id);
+              }
+              throw asgErr;
+            }
+            for (const c of newCycles) {
+              await updateRowById(writeClient, "competency_frameworks", c.frameworkId, {
+                is_locked: true,
+                updated_at: c.updatedAt,
+              });
+            }
+            await insertRows(writeClient, "audit_logs", newAudits.map(auditLogToRow));
+          }
+        } catch {
+          // Hoàn tác mutation trên snapshot trong RAM để tránh trả về phantom cycle/assignments
+          snapshot.assessmentCycles = snapshot.assessmentCycles.filter((c) =>
+            beforeCycleIds.has(c.id)
+          );
+          snapshot.assessmentAssignments = snapshot.assessmentAssignments.filter(
+            (a) => beforeAsgIds.has(a.id)
+          );
+          snapshot.auditLogs = snapshot.auditLogs.filter((a) =>
+            beforeAuditIds.has(a.id)
+          );
+          ensuredMonthly = null;
+        }
+      }
+    }
+
+    return runWithDbSnapshot(snapshot, () => {
+      const cycles = listCyclesForUser(actor);
+      const frameworks = listFrameworksForUser(actor);
+      const teams = [...snapshot.teams];
+      const myAssessments = actor.employeeId ? listMyAssessmentsForUser(actor) : [];
+      const selectedCycleId =
+        ensuredMonthly?.id ||
+        cycles.find((c) => c.cycleType === "monthly")?.id ||
+        cycles[0]?.id ||
+        "";
+      const assignments = selectedCycleId
+        ? listAssignmentsForCycle(actor, selectedCycleId)
+        : [];
+      const calibration =
+        selectedCycleId && options?.includeCalibration
+          ? getCalibrationOverviewForUser(actor, selectedCycleId)
+          : null;
+      return {
+        cycles,
+        frameworks,
+        teams,
+        myAssessments,
+        selectedCycleId,
+        initialMonthlyPeriodKey: ensuredMonthly?.periodKey || periodKey,
+        assignments,
+        calibration,
+      };
+    });
+  }
+
+  async getCycleWithAssignmentsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    filters?: {
+      teamId?: string;
+      status?: string;
+      search?: string;
+      onlyDiscrepancy?: boolean;
+    }
+  ): Promise<{
+    cycle: AssessmentCycleView | null;
+    assignments: AssessmentAssignmentListItem[];
+  }> {
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+    return runWithDbSnapshot(snapshot, () => {
+      const cycle = listCyclesForUser(actor).find((c) => c.id === cycleId) ?? null;
+      if (!cycle) return { cycle: null, assignments: [] };
+      const assignments = listAssignmentsForCycle(actor, cycleId, filters);
+      return { cycle, assignments };
+    });
+  }
+
+  async ensureMonthlyCycleWithAssignmentsForUser(
+    actor: SessionUser,
+    periodKey?: string | null
+  ): Promise<{
+    cycle: AssessmentCycleView;
+    assignments: AssessmentAssignmentListItem[];
+  }> {
+    const client = await this.getClient();
+    const adminClient = this.customClientFactory
+      ? null
+      : ((createSupabaseAdminClient() as unknown as SupabaseLikeClient | null) ??
+          null);
+    const readClient = adminClient ?? client;
+    const snapshot = await this.loadSnapshot(readClient);
+
+    const beforeCycleIds = new Set(snapshot.assessmentCycles.map((c) => c.id));
+    const beforeAsgIds = new Set(snapshot.assessmentAssignments.map((a) => a.id));
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const cycle = runWithDbSnapshot(snapshot, () =>
+      ensureMonthlyCycleForUser(actor, periodKey)
+    );
+
+    const newCycles = snapshot.assessmentCycles.filter(
+      (c) => !beforeCycleIds.has(c.id)
+    );
+    if (newCycles.length > 0) {
+      const writeClient = adminClient ?? client;
+      const newAssignments = snapshot.assessmentAssignments.filter(
+        (a) => !beforeAsgIds.has(a.id)
+      );
+      const newAudits = snapshot.auditLogs.filter(
+        (a) => !beforeAuditIds.has(a.id)
+      );
+
+      try {
+        await insertRows(
+          writeClient,
+          "assessment_cycles",
+          newCycles.map(assessmentCycleToRow)
+        );
+      } catch (cycleErr) {
+        const msg = cycleErr instanceof Error ? cycleErr.message : String(cycleErr);
+        if (msg.includes("23505") || msg.toLowerCase().includes("duplicate")) {
+          const refreshed = await this.loadSnapshot(readClient);
+          return runWithDbSnapshot(refreshed, () => {
+            const existing = ensureMonthlyCycleForUser(actor, periodKey);
+            const assignments = listAssignmentsForCycle(actor, existing.id);
+            return { cycle: existing, assignments };
+          });
+        }
+        throw cycleErr;
+      }
+
+      try {
+        await insertRows(
+          writeClient,
+          "assessment_assignments",
+          newAssignments.map(assessmentAssignmentToRow)
+        );
+      } catch (asgErr) {
+        for (const c of newCycles) {
+          await writeClient.from("assessment_cycles").delete().eq("id", c.id);
+        }
+        throw asgErr;
+      }
+      for (const c of newCycles) {
+        await updateRowById(writeClient, "competency_frameworks", c.frameworkId, {
+          is_locked: true,
+          updated_at: c.updatedAt,
+        });
+      }
+      await insertRows(writeClient, "audit_logs", newAudits.map(auditLogToRow));
+    }
+
+    const assignments = runWithDbSnapshot(snapshot, () =>
+      listAssignmentsForCycle(actor, cycle.id)
+    );
+    return { cycle, assignments };
   }
 
   async listFrameworksForUser(
@@ -571,7 +802,10 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     note?: string
   ): Promise<AssessmentCycleView> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client, { includeHistory: true });
+    const snapshot = await this.loadSnapshot(client, {
+      includeHistory: true,
+      includeIdp: nextStatus === "published",
+    });
 
     const prevAsgById = new Map(
       snapshot.assessmentAssignments.map((a) => [a.id, JSON.stringify(a)])

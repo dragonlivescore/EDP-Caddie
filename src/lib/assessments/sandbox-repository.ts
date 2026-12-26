@@ -1,7 +1,10 @@
 import type {
   AssessmentRepository,
+  AssessmentsHubInitialData,
   MonthlyBatchEvaluationItem,
 } from "./interface";
+import { getCurrentMonthlyPeriodKey } from "./monthly-period";
+import { loadSandboxDb } from "@/lib/data/repository";
 import {
   acknowledgeOrAppealAssignmentForUser,
   batchSaveMonthlyEvaluationsForUser,
@@ -46,6 +49,84 @@ import type {
 
 export class SandboxAssessmentRepository implements AssessmentRepository {
   readonly mode = "sandbox" as const;
+
+  async getAssessmentsHubDataForUser(
+    actor: SessionUser,
+    options?: {
+      ensurePeriodKey?: string | null;
+      includeCalibration?: boolean;
+    }
+  ): Promise<AssessmentsHubInitialData> {
+    const periodKey = options?.ensurePeriodKey || getCurrentMonthlyPeriodKey();
+    const isEmployeeOnly =
+      actor.roles.length > 0 &&
+      actor.roles.every((r) => r === "caddy_employee");
+    let ensuredMonthly: AssessmentCycleView | null = null;
+    if (!isEmployeeOnly) {
+      try {
+        ensuredMonthly = ensureMonthlyCycleForUser(actor, periodKey);
+      } catch {
+        ensuredMonthly = null;
+      }
+    }
+    const cycles = listCyclesForUser(actor);
+    const frameworks = listFrameworksForUser(actor);
+    const teams = [...loadSandboxDb().teams];
+    const myAssessments = actor.employeeId ? listMyAssessmentsForUser(actor) : [];
+    const selectedCycleId =
+      ensuredMonthly?.id ||
+      cycles.find((c) => c.cycleType === "monthly")?.id ||
+      cycles[0]?.id ||
+      "";
+    const assignments = selectedCycleId
+      ? listAssignmentsForCycle(actor, selectedCycleId)
+      : [];
+    const calibration =
+      selectedCycleId && options?.includeCalibration
+        ? getCalibrationOverviewForUser(actor, selectedCycleId)
+        : null;
+    return {
+      cycles,
+      frameworks,
+      teams,
+      myAssessments,
+      selectedCycleId,
+      initialMonthlyPeriodKey: ensuredMonthly?.periodKey || periodKey,
+      assignments,
+      calibration,
+    };
+  }
+
+  async getCycleWithAssignmentsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    filters?: {
+      teamId?: string;
+      status?: string;
+      search?: string;
+      onlyDiscrepancy?: boolean;
+    }
+  ): Promise<{
+    cycle: AssessmentCycleView | null;
+    assignments: AssessmentAssignmentListItem[];
+  }> {
+    const cycle = listCyclesForUser(actor).find((c) => c.id === cycleId) ?? null;
+    if (!cycle) return { cycle: null, assignments: [] };
+    const assignments = listAssignmentsForCycle(actor, cycleId, filters);
+    return { cycle, assignments };
+  }
+
+  async ensureMonthlyCycleWithAssignmentsForUser(
+    actor: SessionUser,
+    periodKey?: string | null
+  ): Promise<{
+    cycle: AssessmentCycleView;
+    assignments: AssessmentAssignmentListItem[];
+  }> {
+    const cycle = ensureMonthlyCycleForUser(actor, periodKey);
+    const assignments = listAssignmentsForCycle(actor, cycle.id);
+    return { cycle, assignments };
+  }
 
   async ensureMonthlyCycleForUser(
     actor: SessionUser,

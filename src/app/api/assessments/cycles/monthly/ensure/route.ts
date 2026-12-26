@@ -26,12 +26,11 @@ export async function POST(request: Request) {
       );
     }
     const repo = getAssessmentRepository();
-    const cycle = await repo.ensureMonthlyCycleForUser(
+    const data = await repo.ensureMonthlyCycleWithAssignmentsForUser(
       session,
       parsed.data.periodKey ?? null
     );
-    const assignments = await repo.listAssignmentsForCycle(session, cycle.id);
-    return NextResponse.json({ data: { cycle, assignments } });
+    return NextResponse.json({ data });
   } catch (err) {
     return handleAssessmentApiError(err);
   }

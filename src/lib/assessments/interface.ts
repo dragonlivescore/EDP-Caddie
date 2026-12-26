@@ -11,6 +11,7 @@ import type {
   CalibrationOverview,
   CompetencyFramework,
   SessionUser,
+  Team,
   TrainingMilestoneCode,
 } from "@/types/domain";
 import type { ResponseInputItem } from "./scoring";
@@ -24,8 +25,52 @@ export interface MonthlyBatchEvaluationItem {
   generalComment?: string | null;
 }
 
+export interface AssessmentsHubInitialData {
+  cycles: AssessmentCycleView[];
+  frameworks: CompetencyFramework[];
+  teams: Team[];
+  myAssessments: Array<{
+    cycle: AssessmentCycle;
+    assignment: AssessmentAssignmentListItem;
+  }>;
+  selectedCycleId: string;
+  initialMonthlyPeriodKey: string;
+  assignments: AssessmentAssignmentListItem[];
+  calibration: CalibrationOverview | null;
+}
+
 export interface AssessmentRepository {
   readonly mode: "sandbox" | "supabase";
+
+  getAssessmentsHubDataForUser(
+    actor: SessionUser,
+    options?: {
+      ensurePeriodKey?: string | null;
+      includeCalibration?: boolean;
+    }
+  ): Promise<AssessmentsHubInitialData>;
+
+  getCycleWithAssignmentsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    filters?: {
+      teamId?: string;
+      status?: string;
+      search?: string;
+      onlyDiscrepancy?: boolean;
+    }
+  ): Promise<{
+    cycle: AssessmentCycleView | null;
+    assignments: AssessmentAssignmentListItem[];
+  }>;
+
+  ensureMonthlyCycleWithAssignmentsForUser(
+    actor: SessionUser,
+    periodKey?: string | null
+  ): Promise<{
+    cycle: AssessmentCycleView;
+    assignments: AssessmentAssignmentListItem[];
+  }>;
 
   ensureMonthlyCycleForUser(
     actor: SessionUser,

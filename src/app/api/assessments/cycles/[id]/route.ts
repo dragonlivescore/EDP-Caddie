@@ -47,17 +47,19 @@ export async function GET(
     const { id } = await context.params;
     const { searchParams } = new URL(request.url);
     const repo = getAssessmentRepository();
-    const cycles = await repo.listCyclesForUser(session);
-    const cycle = cycles.find((c) => c.id === id);
+    const { cycle, assignments } = await repo.getCycleWithAssignmentsForUser(
+      session,
+      id,
+      {
+        teamId: searchParams.get("teamId") || undefined,
+        status: searchParams.get("status") || undefined,
+        search: searchParams.get("search") || undefined,
+        onlyDiscrepancy: searchParams.get("onlyDiscrepancy") === "true",
+      }
+    );
     if (!cycle) {
       return NextResponse.json({ error: "Không tìm thấy kỳ đánh giá" }, { status: 404 });
     }
-    const assignments = await repo.listAssignmentsForCycle(session, id, {
-      teamId: searchParams.get("teamId") || undefined,
-      status: searchParams.get("status") || undefined,
-      search: searchParams.get("search") || undefined,
-      onlyDiscrepancy: searchParams.get("onlyDiscrepancy") === "true",
-    });
     return NextResponse.json({ data: { cycle, assignments } });
   } catch (err) {
     return handleAssessmentApiError(err);
