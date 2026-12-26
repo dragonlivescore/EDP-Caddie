@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
 import type {
+  FeeCaddieOptionItem,
   FeeGuestReportData,
   FeeGuestReportEntryItem,
   FeeGuestReportQueryFilters,
   FeeGuestReportRosterItem,
+  FeePageBootstrapData,
   FeePeriodQueryFilters,
   SetFeePeriodStatusInput,
   SignFeeInput,
@@ -38,6 +40,7 @@ import {
   canVoidFeeRecord,
 } from "@/lib/rbac/permissions";
 import {
+  compareVietnamese,
   isValidIsoCalendarDate,
   normalizeCdCode,
   sortCdCodeAsc,
@@ -52,6 +55,7 @@ import type {
   FeePeriodOverview,
   FeePeriodRecord,
   SessionUser,
+  Team,
 } from "@/types/domain";
 
 const VALID_CATEGORIES = new Set<FeeCategory>([
@@ -127,11 +131,17 @@ function toFeeEntryView(
   db: SandboxDatabase,
   actor: SessionUser,
   entry: FeeEntry,
-  periodLocked: boolean
+  periodLocked: boolean,
+  empMap?: Map<string, Employee>,
+  teamMap?: Map<string, Team>
 ): FeeEntryView {
-  const emp = db.employees.find((e) => e.id === entry.employeeId);
+  const emp = empMap
+    ? empMap.get(entry.employeeId)
+    : db.employees.find((e) => e.id === entry.employeeId);
   const team = emp?.teamId
-    ? db.teams.find((t) => t.id === emp.teamId) ?? null
+    ? (teamMap
+        ? teamMap.get(emp.teamId) ?? null
+        : db.teams.find((t) => t.id === emp.teamId) ?? null)
     : null;
   const canVoid =
     !periodLocked &&
@@ -298,7 +308,7 @@ export function getFeePeriodOverviewForUser(
     if (roleDiff !== 0) return roleDiff;
     const cdDiff = sortCdCodeAsc(a.cdCode, b.cdCode);
     if (cdDiff !== 0) return cdDiff;
-    return a.fullName.localeCompare(b.fullName, "vi");
+    return compareVietnamese(a.fullName, b.fullName);
   });
 
   const entries = visiblePeriodEntries
@@ -327,10 +337,11 @@ export function getFeePeriodOverviewForUser(
       return true;
     })
     .sort((a, b) => {
-      if (a.feeDate !== b.feeDate) return b.feeDate.localeCompare(a.feeDate);
-      return b.createdAt.localeCompare(a.createdAt);
+      if (a.feeDate !== b.feeDate) return b.feeDate > a.feeDate ? 1 : -1;
+      if (a.createdAt !== b.createdAt) return b.createdAt > a.createdAt ? 1 : -1;
+      return 0;
     })
-    .map((entry) => toFeeEntryView(db, actor, entry, periodLocked));
+    .map((entry) => toFeeEntryView(db, actor, entry, periodLocked, empMap, teamMap));
 
   return {
     periodCode: resolved.periodCode,
@@ -354,6 +365,41 @@ export function getFeePeriodOverviewForUser(
     },
     entries,
     byCaddie,
+  };
+}
+
+export function getFeePageBootstrapForUser(
+  actor: SessionUser,
+  periodCode?: string
+): FeePageBootstrapData {
+  const db = loadSandboxDb();
+  const overview = getFeePeriodOverviewForUser(actor, { periodCode });
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+
+  const activeCaddies: FeeCaddieOptionItem[] = [];
+  for (const row of overview.byCaddie) {
+    const emp = empMap.get(row.employeeId);
+    if (!emp || emp.employmentStatus === "resigned" || !row.cdCode) continue;
+    activeCaddies.push({
+      id: row.employeeId,
+      cdCode: row.cdCode,
+      employeeCode: row.employeeCode,
+      fullName: row.fullName,
+      teamId: row.teamId,
+      teamCode: row.teamCode,
+      teamName: row.teamName,
+    });
+  }
+
+  const teams =
+    actor.primaryRole === "caddy_supervisor" && actor.scopedTeamIds.length > 0
+      ? db.teams.filter((t) => actor.scopedTeamIds.includes(t.id))
+      : [...db.teams];
+
+  return {
+    overview,
+    teams,
+    activeCaddies,
   };
 }
 
@@ -775,8 +821,9 @@ export function getDailyGuestReportForUser(
       return true;
     })
     .sort((a, b) => {
-      if (a.feeDate !== b.feeDate) return a.feeDate.localeCompare(b.feeDate);
-      return a.createdAt.localeCompare(b.createdAt);
+      if (a.feeDate !== b.feeDate) return a.feeDate > b.feeDate ? 1 : -1;
+      if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? 1 : -1;
+      return 0;
     });
 
   const employeesWithEntries = new Set(visibleEntries.map((e) => e.employeeId));
@@ -813,7 +860,7 @@ export function getDailyGuestReportForUser(
     if (roleDiff !== 0) return roleDiff;
     const cdDiff = sortCdCodeAsc(a.cdCode, b.cdCode);
     if (cdDiff !== 0) return cdDiff;
-    return a.fullName.localeCompare(b.fullName, "vi");
+    return compareVietnamese(a.fullName, b.fullName);
   });
 
   const roster: FeeGuestReportRosterItem[] = rosterCandidates.map(

@@ -1,5 +1,4 @@
 import { requirePermissionSession } from "@/lib/auth/session";
-import { getDataRepository } from "@/lib/data/provider";
 import { getFeeRepository } from "@/lib/fees/provider";
 import {
   SELF_SIGN_LOOKBACK_DAYS,
@@ -20,25 +19,12 @@ export const dynamic = "force-dynamic";
 export default async function AdminFeesPage() {
   const session = await requirePermissionSession("fee_records:read");
   const feeRepo = getFeeRepository();
-  const dataRepo = getDataRepository();
 
-  const [initialOverview, employees, { teams }] = await Promise.all([
-    feeRepo.getFeePeriodOverviewForUser(session),
-    dataRepo.listEmployeesForUser(session),
-    dataRepo.getOrgMetadata(),
-  ]);
-
-  const activeCaddies = employees
-    .filter((e) => e.employmentStatus !== "resigned" && Boolean(e.cdCode))
-    .map((e) => ({
-      id: e.id,
-      cdCode: e.cdCode,
-      employeeCode: e.employeeCode,
-      fullName: e.fullName,
-      teamId: e.teamId,
-      teamCode: e.teamCode,
-      teamName: e.teamName,
-    }));
+  const {
+    overview: initialOverview,
+    teams,
+    activeCaddies,
+  } = await feeRepo.getFeePageBootstrapForUser(session);
 
   const visibleTeams =
     session.primaryRole === "caddy_supervisor" && session.scopedTeamIds.length > 0

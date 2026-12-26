@@ -40,6 +40,15 @@ export function normalizeCdCode(raw: string | number | null | undefined): string
   return stripped.toUpperCase();
 }
 
+let cachedViCollator: Intl.Collator | null = null;
+
+export function compareVietnamese(a: string, b: string): number {
+  if (!cachedViCollator) {
+    cachedViCollator = new Intl.Collator("vi");
+  }
+  return cachedViCollator.compare(a, b);
+}
+
 export function sortCdCodeAsc(a: string | null, b: string | null): number {
   if (!a && !b) return 0;
   if (!a) return 1;
@@ -49,7 +58,7 @@ export function sortCdCodeAsc(a: string | null, b: string | null): number {
   if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) {
     return na - nb;
   }
-  return a.localeCompare(b, "vi");
+  return compareVietnamese(a, b);
 }
 
 export function matchesCdCodeExact(cdCode: string | null, query: string): boolean {
@@ -81,6 +90,31 @@ export function formatExperienceLabel(years: number): string {
   return `${formatted} năm kinh nghiệm`;
 }
 
+// Múi giờ Việt Nam (Asia/Ho_Chi_Minh) cố định UTC+7, không có DST -> tính toán số học nhanh,
+// tránh khởi tạo hàng trăm đối tượng Intl.DateTimeFormat gây quá tải CPU trên Cloudflare Workers (Error 1102).
+const VN_UTC_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function pad2Num(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function getVietnamDateTimeParts(reference: Date): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+} {
+  const vnDate = new Date(reference.getTime() + VN_UTC_OFFSET_MS);
+  return {
+    year: vnDate.getUTCFullYear(),
+    month: vnDate.getUTCMonth() + 1,
+    day: vnDate.getUTCDate(),
+    hour: vnDate.getUTCHours(),
+    minute: vnDate.getUTCMinutes(),
+  };
+}
+
 export function formatDateVi(iso: string | null | undefined): string {
   if (!iso) return "—";
   const parts = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -89,27 +123,16 @@ export function formatDateVi(iso: string | null | undefined): string {
   }
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(d);
+  const { year, month, day } = getVietnamDateTimeParts(d);
+  return `${pad2Num(day)}/${pad2Num(month)}/${year}`;
 }
 
 export function formatDateTimeVi(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    hour12: false,
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(d);
+  const { year, month, day, hour, minute } = getVietnamDateTimeParts(d);
+  return `${pad2Num(hour)}:${pad2Num(minute)} ${pad2Num(day)}/${pad2Num(month)}/${year}`;
 }
 
 function getVietnamDateParts(reference: Date = new Date()): {
@@ -117,27 +140,8 @@ function getVietnamDateParts(reference: Date = new Date()): {
   month: number;
   day: number;
 } {
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Ho_Chi_Minh",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(reference);
-    const y = Number(parts.find((p) => p.type === "year")?.value);
-    const m = Number(parts.find((p) => p.type === "month")?.value);
-    const d = Number(parts.find((p) => p.type === "day")?.value);
-    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d)) {
-      return { year: y, month: m, day: d };
-    }
-  } catch {
-    // Fallback to runtime local clock
-  }
-  return {
-    year: reference.getFullYear(),
-    month: reference.getMonth() + 1,
-    day: reference.getDate(),
-  };
+  const { year, month, day } = getVietnamDateTimeParts(reference);
+  return { year, month, day };
 }
 
 export function isValidIsoCalendarDate(isoDate: string): boolean {
@@ -247,12 +251,7 @@ export function getCurrentFeePeriod(reference: Date = new Date()): FeePeriodInfo
 }
 
 export function getVietnamGreeting(reference: Date = new Date()): string {
-  const hourStr = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    hour: "numeric",
-    hour12: false,
-  }).format(reference);
-  const hour = Number.parseInt(hourStr, 10) % 24;
+  const { hour } = getVietnamDateTimeParts(reference);
   if (hour >= 5 && hour < 12) return "Chào buổi sáng";
   if (hour >= 12 && hour < 14) return "Chào buổi trưa";
   if (hour >= 14 && hour < 18) return "Chào buổi chiều";

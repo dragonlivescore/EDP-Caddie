@@ -6,7 +6,29 @@ import type {
   FeePeriodRecord,
   FeePeriodStatus,
   SessionUser,
+  Team,
 } from "@/types/domain";
+
+export interface FeeCaddieOptionItem {
+  id: string;
+  cdCode: string | null;
+  employeeCode: string;
+  fullName: string;
+  teamId: string | null;
+  teamCode: string | null;
+  teamName: string | null;
+}
+
+/**
+ * Dữ liệu bootstrap nhẹ cho SSR trang /admin/fees (1 snapshot Supabase duy nhất).
+ * Lưu ý: `overview.byCaddie[i].gender` có thể là `null` trên đường bootstrap (không tải PII);
+ * luồng xuất Excel 3 bảng luôn gọi `getFeePeriodOverviewForUser` đầy đủ.
+ */
+export interface FeePageBootstrapData {
+  overview: FeePeriodOverview;
+  teams: Team[];
+  activeCaddies: FeeCaddieOptionItem[];
+}
 
 export interface FeePeriodQueryFilters {
   periodCode?: string;
@@ -84,6 +106,11 @@ export interface FeeRepository {
     actor: SessionUser,
     filters?: FeePeriodQueryFilters
   ): Promise<FeePeriodOverview>;
+
+  getFeePageBootstrapForUser(
+    actor: SessionUser,
+    periodCode?: string
+  ): Promise<FeePageBootstrapData>;
 
   getDailyGuestReportForUser(
     actor: SessionUser,

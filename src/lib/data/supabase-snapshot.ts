@@ -50,11 +50,13 @@ import type { PenaltySupplement } from "@/types/domain";
 
 export interface CoreSnapshotScope {
   org?: boolean;
+  skipDepartments?: boolean;
   employees?: boolean;
   privateDetails?: boolean;
   privateDetailsSelect?: string;
   reportingLines?: boolean;
   history?: boolean;
+  historyEventType?: string;
   ops?: boolean;
   opsFilter?: {
     startDate?: string;
@@ -191,15 +193,20 @@ export async function selectAllRows(
   );
 }
 
+const WRITE_BATCH_CHUNK_SIZE = 500;
+
 export async function insertRows(
   client: SupabaseLikeClient,
   table: string,
   rows: SqlRow[]
 ): Promise<void> {
   if (rows.length === 0) return;
-  const { error } = await client.from(table).insert(rows);
-  if (error) {
-    throw formatSupabaseError(`Lỗi ghi dữ liệu bảng ${table}`, error);
+  for (let i = 0; i < rows.length; i += WRITE_BATCH_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + WRITE_BATCH_CHUNK_SIZE);
+    const { error } = await client.from(table).insert(chunk);
+    if (error) {
+      throw formatSupabaseError(`Lỗi ghi dữ liệu bảng ${table}`, error);
+    }
   }
 }
 
@@ -210,11 +217,14 @@ export async function upsertRows(
   onConflict?: string
 ): Promise<void> {
   if (rows.length === 0) return;
-  const { error } = await client
-    .from(table)
-    .upsert(rows, onConflict ? { onConflict } : undefined);
-  if (error) {
-    throw formatSupabaseError(`Lỗi cập nhật bảng ${table}`, error);
+  for (let i = 0; i < rows.length; i += WRITE_BATCH_CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + WRITE_BATCH_CHUNK_SIZE);
+    const { error } = await client
+      .from(table)
+      .upsert(chunk, onConflict ? { onConflict } : undefined);
+    if (error) {
+      throw formatSupabaseError(`Lỗi cập nhật bảng ${table}`, error);
+    }
   }
 }
 
@@ -414,7 +424,7 @@ export async function loadSnapshotFromSupabase(
     feeEntryRows,
     feePeriodRows,
   ] = await Promise.all([
-    scope.org
+    scope.org && !scope.skipDepartments
       ? selectAllRows(client, "departments", { orderBy: { column: "code", ascending: true } })
       : Promise.resolve([]),
     scope.org
@@ -436,6 +446,9 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.history
       ? selectAllRows(client, "employee_history", {
+          filters: scope.historyEventType
+            ? [{ op: "eq", column: "event_type", value: scope.historyEventType }]
+            : undefined,
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
