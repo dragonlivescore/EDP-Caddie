@@ -295,6 +295,61 @@ export function AssessmentsHubClient({
     }
   }
 
+  async function handleCarryForwardFromPreviousMonth() {
+    if (!currentMonthlyCycle) return;
+    setLoading(true);
+    setBannerMsg(null);
+    try {
+      const res = await fetch(
+        `/api/assessments/cycles/${currentMonthlyCycle.id}/carry-forward`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            teamId: teamFilter !== "all" ? teamFilter : undefined,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        data?: {
+          copiedCount: number;
+          skippedCount: number;
+          sourceCycleCode: string | null;
+          sourceCycleName: string | null;
+          assignments: AssessmentAssignmentListItem[];
+        };
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        setBannerMsg({
+          type: "err",
+          text: json.error || "Không thể kế thừa điểm từ tháng trước.",
+        });
+        return;
+      }
+      if (json.data.copiedCount > 0) {
+        setAssignments(json.data.assignments);
+        await refreshCycleData(currentMonthlyCycle.id);
+      }
+      setBannerMsg({
+        type: "ok",
+        text:
+          json.data.copiedCount > 0
+            ? `Đã lấy điểm mặc định 5 nhóm từ ${json.data.sourceCycleName || json.data.sourceCycleCode} cho ${json.data.copiedCount} nhân sự chưa chấm (bỏ qua ${json.data.skippedCount} nhân sự đã có điểm hoặc chưa có dữ liệu tháng trước).`
+            : json.data.sourceCycleCode
+              ? `Tất cả nhân sự trong phạm vi đều đã có điểm hoặc chưa có dữ liệu từ ${json.data.sourceCycleCode}.`
+              : "Chưa có dữ liệu điểm nào từ kỳ đánh giá tháng trước để kế thừa.",
+      });
+    } catch {
+      setBannerMsg({
+        type: "err",
+        text: "Lỗi kết nối khi kế thừa điểm từ tháng trước.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function handleSwitchMainTab(
     tab: "monthly" | "cycles" | "calibration" | "frameworks"
   ) {
@@ -860,12 +915,33 @@ export function AssessmentsHubClient({
           onTransitionStatus={(s, note) => void handleTransitionStatus(s, note)}
           onOpenUnlockModal={() => setShowUnlockModal(true)}
           onAutoAssignCycle={() => void handleAutoAssignCycle()}
+          onCarryForwardFromPreviousMonth={() =>
+            void handleCarryForwardFromPreviousMonth()
+          }
           onBatchSaved={(updated) => {
             setAssignments(updated);
             if (currentMonthlyCycle) {
               void refreshCycleData(currentMonthlyCycle.id);
             }
           }}
+          onExcelImported={(updated, savedCount, submitted, source) => {
+            setAssignments(updated);
+            setBannerMsg({
+              type: "ok",
+              text:
+                source === "drafts"
+                  ? `Đã nộp điểm chính thức cho ${savedCount} phiếu nháp!`
+                  : submitted
+                    ? `Đã nhập và nộp điểm chính thức từ Excel cho ${savedCount} nhân sự!`
+                    : `Đã lưu nháp điểm từ Excel cho ${savedCount} nhân sự.`,
+            });
+            if (currentMonthlyCycle) {
+              void refreshCycleData(currentMonthlyCycle.id);
+            }
+          }}
+          onActionError={(message) =>
+            setBannerMsg({ type: "err", text: message })
+          }
         />
       )}
 

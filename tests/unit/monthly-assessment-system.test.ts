@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   batchSaveMonthlyEvaluationsForUser,
+  carryForwardMonthlyScoresForUser,
   createCycleForUser,
   ensureMonthlyCycleForUser,
   getAssignmentDetailForUser,
@@ -9,6 +10,11 @@ import {
   saveAssignmentEvaluationForUser,
   updateCycleStatusForUser,
 } from "@/lib/assessments/repository";
+import {
+  buildMonthlyAssessmentTemplateWorkbook,
+  parseMonthlyAssessmentExcel,
+} from "@/lib/excel/monthly-assessment-excel";
+import * as XLSX from "xlsx";
 import {
   getCurrentMonthlyPeriodKey,
   getMonthlyAssessmentPeriod,
@@ -505,6 +511,256 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
     )!;
     expect(afterReopen.finalTotalScore).toBeNull();
     expect(afterReopen.status).toBe("manager_submitted");
+
+    resetSandboxDatabase(ADMIN_USER);
+  });
+
+  it("auto-carries forward 5 base group scores from previous month without bonus/comment, and supports manual carry-forward respecting RBAC & existing scores", () => {
+    resetSandboxDatabase(ADMIN_USER);
+
+    // 1. Tạo kỳ tháng 2026-12 và chấm cho CD 01 (có khen thưởng + ghi chú) & 1 CD Tổ 2
+    const decCycle = ensureMonthlyCycleForUser(MASTER_USER, "2026-12");
+    const decAll = listAssignmentsForCycle(MASTER_USER, decCycle.id);
+    const decCd01 = decAll.find((a) => a.cdCode === "01")!;
+    const decCd05 = decAll.find((a) => a.teamId === "team-t1" && a.cdCode && a.cdCode !== "01")!;
+    const decT2 = decAll.find((a) => a.teamId === "team-t2")!;
+
+    batchSaveMonthlyEvaluationsForUser(MASTER_USER, decCycle.id, {
+      submit: true,
+      items: [
+        {
+          assignmentId: decCd01.id,
+          groupScores: { M1: 5, M2: 4, M3: 4, M4: 3, M5: 5 }, // base = 1.5+1.2+0.4+0.3+1.0 = 4.40
+          bonusAwarded: true,
+          bonusNote: "Khách VIP khen tháng 12",
+          generalComment: "Ghi chú riêng tháng 12",
+        },
+        {
+          assignmentId: decT2.id,
+          groupScores: { M1: 3, M2: 4, M3: 3, M4: 3, M5: 4 }, // base = 0.9+1.2+0.3+0.3+0.8 = 3.50
+          bonusAwarded: false,
+        },
+      ],
+    });
+
+    // 2. Tự động mở kỳ tháng 2027-01 -> tự động kế thừa điểm 5 nhóm từ 2026-12
+    const janCycle = ensureMonthlyCycleForUser(MASTER_USER, "2027-01");
+    const janAll = listAssignmentsForCycle(MASTER_USER, janCycle.id);
+    const janCd01 = janAll.find((a) => a.cdCode === "01")!;
+    const janCd05 = janAll.find((a) => a.id !== janCd01.id && a.cdCode === decCd05.cdCode)!;
+    const janT2 = janAll.find((a) => a.employeeId === decT2.employeeId)!;
+
+    // CD 01 kế thừa đúng 5 nhóm (4.40), KHÔNG copy khen thưởng (+5%) và KHÔNG copy ghi chú tháng 12
+    expect(janCd01.status).toBe("manager_in_progress");
+    expect(janCd01.managerTotalScore).toBe(4.4);
+    expect(janCd01.bonusAwarded).toBe(false);
+    expect(janCd01.bonusNote).toBeNull();
+    expect(janCd01.generalComment).toBeNull();
+    expect(janCd01.groupScores?.find((g) => g.groupCode === "M1")?.managerScore).toBe(5);
+    expect(janCd01.groupScores?.find((g) => g.groupCode === "M4")?.managerScore).toBe(3);
+
+    // CD Tổ 2 cũng tự động kế thừa 3.50
+    expect(janT2.status).toBe("manager_in_progress");
+    expect(janT2.managerTotalScore).toBe(3.5);
+
+    // CD 05 tháng 12 chưa chấm -> tháng 01 vẫn not_started
+    expect(janCd05.status).toBe("not_started");
+
+    // 3. Quản lý sửa điểm CD 01 ở tháng 01 thành 3.00, sau đó chấm thêm CD 05 & 1 CD Tổ 2 khác ở tháng 12
+    batchSaveMonthlyEvaluationsForUser(LEADER_T1_USER, janCycle.id, {
+      submit: true,
+      items: [
+        {
+          assignmentId: janCd01.id,
+          groupScores: { M1: 3, M2: 3, M3: 3, M4: 3, M5: 3 },
+          bonusAwarded: false,
+        },
+      ],
+    });
+    const decT2Other = decAll.find(
+      (a) => a.teamId === "team-t2" && a.employeeId !== decT2.employeeId
+    )!;
+    batchSaveMonthlyEvaluationsForUser(MASTER_USER, decCycle.id, {
+      submit: true,
+      items: [
+        {
+          assignmentId: decCd05.id,
+          groupScores: { M1: 4, M2: 4, M3: 4, M4: 4, M5: 4 },
+          bonusAwarded: false,
+        },
+        {
+          assignmentId: decT2Other.id,
+          groupScores: { M1: 5, M2: 5, M3: 5, M4: 5, M5: 5 },
+          bonusAwarded: false,
+        },
+      ],
+    });
+
+    // 4. Tổ trưởng Tổ 1 bấm "Lấy điểm tháng trước" cho kỳ 2027-01:
+    // - Phải kế thừa cho CD 05 (Tổ 1, chưa chấm)
+    // - KHÔNG ghi đè CD 01 (đã chấm 3.00 ở tháng 01)
+    // - KHÔNG kế thừa cho decT2Other (Tổ 2, ngoài phạm vi Tổ trưởng Tổ 1)
+    const cfRes = carryForwardMonthlyScoresForUser(LEADER_T1_USER, janCycle.id);
+    expect(cfRes.copiedCount).toBe(1);
+    expect(cfRes.sourceCycleCode).toBe("EDP-M-2026-12");
+
+    const janAfterCf = listAssignmentsForCycle(MASTER_USER, janCycle.id);
+    expect(janAfterCf.find((a) => a.id === janCd01.id)?.managerTotalScore).toBe(3);
+    expect(janAfterCf.find((a) => a.id === janCd05.id)?.managerTotalScore).toBe(4);
+    expect(
+      janAfterCf.find((a) => a.employeeId === decT2Other.employeeId)?.status
+    ).toBe("not_started");
+
+    resetSandboxDatabase(ADMIN_USER);
+  });
+
+  it("exports pre-filled monthly Excel template (with CD code, team, FT/PT, 6 groups) and validates/imports bulk Excel accurately", async () => {
+    resetSandboxDatabase(ADMIN_USER);
+
+    const decCycle = ensureMonthlyCycleForUser(MASTER_USER, "2026-12");
+    const t1Assignments = listAssignmentsForCycle(LEADER_T1_USER, decCycle.id).filter(
+      (a) => a.employeeId !== LEADER_T1_USER.employeeId
+    );
+    expect(t1Assignments.length).toBeGreaterThan(5);
+
+    // 1. Xuất file Excel mẫu điền sẵn danh sách CD Tổ 1
+    const templateBuffer = await buildMonthlyAssessmentTemplateWorkbook({
+      cycle: decCycle,
+      assignments: t1Assignments.slice(0, 5),
+    });
+    expect(templateBuffer.byteLength).toBeGreaterThan(3000);
+
+    // Đọc lại bằng XLSX để kiểm tra cấu trúc cột & thông tin caddie (Số CD, Tổ, Full-time/Part-time)
+    const wb = XLSX.read(templateBuffer, { type: "buffer" });
+    expect(wb.SheetNames).toContain("Đánh giá tháng");
+    const ws = wb.Sheets["Đánh giá tháng"];
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1 });
+    const headerRow = rows[2] as string[];
+    expect(headerRow.some((h) => String(h).includes("Số CD"))).toBe(true);
+    expect(headerRow.some((h) => String(h).includes("Hình thức"))).toBe(true);
+    expect(headerRow.some((h) => String(h).includes("Ghi chú"))).toBe(true);
+
+    // File mẫu chưa điền điểm -> parse phải đánh dấu toàn bộ là skipped_empty (0 lỗi)
+    const emptyPreview = parseMonthlyAssessmentExcel(templateBuffer, t1Assignments);
+    expect(emptyPreview.errorCount).toBe(0);
+    expect(emptyPreview.validCount).toBe(0);
+    expect(emptyPreview.skippedEmptyCount).toBe(5);
+
+    // 2. Tạo file Excel đã chấm 2 dòng hợp lệ (1 có khen thưởng +5%, 1 không) + 1 dòng trống
+    const cdA = t1Assignments[0]!;
+    const cdB = t1Assignments[1]!;
+    const cdC = t1Assignments[2]!;
+    const customWb = XLSX.utils.book_new();
+    const customWs = XLSX.utils.aoa_to_sheet([
+      [
+        "STT",
+        "Số CD",
+        "Mã NV",
+        "Họ và tên",
+        "Tổ",
+        "Hình thức (FT/PT)",
+        "Ý thức, thái độ (30%)",
+        "Nghiệp vụ chuyên môn (30%)",
+        "Kỹ năng giao tiếp (10%)",
+        "Ngoại ngữ (10%)",
+        "Kỷ luật (20%)",
+        "Khen thưởng (+5%)",
+        "Lý do khen thưởng (Bắt buộc nếu Có)",
+        "Ghi chú",
+      ],
+      [1, cdA.cdCode, cdA.employeeCode, cdA.employeeName, cdA.teamName, "Full-time", 4, 4, 4, 4, 4, "Có", "Khách VIP khen ngợi", "Xuất sắc trong tháng"],
+      [2, cdB.cdCode, cdB.employeeCode, cdB.employeeName, cdB.teamName, "Part-time", 3, 4, 3, 3, 4, "Không", "", "Ổn định"],
+      [3, cdC.cdCode, cdC.employeeCode, cdC.employeeName, cdC.teamName, "Full-time", "", "", "", "", "", "Không", "", ""],
+    ]);
+    XLSX.utils.book_append_sheet(customWb, customWs, "Đánh giá tháng");
+    const validBuf = XLSX.write(customWb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+
+    const previewOk = parseMonthlyAssessmentExcel(validBuf, t1Assignments);
+    expect(previewOk.errorCount).toBe(0);
+    expect(previewOk.validCount).toBe(2);
+    expect(previewOk.skippedEmptyCount).toBe(1);
+    expect(previewOk.rows[0]?.previewScore).toBe(4.25);
+    expect(previewOk.rows[1]?.previewScore).toBe(3.5);
+
+    // Nhập thẳng lên hệ thống đánh giá
+    const saved = batchSaveMonthlyEvaluationsForUser(LEADER_T1_USER, decCycle.id, {
+      submit: true,
+      items: previewOk.validItems,
+    });
+    expect(saved.savedCount).toBe(2);
+    const afterA = saved.assignments.find((a) => a.id === cdA.id)!;
+    expect(afterA.managerTotalScore).toBe(4.25);
+    expect(afterA.bonusAwarded).toBe(true);
+    expect(afterA.bonusNote).toBe("Khách VIP khen ngợi");
+    expect(afterA.generalComment).toBe("Xuất sắc trong tháng");
+    expect(afterA.status).toBe("manager_submitted");
+
+    // 3. Kiểm tra bắt lỗi Excel: khen thưởng Có nhưng trống lý do + điểm > 5 + trùng CD + lệch cặp CD/Mã NV + cột đảo thứ tự
+    const badWb = XLSX.utils.book_new();
+    const badWs = XLSX.utils.aoa_to_sheet([
+      [
+        "Số CD",
+        "Mã NV",
+        "Tổ",
+        "Ý thức, thái độ (30%)",
+        "Nghiệp vụ chuyên môn (30%)",
+        "Kỹ năng giao tiếp (10%)",
+        "Ngoại ngữ (10%)",
+        "Kỷ luật (20%)",
+        "Lý do khen thưởng",
+        "Khen thưởng (+5%)",
+        "Ghi chú",
+      ],
+      [cdA.cdCode, cdA.employeeCode, "Tổ 1", 4, 4, 4, 4, 4, "", "Có (+5%)", "Thiếu lý do"],
+      [cdA.cdCode, cdA.employeeCode, "Tổ 1", 6, 4, 4, 4, 4, "", "Không", "Trùng + điểm 6"],
+      [cdB.cdCode, cdC.employeeCode, "Tổ 1", 4, 4, 4, 4, 4, "", "Không", "Lệch CD và Mã NV"],
+    ]);
+    XLSX.utils.book_append_sheet(badWb, badWs, "Đánh giá tháng");
+    const badBuf = XLSX.write(badWb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+
+    const previewBad = parseMonthlyAssessmentExcel(badBuf, t1Assignments);
+    expect(previewBad.errorCount).toBe(3);
+    expect(previewBad.validCount).toBe(0);
+
+    // 4. Dòng trống của nhân sự ngoài quyền chấm (!canEditManager) được bỏ qua nhẹ nhàng, không làm kẹt file
+    const readonlyRow = { ...cdC, canEditManager: false };
+    const skipReadonlyWb = XLSX.utils.book_new();
+    const skipReadonlyWs = XLSX.utils.aoa_to_sheet([
+      [
+        "Số CD",
+        "Mã NV",
+        "Ý thức, thái độ (30%)",
+        "Nghiệp vụ chuyên môn (30%)",
+        "Kỹ năng giao tiếp (10%)",
+        "Ngoại ngữ (10%)",
+        "Kỷ luật (20%)",
+        "Khen thưởng (+5%)",
+        "Lý do khen thưởng",
+      ],
+      [cdA.cdCode, cdA.employeeCode, 4, 4, 4, 4, 4, "Có (+5%)", "Khen thưởng khách VIP"],
+      [readonlyRow.cdCode, readonlyRow.employeeCode, "", "", "", "", "", "Không", ""],
+    ]);
+    XLSX.utils.book_append_sheet(skipReadonlyWb, skipReadonlyWs, "Đánh giá tháng");
+    const skipBuf = XLSX.write(skipReadonlyWb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const previewSkip = parseMonthlyAssessmentExcel(skipBuf, [cdA, readonlyRow]);
+    expect(previewSkip.errorCount).toBe(0);
+    expect(previewSkip.validCount).toBe(1);
+    expect(previewSkip.skippedEmptyCount).toBe(1);
+
+    // 5. caddy_trainer bị chặn FORBIDDEN khi gọi carryForwardMonthlyScoresForUser
+    const TRAINER_USER: SessionUser = {
+      id: "usr-trainer",
+      email: "trainer@edpcaddie.vn",
+      fullName: "Caddie Trainer",
+      roles: ["caddy_trainer"],
+      primaryRole: "caddy_trainer",
+      scopedTeamIds: [],
+      employeeId: "emp-tr-1",
+      mode: "sandbox",
+    };
+    expect(() => carryForwardMonthlyScoresForUser(TRAINER_USER, decCycle.id)).toThrow(
+      "FORBIDDEN"
+    );
 
     resetSandboxDatabase(ADMIN_USER);
   });

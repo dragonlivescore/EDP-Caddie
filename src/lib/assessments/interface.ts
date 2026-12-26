@@ -39,6 +39,14 @@ export interface AssessmentsHubInitialData {
   calibration: CalibrationOverview | null;
 }
 
+export interface MonthlyCarryForwardResult {
+  copiedCount: number;
+  skippedCount: number;
+  sourceCycleCode: string | null;
+  sourceCycleName: string | null;
+  assignments: AssessmentAssignmentListItem[];
+}
+
 export interface AssessmentRepository {
   readonly mode: "sandbox" | "supabase";
 
@@ -88,6 +96,46 @@ export interface AssessmentRepository {
     savedCount: number;
     assignments: AssessmentAssignmentListItem[];
   }>;
+
+  carryForwardMonthlyScoresForUser(
+    actor: SessionUser,
+    cycleId: string,
+    opts?: { teamId?: string }
+  ): Promise<MonthlyCarryForwardResult>;
+
+  importMonthlyExcelForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      buffer: Buffer | Uint8Array;
+      submit: boolean;
+    }
+  ): Promise<
+    | {
+        ok: true;
+        savedCount: number;
+        skippedEmptyCount: number;
+        assignments: AssessmentAssignmentListItem[];
+      }
+    | {
+        ok: false;
+        error: string;
+        preview?: {
+          totalDataRows: number;
+          validCount: number;
+          skippedEmptyCount: number;
+          errorCount: number;
+          rows: Array<{
+            rowNumber: number;
+            cdCode: string | null;
+            employeeCode: string;
+            employeeName: string;
+            status: "valid" | "skipped_empty" | "error";
+            errors: string[];
+          }>;
+        };
+      }
+  >;
 
   listFrameworksForUser(actor: SessionUser): Promise<CompetencyFramework[]>;
 

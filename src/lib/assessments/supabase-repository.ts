@@ -1,7 +1,9 @@
+import { parseMonthlyAssessmentExcel } from "@/lib/excel/monthly-assessment-excel";
 import type {
   AssessmentRepository,
   AssessmentsHubInitialData,
   MonthlyBatchEvaluationItem,
+  MonthlyCarryForwardResult,
 } from "./interface";
 import { getCurrentMonthlyPeriodKey } from "./monthly-period";
 import {
@@ -9,6 +11,7 @@ import {
   batchSaveMonthlyEvaluationsForUser,
   bulkAssignEmployeesToCycleForUser,
   calibrateAssignmentForUser,
+  carryForwardMonthlyScoresForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
   deleteCycleForUser,
@@ -43,6 +46,7 @@ import {
   calibrationRecordToRow,
   cycleUnlockLogToRow,
   employeeHistoryEventToRow,
+  employeeToRow,
   rowToAssessmentAppeal,
   rowToAssessmentAssignment,
   rowToAssessmentCycle,
@@ -161,6 +165,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       } else {
         const beforeCycleIds = new Set(snapshot.assessmentCycles.map((c) => c.id));
         const beforeAsgIds = new Set(snapshot.assessmentAssignments.map((a) => a.id));
+        const beforeRespIds = new Set(snapshot.assessmentResponses.map((r) => r.id));
         const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
         try {
           ensuredMonthly = runWithDbSnapshot(snapshot, () =>
@@ -174,6 +179,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
             const writeClient = adminClient ?? client;
             const newAssignments = snapshot.assessmentAssignments.filter(
               (a) => !beforeAsgIds.has(a.id)
+            );
+            const newResponses = snapshot.assessmentResponses.filter(
+              (r) => !beforeRespIds.has(r.id)
             );
             const newAudits = snapshot.auditLogs.filter(
               (a) => !beforeAuditIds.has(a.id)
@@ -189,6 +197,12 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
                 writeClient,
                 "assessment_assignments",
                 newAssignments.map(assessmentAssignmentToRow)
+              );
+              await upsertRows(
+                writeClient,
+                "assessment_responses",
+                newResponses.map(assessmentResponseToRow),
+                "assignment_id,criteria_id,responder_type"
               );
             } catch (asgErr) {
               for (const c of newCycles) {
@@ -211,6 +225,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
           );
           snapshot.assessmentAssignments = snapshot.assessmentAssignments.filter(
             (a) => beforeAsgIds.has(a.id)
+          );
+          snapshot.assessmentResponses = snapshot.assessmentResponses.filter((r) =>
+            beforeRespIds.has(r.id)
           );
           snapshot.auditLogs = snapshot.auditLogs.filter((a) =>
             beforeAuditIds.has(a.id)
@@ -290,6 +307,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
 
     const beforeCycleIds = new Set(snapshot.assessmentCycles.map((c) => c.id));
     const beforeAsgIds = new Set(snapshot.assessmentAssignments.map((a) => a.id));
+    const beforeRespIds = new Set(snapshot.assessmentResponses.map((r) => r.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
     const cycle = runWithDbSnapshot(snapshot, () =>
@@ -303,6 +321,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       const writeClient = adminClient ?? client;
       const newAssignments = snapshot.assessmentAssignments.filter(
         (a) => !beforeAsgIds.has(a.id)
+      );
+      const newResponses = snapshot.assessmentResponses.filter(
+        (r) => !beforeRespIds.has(r.id)
       );
       const newAudits = snapshot.auditLogs.filter(
         (a) => !beforeAuditIds.has(a.id)
@@ -332,6 +353,12 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
           writeClient,
           "assessment_assignments",
           newAssignments.map(assessmentAssignmentToRow)
+        );
+        await upsertRows(
+          writeClient,
+          "assessment_responses",
+          newResponses.map(assessmentResponseToRow),
+          "assignment_id,criteria_id,responder_type"
         );
       } catch (asgErr) {
         for (const c of newCycles) {
@@ -558,6 +585,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     const beforeAsgIds = new Set(
       snapshot.assessmentAssignments.map((a) => a.id)
     );
+    const beforeRespIds = new Set(snapshot.assessmentResponses.map((r) => r.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
     const view = runWithDbSnapshot(snapshot, () =>
@@ -574,6 +602,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     const writeClient = adminClient ?? client;
     const newAssignments = snapshot.assessmentAssignments.filter(
       (a) => !beforeAsgIds.has(a.id)
+    );
+    const newResponses = snapshot.assessmentResponses.filter(
+      (r) => !beforeRespIds.has(r.id)
     );
     const newAudits = snapshot.auditLogs.filter(
       (a) => !beforeAuditIds.has(a.id)
@@ -602,6 +633,12 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         writeClient,
         "assessment_assignments",
         newAssignments.map(assessmentAssignmentToRow)
+      );
+      await upsertRows(
+        writeClient,
+        "assessment_responses",
+        newResponses.map(assessmentResponseToRow),
+        "assignment_id,criteria_id,responder_type"
       );
     } catch (asgErr) {
       for (const c of newCycles) {
@@ -658,31 +695,192 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       "assignment_id,criteria_id,responder_type"
     );
 
-    for (const asg of snapshot.assessmentAssignments) {
-      if (!targetIds.has(asg.id)) continue;
-      if (prevAsgById.get(asg.id) !== JSON.stringify(asg)) {
-        await updateRowById(client, "assessment_assignments", asg.id, {
-          status: asg.status,
-          manager_total_score: asg.managerTotalScore,
-          calibrated_total_score: asg.calibratedTotalScore,
-          final_total_score: asg.finalTotalScore,
-          bonus_awarded: Boolean(asg.bonusAwarded),
-          bonus_note: asg.bonusNote ?? null,
-          general_comment: asg.generalComment ?? null,
-          group_scores_json: asg.groupScoresJson,
-          ops_snapshot_json: asg.opsSnapshotJson,
-          manager_submitted_at: asg.managerSubmittedAt,
-          revision_note: asg.revisionNote ?? null,
-          updated_at: asg.updatedAt,
-        });
-      }
-    }
+    // Batch upsert 1 subrequest duy nhất (tránh vượt giới hạn 50 subrequests của Cloudflare Workers khi nhập 200 dòng Excel)
+    const changedAssignments = snapshot.assessmentAssignments.filter(
+      (asg) =>
+        targetIds.has(asg.id) && prevAsgById.get(asg.id) !== JSON.stringify(asg)
+    );
+    await upsertRows(
+      client,
+      "assessment_assignments",
+      changedAssignments.map(assessmentAssignmentToRow),
+      "id"
+    );
 
     const newAudits = snapshot.auditLogs.filter(
       (a) => !beforeAuditIds.has(a.id)
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     return result;
+  }
+
+  async carryForwardMonthlyScoresForUser(
+    actor: SessionUser,
+    cycleId: string,
+    opts?: { teamId?: string }
+  ): Promise<MonthlyCarryForwardResult> {
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+
+    const prevRespById = new Map(
+      snapshot.assessmentResponses.map((r) => [r.id, JSON.stringify(r)])
+    );
+    const prevAsgById = new Map(
+      snapshot.assessmentAssignments.map((a) => [a.id, JSON.stringify(a)])
+    );
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      carryForwardMonthlyScoresForUser(actor, cycleId, opts)
+    );
+
+    if (result.copiedCount > 0) {
+      const changedResponses = snapshot.assessmentResponses.filter(
+        (r) =>
+          !prevRespById.has(r.id) ||
+          prevRespById.get(r.id) !== JSON.stringify(r)
+      );
+      await upsertRows(
+        client,
+        "assessment_responses",
+        changedResponses.map(assessmentResponseToRow),
+        "assignment_id,criteria_id,responder_type"
+      );
+
+      const changedAssignments = snapshot.assessmentAssignments.filter(
+        (asg) =>
+          asg.cycleId === cycleId &&
+          prevAsgById.get(asg.id) !== JSON.stringify(asg)
+      );
+      await upsertRows(
+        client,
+        "assessment_assignments",
+        changedAssignments.map(assessmentAssignmentToRow),
+        "id"
+      );
+
+      const newAudits = snapshot.auditLogs.filter(
+        (a) => !beforeAuditIds.has(a.id)
+      );
+      await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    }
+
+    return result;
+  }
+
+  async importMonthlyExcelForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      buffer: Buffer | Uint8Array;
+      submit: boolean;
+    }
+  ) {
+    // Tải snapshot ĐÚNG 1 LẦN duy nhất cho cả parse lẫn batch upsert (an toàn dưới trần 50 subrequests Cloudflare Workers)
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+
+    const cycle = runWithDbSnapshot(snapshot, () =>
+      listCyclesForUser(actor).find((c) => c.id === cycleId)
+    );
+    if (!cycle) throw new Error("NOT_FOUND");
+    if (cycle.cycleType !== "monthly") {
+      return {
+        ok: false as const,
+        error: "Nhập Excel đánh giá nhanh chỉ áp dụng cho kỳ Đánh giá Hàng tháng.",
+      };
+    }
+    if (cycle.status === "published" || cycle.status === "locked") {
+      return {
+        ok: false as const,
+        error: "Kỳ đánh giá tháng đã công bố hoặc đã khóa, không thể nhập Excel.",
+      };
+    }
+
+    const currentAssignments = runWithDbSnapshot(snapshot, () =>
+      listAssignmentsForCycle(actor, cycleId)
+    );
+    const preview = parseMonthlyAssessmentExcel(input.buffer, currentAssignments);
+    if (preview.errorCount > 0) {
+      return {
+        ok: false as const,
+        error: `File Excel còn ${preview.errorCount} dòng lỗi. Vui lòng sửa hết lỗi trước khi nhập lên hệ thống.`,
+        preview: {
+          totalDataRows: preview.totalDataRows,
+          validCount: preview.validCount,
+          skippedEmptyCount: preview.skippedEmptyCount,
+          errorCount: preview.errorCount,
+          rows: preview.rows
+            .filter((r) => r.status === "error")
+            .slice(0, 30)
+            .map((r) => ({
+              rowNumber: r.rowNumber,
+              cdCode: r.cdCode,
+              employeeCode: r.employeeCode,
+              employeeName: r.employeeName,
+              status: r.status,
+              errors: r.errors,
+            })),
+        },
+      };
+    }
+    if (preview.validItems.length === 0) {
+      return {
+        ok: false as const,
+        error: "Không có dòng hợp lệ nào có điểm để nhập lên hệ thống.",
+      };
+    }
+
+    const prevRespById = new Map(
+      snapshot.assessmentResponses.map((r) => [r.id, JSON.stringify(r)])
+    );
+    const prevAsgById = new Map(
+      snapshot.assessmentAssignments.map((a) => [a.id, JSON.stringify(a)])
+    );
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      batchSaveMonthlyEvaluationsForUser(actor, cycleId, {
+        items: preview.validItems,
+        submit: input.submit,
+      })
+    );
+
+    const targetIds = new Set(preview.validItems.map((i) => i.assignmentId));
+    const changedResponses = snapshot.assessmentResponses.filter(
+      (r) =>
+        targetIds.has(r.assignmentId) &&
+        (!prevRespById.has(r.id) || prevRespById.get(r.id) !== JSON.stringify(r))
+    );
+    await upsertRows(
+      client,
+      "assessment_responses",
+      changedResponses.map(assessmentResponseToRow),
+      "assignment_id,criteria_id,responder_type"
+    );
+
+    const changedAssignments = snapshot.assessmentAssignments.filter(
+      (asg) =>
+        targetIds.has(asg.id) && prevAsgById.get(asg.id) !== JSON.stringify(asg)
+    );
+    await upsertRows(
+      client,
+      "assessment_assignments",
+      changedAssignments.map(assessmentAssignmentToRow),
+      "id"
+    );
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    return {
+      ok: true as const,
+      savedCount: result.savedCount,
+      skippedEmptyCount: preview.skippedEmptyCount,
+      assignments: result.assignments,
+    };
   }
 
   async createCycleForUser(
@@ -802,9 +1000,27 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     note?: string
   ): Promise<AssessmentCycleView> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client, {
-      includeHistory: true,
-      includeIdp: nextStatus === "published",
+    // Kiểm tra trước loại kỳ (1 query nhẹ) để kỳ monthly không tải thừa 8 bảng IDP/Training, ops, reportingLines
+    let isMonthlyTarget = false;
+    if (nextStatus === "published") {
+      const { data: cycleTypeRow } = await client
+        .from("assessment_cycles")
+        .select("cycle_type")
+        .eq("id", cycleId)
+        .maybeSingle();
+      isMonthlyTarget =
+        (cycleTypeRow as { cycle_type?: string } | null)?.cycle_type ===
+        "monthly";
+    }
+
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      assessments: true,
+      history: nextStatus === "published",
+      historyEventType:
+        nextStatus === "published" ? "assessment_completed" : undefined,
+      idp: nextStatus === "published" && !isMonthlyTarget,
     });
 
     const prevAsgById = new Map(
@@ -837,27 +1053,27 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       });
     }
 
-    for (const asg of snapshot.assessmentAssignments) {
-      if (asg.cycleId !== cycleId) continue;
-      if (prevAsgById.get(asg.id) !== JSON.stringify(asg)) {
-        await updateRowById(client, "assessment_assignments", asg.id, {
-          status: asg.status,
-          final_total_score: asg.finalTotalScore,
-          ops_snapshot_json: asg.opsSnapshotJson,
-          updated_at: asg.updatedAt,
-        });
-      }
-    }
+    const changedAssignments = snapshot.assessmentAssignments.filter(
+      (asg) =>
+        asg.cycleId === cycleId &&
+        prevAsgById.get(asg.id) !== JSON.stringify(asg)
+    );
+    await upsertRows(
+      client,
+      "assessment_assignments",
+      changedAssignments.map(assessmentAssignmentToRow),
+      "id"
+    );
 
-    for (const emp of snapshot.employees) {
-      if (prevEmpById.get(emp.id) !== JSON.stringify(emp)) {
-        await updateRowById(client, "employees", emp.id, {
-          public_skill_rating: emp.publicSkillRating,
-          public_skill_stars: emp.publicSkillStars,
-          updated_at: emp.updatedAt,
-        });
-      }
-    }
+    const changedEmployees = snapshot.employees.filter(
+      (emp) => prevEmpById.get(emp.id) !== JSON.stringify(emp)
+    );
+    await upsertRows(
+      client,
+      "employees",
+      changedEmployees.map(employeeToRow),
+      "id"
+    );
 
     const newApprovals = snapshot.assessmentApprovals.filter(
       (a) => !beforeApprIds.has(a.id)

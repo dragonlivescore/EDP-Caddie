@@ -26,7 +26,7 @@ const MonthlyBatchSchema = z.object({
       })
     )
     .min(1, "Chưa có dòng nào để lưu")
-    .max(250),
+    .max(500),
 });
 
 export async function PUT(

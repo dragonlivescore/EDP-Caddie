@@ -878,6 +878,7 @@ export interface AssessmentAssignmentListItem {
   teamType: TeamType | null;
   positionCode: string;
   positionName: string;
+  contractType: ContractType;
   caddieGrade: CaddieGrade | null;
   showStarBadge: boolean;
   unlockedMilestones: TrainingMilestoneCode[];

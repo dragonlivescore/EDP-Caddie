@@ -9,12 +9,16 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileCheck2,
+  FileSpreadsheet,
+  History,
   LayoutGrid,
   List,
   Lock,
   LockOpen,
   Search,
+  Send,
   UserPlus,
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
@@ -33,6 +37,7 @@ import {
   getActiveStepIndex,
   WORKFLOW_MONTHLY_3_STEPS,
 } from "./constants";
+import { MonthlyExcelImportModal } from "./MonthlyExcelImportModal";
 import { MonthlyQuickGrid } from "./MonthlyQuickGrid";
 
 export function MonthlyAssessmentTab({
@@ -55,7 +60,10 @@ export function MonthlyAssessmentTab({
   onTransitionStatus,
   onOpenUnlockModal,
   onAutoAssignCycle,
+  onCarryForwardFromPreviousMonth,
   onBatchSaved,
+  onExcelImported,
+  onActionError,
 }: {
   cycle: AssessmentCycleView | null;
   periodKey: string;
@@ -81,9 +89,91 @@ export function MonthlyAssessmentTab({
   onTransitionStatus: (nextStatus: AssessmentCycleStatus, note?: string) => void;
   onOpenUnlockModal: () => void;
   onAutoAssignCycle: () => void;
+  onCarryForwardFromPreviousMonth: () => void;
   onBatchSaved: (updatedAssignments: AssessmentAssignmentListItem[]) => void;
+  onExcelImported: (
+    updatedAssignments: AssessmentAssignmentListItem[],
+    savedCount: number,
+    submitted: boolean,
+    source: "excel" | "drafts"
+  ) => void;
+  onActionError: (message: string) => void;
 }) {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [showExcelModal, setShowExcelModal] = useState(false);
+  const [submittingDrafts, setSubmittingDrafts] = useState(false);
+
+  const canEvaluateAny = allAssignments.some((a) => a.canEditManager);
+  const isEditableCycle = Boolean(
+    cycle && !["published", "locked"].includes(cycle.status)
+  );
+  const draftReadyToSubmit = allAssignments.filter((a) => {
+    if (!a.canEditManager || a.status !== "manager_in_progress") return false;
+    if (a.bonusAwarded && (!a.bonusNote || a.bonusNote.trim().length < 3)) {
+      return false;
+    }
+    return ["M1", "M2", "M3", "M4", "M5"].every((code) => {
+      const found = a.groupScores?.find((g) => g.groupCode === code);
+      return (
+        found?.managerScore !== null &&
+        found?.managerScore !== undefined &&
+        found.managerScore >= 1 &&
+        found.managerScore <= 5
+      );
+    });
+  });
+
+  async function handleSubmitAllReadyDrafts() {
+    if (!cycle || draftReadyToSubmit.length === 0) return;
+    setSubmittingDrafts(true);
+    try {
+      const items = draftReadyToSubmit.map((a) => {
+        const groupScores: Record<string, 1 | 2 | 3 | 4 | 5 | null> = {};
+        for (const code of ["M1", "M2", "M3", "M4", "M5"]) {
+          const found = a.groupScores?.find((g) => g.groupCode === code);
+          const v = found?.managerScore;
+          groupScores[code] =
+            v !== null && v !== undefined && v >= 1 && v <= 5
+              ? (Math.round(v) as 1 | 2 | 3 | 4 | 5)
+              : null;
+        }
+        return {
+          assignmentId: a.id,
+          groupScores,
+          bonusAwarded: Boolean(a.bonusAwarded),
+          bonusNote: a.bonusAwarded ? (a.bonusNote ?? null) : null,
+          generalComment: a.generalComment ?? null,
+        };
+      });
+
+      const res = await fetch(
+        `/api/assessments/cycles/${cycle.id}/monthly-batch`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ submit: true, items }),
+        }
+      );
+      const json = (await res.json()) as {
+        data?: {
+          savedCount: number;
+          assignments: AssessmentAssignmentListItem[];
+        };
+        error?: string;
+      };
+      if (!res.ok || !json.data) {
+        onActionError(
+          json.error || "Không thể nộp hàng loạt các phiếu nháp."
+        );
+        return;
+      }
+      onExcelImported(json.data.assignments, json.data.savedCount, true, "drafts");
+    } catch {
+      onActionError("Lỗi kết nối khi nộp hàng loạt các phiếu nháp.");
+    } finally {
+      setSubmittingDrafts(false);
+    }
+  }
 
   const activeStepIdx = cycle ? getActiveStepIndex(cycle.status, "monthly") : 0;
   const totalCount = allAssignments.length;
@@ -160,6 +250,55 @@ export function MonthlyAssessmentTab({
                     Đồng bộ nhân sự tháng
                   </button>
                 )}
+
+              {cycle && isEditableCycle && canEvaluateAny && (
+                <>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={onCarryForwardFromPreviousMonth}
+                    title="Kéo điểm mặc định 5 nhóm từ tháng trước cho các CD chưa chấm (không copy khen thưởng, không ghi đè người đã chấm)"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50/70 text-[11px] font-bold text-sky-900 hover:bg-sky-100 cursor-pointer disabled:opacity-50"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    Lấy điểm tháng trước
+                  </button>
+                  <a
+                    href={`/api/assessments/cycles/${cycle.id}/monthly-excel${
+                      teamFilter && teamFilter !== "all"
+                        ? `?teamId=${encodeURIComponent(teamFilter)}`
+                        : ""
+                    }`}
+                    title="Tải file Excel mẫu có sẵn danh sách CD, Số CD, Tổ, FT/PT và 6 nhóm đánh giá"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#cde3d8] bg-[#f3f9f6] text-[11px] font-bold text-[#0f4c3a] hover:bg-[#e6f3ec]"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Tải Excel mẫu
+                  </a>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => setShowExcelModal(true)}
+                    title="Tải file Excel đã chấm để nhập điểm hàng loạt lên hệ thống"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0f4c3a] text-[#f6e2b3] text-[11px] font-bold hover:bg-[#145a44] cursor-pointer disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Nhập Excel
+                  </button>
+                  {draftReadyToSubmit.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={loading || submittingDrafts}
+                      onClick={() => void handleSubmitAllReadyDrafts()}
+                      title="Xác nhận nộp toàn bộ các phiếu đã có điểm nháp / kế thừa từ tháng trước"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-[11px] font-bold hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Nộp {draftReadyToSubmit.length} phiếu nháp
+                    </button>
+                  )}
+                </>
+              )}
             </div>
 
             {cycle && (
@@ -447,11 +586,16 @@ export function MonthlyAssessmentTab({
                         <p className="font-semibold text-[#13221d]">
                           {a.teamName || "Ban Quản lý"}
                         </p>
-                        {a.caddieGrade && (
-                          <span className="text-[10px] font-bold text-[#0f4c3a]">
-                            Hạng {a.caddieGrade}
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          {a.caddieGrade && (
+                            <span className="text-[10px] font-bold text-[#0f4c3a]">
+                              Hạng {a.caddieGrade}
+                            </span>
+                          )}
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-[#54665f] font-semibold">
+                            {a.contractType === "part_time" ? "Part-time" : "Full-time"}
                           </span>
-                        )}
+                        </div>
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap gap-1 text-[10px] font-mono">
@@ -542,6 +686,19 @@ export function MonthlyAssessmentTab({
             </table>
           </div>
         </div>
+      )}
+
+      {cycle && showExcelModal && (
+        <MonthlyExcelImportModal
+          key={cycle.id}
+          open={showExcelModal}
+          cycle={cycle}
+          teamFilter={teamFilter}
+          onClose={() => setShowExcelModal(false)}
+          onImported={(updated, count, submitted) =>
+            onExcelImported(updated, count, submitted, "excel")
+          }
+        />
       )}
     </div>
   );

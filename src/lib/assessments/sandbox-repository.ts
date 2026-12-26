@@ -1,7 +1,9 @@
+import { parseMonthlyAssessmentExcel } from "@/lib/excel/monthly-assessment-excel";
 import type {
   AssessmentRepository,
   AssessmentsHubInitialData,
   MonthlyBatchEvaluationItem,
+  MonthlyCarryForwardResult,
 } from "./interface";
 import { getCurrentMonthlyPeriodKey } from "./monthly-period";
 import { loadSandboxDb } from "@/lib/data/repository";
@@ -10,6 +12,7 @@ import {
   batchSaveMonthlyEvaluationsForUser,
   bulkAssignEmployeesToCycleForUser,
   calibrateAssignmentForUser,
+  carryForwardMonthlyScoresForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
   deleteCycleForUser,
@@ -147,6 +150,79 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
     assignments: AssessmentAssignmentListItem[];
   }> {
     return batchSaveMonthlyEvaluationsForUser(actor, cycleId, input);
+  }
+
+  async carryForwardMonthlyScoresForUser(
+    actor: SessionUser,
+    cycleId: string,
+    opts?: { teamId?: string }
+  ): Promise<MonthlyCarryForwardResult> {
+    return carryForwardMonthlyScoresForUser(actor, cycleId, opts);
+  }
+
+  async importMonthlyExcelForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      buffer: Buffer | Uint8Array;
+      submit: boolean;
+    }
+  ) {
+    const cycle = listCyclesForUser(actor).find((c) => c.id === cycleId);
+    if (!cycle) throw new Error("NOT_FOUND");
+    if (cycle.cycleType !== "monthly") {
+      return {
+        ok: false as const,
+        error: "Nhập Excel đánh giá nhanh chỉ áp dụng cho kỳ Đánh giá Hàng tháng.",
+      };
+    }
+    if (cycle.status === "published" || cycle.status === "locked") {
+      return {
+        ok: false as const,
+        error: "Kỳ đánh giá tháng đã công bố hoặc đã khóa, không thể nhập Excel.",
+      };
+    }
+    const assignments = listAssignmentsForCycle(actor, cycleId);
+    const preview = parseMonthlyAssessmentExcel(input.buffer, assignments);
+    if (preview.errorCount > 0) {
+      return {
+        ok: false as const,
+        error: `File Excel còn ${preview.errorCount} dòng lỗi. Vui lòng sửa hết lỗi trước khi nhập lên hệ thống.`,
+        preview: {
+          totalDataRows: preview.totalDataRows,
+          validCount: preview.validCount,
+          skippedEmptyCount: preview.skippedEmptyCount,
+          errorCount: preview.errorCount,
+          rows: preview.rows
+            .filter((r) => r.status === "error")
+            .slice(0, 30)
+            .map((r) => ({
+              rowNumber: r.rowNumber,
+              cdCode: r.cdCode,
+              employeeCode: r.employeeCode,
+              employeeName: r.employeeName,
+              status: r.status,
+              errors: r.errors,
+            })),
+        },
+      };
+    }
+    if (preview.validItems.length === 0) {
+      return {
+        ok: false as const,
+        error: "Không có dòng hợp lệ nào có điểm để nhập lên hệ thống.",
+      };
+    }
+    const saved = batchSaveMonthlyEvaluationsForUser(actor, cycleId, {
+      items: preview.validItems,
+      submit: input.submit,
+    });
+    return {
+      ok: true as const,
+      savedCount: saved.savedCount,
+      skippedEmptyCount: preview.skippedEmptyCount,
+      assignments: saved.assignments,
+    };
   }
 
   async listFrameworksForUser(

@@ -68,7 +68,10 @@ import {
   getMonthlyAssessmentPeriod,
 } from "./monthly-period";
 import { createMonthlyFrameworkV1 } from "./seed-phase3";
-import type { MonthlyBatchEvaluationItem } from "./interface";
+import type {
+  MonthlyBatchEvaluationItem,
+  MonthlyCarryForwardResult,
+} from "./interface";
 
 export class AssessmentValidationError extends Error {
   issues: ValidationIssue[];
@@ -407,6 +410,7 @@ function toAssignmentListItem(
     teamType: team?.teamType ?? null,
     positionCode: pos?.code ?? "CADDIE_C",
     positionName: pos?.name ?? "Caddie",
+    contractType: emp.contractType,
     caddieGrade: emp.caddieGrade,
     showStarBadge: shouldDisplayCaddieStars(pos?.code),
     unlockedMilestones: assignment.unlockedMilestones || ["M1_ORIENTATION"],
@@ -694,6 +698,223 @@ export function listCyclesForUser(actor: SessionUser): AssessmentCycleView[] {
     });
 }
 
+/**
+ * Kế thừa điểm 5 nhóm cơ bản (M1–M5) từ kỳ đánh giá hàng tháng gần nhất trước đó.
+ * - KHÔNG kế thừa Khen thưởng (+5%) và ghi chú chung tháng trước (phát sinh riêng từng tháng).
+ * - Mặc định KHÔNG ghi đè các phiếu đã chấm ở tháng hiện tại.
+ */
+function applyCarryForwardFromPreviousMonthInDb(params: {
+  db: ReturnType<typeof loadSandboxDb>;
+  actor: SessionUser;
+  cycle: AssessmentCycle;
+  monthlyFw: CompetencyFramework;
+  now: string;
+  onlyAssignmentIds?: Set<string>;
+  overwriteExisting?: boolean;
+  /** "system" khi tự động khởi tạo kỳ tháng mới (giữ responder tháng trước hoặc null, tránh gán nhầm actor lên tổ khác/chính mình); "actor" khi chủ động bấm nút */
+  attributionMode?: "system" | "actor";
+}): {
+  copiedCount: number;
+  skippedCount: number;
+  sourceCycleCode: string | null;
+  sourceCycleName: string | null;
+} {
+  const {
+    db,
+    actor,
+    cycle,
+    monthlyFw,
+    now,
+    onlyAssignmentIds,
+    overwriteExisting,
+    attributionMode = "actor",
+  } = params;
+
+  const prevCandidates = db.assessmentCycles
+    .filter(
+      (c) =>
+        c.id !== cycle.id &&
+        c.cycleType === "monthly" &&
+        (c.periodKey && cycle.periodKey
+          ? c.periodKey < cycle.periodKey
+          : c.endDate < cycle.endDate)
+    )
+    .sort((a, b) => {
+      if (a.periodKey && b.periodKey && a.periodKey !== b.periodKey) {
+        return b.periodKey.localeCompare(a.periodKey);
+      }
+      return b.endDate.localeCompare(a.endDate);
+    });
+
+  // Chọn kỳ tháng trước gần nhất có ít nhất 1 phiếu đã chấm điểm
+  const sourceCycle = prevCandidates.find((c) =>
+    db.assessmentAssignments.some(
+      (a) => a.cycleId === c.id && a.managerTotalScore !== null
+    )
+  );
+  if (!sourceCycle) {
+    return {
+      copiedCount: 0,
+      skippedCount: 0,
+      sourceCycleCode: null,
+      sourceCycleName: null,
+    };
+  }
+
+  const sourceFw = db.competencyFrameworks.find(
+    (f) => f.id === sourceCycle.frameworkId
+  );
+  const sourceCritIdToGroupCode = new Map<string, string>();
+  if (sourceFw) {
+    for (const grp of sourceFw.groups) {
+      if (grp.isBonus || grp.isActive === false) continue;
+      for (const crit of grp.criteria) {
+        sourceCritIdToGroupCode.set(crit.id, grp.code);
+      }
+    }
+  }
+
+  // Map employeeId -> { groupCode -> score 1..5 } từ phiếu tháng trước
+  const prevScoresByEmp = new Map<string, Record<string, 1 | 2 | 3 | 4 | 5>>();
+  const prevAsgs = db.assessmentAssignments.filter(
+    (a) => a.cycleId === sourceCycle.id
+  );
+  const prevAsgIds = new Set(prevAsgs.map((a) => a.id));
+  const prevAsgEmpMap = new Map(prevAsgs.map((a) => [a.id, a.employeeId]));
+
+  for (const r of db.assessmentResponses) {
+    if (r.responderType !== "manager" || !prevAsgIds.has(r.assignmentId)) continue;
+    if (r.isNa || r.score === null) continue;
+    const empId = prevAsgEmpMap.get(r.assignmentId);
+    const groupCode = sourceCritIdToGroupCode.get(r.criteriaId);
+    if (!empId || !groupCode) continue;
+    const rec = prevScoresByEmp.get(empId) ?? {};
+    rec[groupCode] = r.score;
+    prevScoresByEmp.set(empId, rec);
+  }
+
+  // Fallback sang groupScoresJson nếu tháng trước có dữ liệu nhóm mà không có response rời
+  for (const prevAsg of prevAsgs) {
+    if (prevScoresByEmp.has(prevAsg.employeeId)) continue;
+    const rec: Record<string, 1 | 2 | 3 | 4 | 5> = {};
+    for (const g of prevAsg.groupScoresJson || []) {
+      if (g.isBonus || g.groupCode === "M6") continue;
+      if (g.managerScore !== null && g.managerScore >= 1 && g.managerScore <= 5) {
+        rec[g.groupCode] = Math.round(g.managerScore) as 1 | 2 | 3 | 4 | 5;
+      }
+    }
+    if (Object.keys(rec).length > 0) {
+      prevScoresByEmp.set(prevAsg.employeeId, rec);
+    }
+  }
+
+  const targetCoreGroups = getApplicableGroups(monthlyFw, null).filter(
+    (g) => !g.isBonus
+  );
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+
+  let copiedCount = 0;
+  let skippedCount = 0;
+
+  for (const asg of db.assessmentAssignments) {
+    if (asg.cycleId !== cycle.id) continue;
+    if (onlyAssignmentIds && !onlyAssignmentIds.has(asg.id)) continue;
+
+    if (
+      !overwriteExisting &&
+      (asg.managerTotalScore !== null || asg.status !== "not_started")
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const prevMap = prevScoresByEmp.get(asg.employeeId);
+    if (!prevMap) {
+      skippedCount += 1;
+      continue;
+    }
+
+    let matchedAny = false;
+    for (const grp of targetCoreGroups) {
+      const crit = grp.criteria[0];
+      if (!crit) continue;
+      const score = prevMap[grp.code];
+      if (!score) continue;
+      matchedAny = true;
+
+      const existingIdx = db.assessmentResponses.findIndex(
+        (r) =>
+          r.assignmentId === asg.id &&
+          r.criteriaId === crit.id &&
+          r.responderType === "manager"
+      );
+      const responderUserId = attributionMode === "system" ? null : actor.id;
+      if (existingIdx >= 0) {
+        db.assessmentResponses[existingIdx] = {
+          ...db.assessmentResponses[existingIdx],
+          responderUserId,
+          score,
+          isNa: false,
+          comment: "",
+          updatedAt: now,
+        };
+      } else {
+        db.assessmentResponses.push({
+          id: crypto.randomUUID(),
+          assignmentId: asg.id,
+          criteriaId: crit.id,
+          responderType: "manager",
+          responderUserId,
+          score,
+          isNa: false,
+          comment: "",
+          updatedAt: now,
+        });
+      }
+    }
+
+    if (!matchedAny) {
+      skippedCount += 1;
+      continue;
+    }
+
+    // Luôn reset Khen thưởng về Không cho tháng mới
+    asg.bonusAwarded = false;
+    asg.bonusNote = null;
+    asg.generalComment = null;
+
+    const emp = empMap.get(asg.employeeId);
+    const empTeam = emp?.teamId ? teamMap.get(emp.teamId) : null;
+    const asgResps = db.assessmentResponses.filter(
+      (r) => r.assignmentId === asg.id
+    );
+    const { groupScores, managerTotal } = computeGroupBreakdowns(
+      monthlyFw,
+      asgResps,
+      {
+        employeeTeamType: empTeam?.teamType ?? null,
+        cycleType: "monthly",
+        unlockedMilestones: asg.unlockedMilestones,
+        bonusAwarded: false,
+      }
+    );
+
+    asg.groupScoresJson = groupScores;
+    asg.managerTotalScore = managerTotal;
+    asg.status = "manager_in_progress";
+    asg.updatedAt = now;
+    copiedCount += 1;
+  }
+
+  return {
+    copiedCount,
+    skippedCount,
+    sourceCycleCode: sourceCycle.code,
+    sourceCycleName: sourceCycle.name,
+  };
+}
+
 export function ensureMonthlyCycleForUser(
   actor: SessionUser,
   periodKey?: string | null
@@ -848,6 +1069,17 @@ export function ensureMonthlyCycleForUser(
   }
 
   db.assessmentCycles.unshift(cycle);
+
+  // Tự động kế thừa điểm mặc định 5 nhóm từ kỳ tháng gần nhất trước đó (không copy khen thưởng, attribution hệ thống)
+  const carryForward = applyCarryForwardFromPreviousMonthInDb({
+    db,
+    actor,
+    cycle,
+    monthlyFw,
+    now,
+    attributionMode: "system",
+  });
+
   saveSandboxDb(db);
 
   appendAuditLog({
@@ -861,10 +1093,102 @@ export function ensureMonthlyCycleForUser(
       startDate: cycle.startDate,
       endDate: cycle.endDate,
       assignmentsCount: targetEmployees.length,
+      carriedForwardCount: carryForward.copiedCount,
+      carriedForwardFrom: carryForward.sourceCycleCode,
     },
   });
 
   return listCyclesForUser(actor).find((c) => c.id === cycleId)!;
+}
+
+export function carryForwardMonthlyScoresForUser(
+  actor: SessionUser,
+  cycleId: string,
+  opts?: { teamId?: string }
+): MonthlyCarryForwardResult {
+  if (
+    !hasPermission(actor, "assessments:evaluate") ||
+    !(
+      actor.roles.includes("gom") ||
+      actor.roles.includes("caddy_master") ||
+      actor.roles.includes("caddy_supervisor")
+    )
+  ) {
+    throw new Error("FORBIDDEN");
+  }
+  const db = loadSandboxDb();
+  const cycle = db.assessmentCycles.find((c) => c.id === cycleId);
+  if (!cycle) throw new Error("NOT_FOUND");
+  if (cycle.cycleType !== "monthly") {
+    throw new AssessmentValidationError(
+      "Tính năng kế thừa điểm tháng trước chỉ áp dụng cho kỳ Đánh giá Hàng tháng."
+    );
+  }
+  if (cycle.status === "locked" || isScorePublishedForEmployee(cycle)) {
+    throw new AssessmentValidationError(
+      "Kỳ đánh giá tháng đã công bố hoặc đã khóa, không thể kế thừa điểm."
+    );
+  }
+  const monthlyFw = db.competencyFrameworks.find(
+    (f) => f.id === cycle.frameworkId
+  );
+  if (!monthlyFw) throw new Error("NOT_FOUND");
+
+  const isGom = actor.roles.includes("gom");
+  const isCdMaster = actor.roles.includes("caddy_master");
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+
+  const eligibleIds = new Set<string>();
+  for (const asg of db.assessmentAssignments) {
+    if (asg.cycleId !== cycleId) continue;
+    const emp = empMap.get(asg.employeeId);
+    if (!emp) continue;
+    // Không bao giờ tự kế thừa cho chính mình (SoD)
+    if (actor.employeeId && actor.employeeId === emp.id) continue;
+    if (opts?.teamId && opts.teamId !== "all" && emp.teamId !== opts.teamId) {
+      continue;
+    }
+    const isSupervisorInPrimaryTeam =
+      actor.roles.includes("caddy_supervisor") &&
+      isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId);
+    if (!isGom && !isCdMaster && !isSupervisorInPrimaryTeam) {
+      continue;
+    }
+    eligibleIds.add(asg.id);
+  }
+
+  const now = new Date().toISOString();
+  const res = applyCarryForwardFromPreviousMonthInDb({
+    db,
+    actor,
+    cycle,
+    monthlyFw,
+    now,
+    onlyAssignmentIds: eligibleIds,
+    overwriteExisting: false,
+  });
+
+  if (res.copiedCount > 0) {
+    saveSandboxDb(db);
+    appendAuditLog({
+      actor,
+      action: "CARRY_FORWARD_MONTHLY_SCORES",
+      entityType: "assessment_cycle",
+      entityId: cycle.id,
+      newData: {
+        sourceCycleCode: res.sourceCycleCode,
+        copiedCount: res.copiedCount,
+        skippedCount: res.skippedCount,
+        teamFilter: opts?.teamId ?? "all",
+      },
+    });
+  }
+
+  return {
+    ...res,
+    assignments: listAssignmentsForCycle(actor, cycleId),
+  };
 }
 
 export function createCycleForUser(
@@ -2412,28 +2736,106 @@ export function batchSaveMonthlyEvaluationsForUser(
     });
   }
 
+  const now = new Date().toISOString();
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
   let savedCount = 0;
+
   for (const row of prepared) {
-    try {
-      saveAssignmentEvaluationForUser(actor, row.assignmentId, {
-        responderType: "manager",
-        responses: row.responses,
-        bonusAwarded: row.bonusAwarded,
-        bonusNote: row.bonusNote,
-        generalComment: row.generalComment,
-        submit: input.submit,
-      });
-      savedCount += 1;
-    } catch (err) {
-      if (err instanceof AssessmentValidationError) {
-        throw new AssessmentValidationError(
-          `${row.empLabel}: ${err.message}`,
-          err.issues
-        );
+    const asg = db.assessmentAssignments.find((a) => a.id === row.assignmentId);
+    if (!asg) continue;
+    const emp = empMap.get(asg.employeeId);
+    const empTeam = emp?.teamId ? teamMap.get(emp.teamId) : null;
+
+    for (const r of row.responses) {
+      const existingIdx = db.assessmentResponses.findIndex(
+        (item) =>
+          item.assignmentId === asg.id &&
+          item.criteriaId === r.criteriaId &&
+          item.responderType === "manager"
+      );
+      const sanitizedScore = r.isNa ? null : r.score;
+      if (existingIdx >= 0) {
+        db.assessmentResponses[existingIdx] = {
+          ...db.assessmentResponses[existingIdx],
+          responderUserId: actor.id,
+          score: sanitizedScore,
+          isNa: r.isNa,
+          comment: r.comment.trim(),
+          updatedAt: now,
+        };
+      } else {
+        db.assessmentResponses.push({
+          id: crypto.randomUUID(),
+          assignmentId: asg.id,
+          criteriaId: r.criteriaId,
+          responderType: "manager",
+          responderUserId: actor.id,
+          score: sanitizedScore,
+          isNa: r.isNa,
+          comment: r.comment.trim(),
+          updatedAt: now,
+        });
       }
-      throw err;
     }
+
+    asg.bonusAwarded = row.bonusAwarded;
+    asg.bonusNote = row.bonusAwarded ? row.bonusNote : null;
+    asg.generalComment = row.generalComment;
+    asg.finalTotalScore = null;
+
+    const asgResps = db.assessmentResponses.filter(
+      (r) => r.assignmentId === asg.id
+    );
+    const { groupScores, selfTotal, managerTotal } = computeGroupBreakdowns(
+      fw,
+      asgResps,
+      {
+        employeeTeamType: empTeam?.teamType ?? null,
+        cycleType: "monthly",
+        unlockedMilestones: asg.unlockedMilestones,
+        bonusAwarded: row.bonusAwarded,
+      }
+    );
+
+    asg.groupScoresJson = groupScores;
+    asg.selfTotalScore = selfTotal;
+    asg.managerTotalScore = managerTotal;
+    asg.updatedAt = now;
+
+    if (input.submit) {
+      asg.status = "manager_submitted";
+      asg.managerSubmittedAt = now;
+      asg.revisionNote = null;
+    } else if (
+      [
+        "not_started",
+        "self_in_progress",
+        "self_submitted",
+        "revision_requested",
+        "published",
+      ].includes(asg.status)
+    ) {
+      asg.status = "manager_in_progress";
+    }
+    savedCount += 1;
   }
+
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: input.submit
+      ? "BATCH_SUBMIT_MONTHLY_ASSESSMENTS"
+      : "BATCH_SAVE_MONTHLY_DRAFTS",
+    entityType: "assessment_cycle",
+    entityId: cycleId,
+    newData: {
+      savedCount,
+      submit: input.submit,
+      assignmentIdsCount: prepared.length,
+    },
+  });
 
   return {
     savedCount,
