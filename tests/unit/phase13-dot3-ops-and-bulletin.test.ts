@@ -84,6 +84,9 @@ function makeEntry(overrides: Partial<FeeEntryView>): FeeEntryView {
     holes: overrides.holes ?? 18,
     feeValue: overrides.feeValue ?? 1,
     note: overrides.note ?? null,
+    guestName: overrides.guestName ?? null,
+    bdcLast4: overrides.bdcLast4 ?? null,
+    cartNumber: overrides.cartNumber ?? null,
     recordedBy: overrides.recordedBy ?? "usr-1",
     recordedByName: overrides.recordedByName ?? "CD 01",
     recordedByRole: overrides.recordedByRole ?? "caddy_employee",
@@ -204,89 +207,117 @@ describe("Phase 13 — Đợt 3: Excel CA LV, Anomaly Detection, System Alerts, 
     });
   });
 
-  it("detects duplicate_suspected (<=10m same holes) and excess_holes (>36h/day) while ignoring voided entries", () => {
+  it("detects duplicate_bdc (same day) and high_daily_fee (>=3 fee/day), ignores 10-min back-to-back 2-fee signs and voided entries", () => {
     const entries: FeeEntryView[] = [
-      // Suspected duplicate (5 min apart, same holes=18)
+      // Back-to-back 2 fees within 5 minutes (end-of-day signing): MUST NOT be flagged
       makeEntry({
-        id: "dup-1",
-        employeeId: "e-dup",
+        id: "eod-1",
+        employeeId: "e-eod",
         feeDate: "2026-12-20",
         holes: 18,
-        createdAt: "2026-12-20T08:00:00.000Z",
+        feeValue: 1,
+        bdcLast4: "1001",
+        createdAt: "2026-12-20T17:00:00.000Z",
       }),
       makeEntry({
-        id: "dup-2",
-        employeeId: "e-dup",
+        id: "eod-2",
+        employeeId: "e-eod",
         feeDate: "2026-12-20",
         holes: 18,
-        createdAt: "2026-12-20T08:05:00.000Z",
+        feeValue: 1,
+        bdcLast4: "1002",
+        createdAt: "2026-12-20T17:02:00.000Z",
       }),
-      // Safe: >10 min apart
+      // 2.5 fee/day (45 holes): below 3 fee threshold -> MUST NOT be flagged
       makeEntry({
-        id: "ok-1",
-        employeeId: "e-ok",
+        id: "ok-25-1",
+        employeeId: "e-ok25",
         feeDate: "2026-12-20",
-        holes: 18,
+        holes: 27,
+        feeValue: 1.5,
         createdAt: "2026-12-20T07:00:00.000Z",
       }),
       makeEntry({
-        id: "ok-2",
-        employeeId: "e-ok",
+        id: "ok-25-2",
+        employeeId: "e-ok25",
         feeDate: "2026-12-20",
         holes: 18,
+        feeValue: 1,
         createdAt: "2026-12-20T12:00:00.000Z",
       }),
-      // Safe: different holes within 10 min
+      // Duplicate BDC on same feeDate across two caddies -> FLAGGED
       makeEntry({
-        id: "diff-1",
-        employeeId: "e-diff",
+        id: "bdc-1",
+        employeeId: "e-bdc-a",
         feeDate: "2026-12-20",
         holes: 18,
+        feeValue: 1,
+        bdcLast4: "8899",
         createdAt: "2026-12-20T09:00:00.000Z",
       }),
       makeEntry({
-        id: "diff-2",
-        employeeId: "e-diff",
+        id: "bdc-2",
+        employeeId: "e-bdc-b",
         feeDate: "2026-12-20",
-        holes: 9,
-        createdAt: "2026-12-20T09:02:00.000Z",
+        holes: 18,
+        feeValue: 1,
+        bdcLast4: "8899",
+        createdAt: "2026-12-20T14:00:00.000Z",
       }),
-      // Excess holes (>36h/day: 27 + 18 = 45)
+      // Same BDC on a DIFFERENT feeDate -> NOT flagged
       makeEntry({
-        id: "ex-1",
-        employeeId: "e-ex",
+        id: "bdc-other-day",
+        employeeId: "e-bdc-c",
+        feeDate: "2026-12-21",
+        holes: 18,
+        feeValue: 1,
+        bdcLast4: "8899",
+        createdAt: "2026-12-21T09:00:00.000Z",
+      }),
+      // >= 3 fee/day (36 + 18 = 54 holes = 3 fee) -> FLAGGED
+      makeEntry({
+        id: "high-1",
+        employeeId: "e-high",
         feeDate: "2026-12-20",
-        holes: 27,
+        holes: 36,
+        feeValue: 2,
         createdAt: "2026-12-20T06:00:00.000Z",
       }),
       makeEntry({
-        id: "ex-2",
-        employeeId: "e-ex",
+        id: "high-2",
+        employeeId: "e-high",
         feeDate: "2026-12-20",
         holes: 18,
+        feeValue: 1,
         createdAt: "2026-12-20T15:00:00.000Z",
       }),
-      // Voided entry must be ignored
+      // Voided entry with same BDC & high holes must be ignored
       makeEntry({
         id: "void-1",
-        employeeId: "e-diff",
+        employeeId: "e-ok25",
         feeDate: "2026-12-20",
-        holes: 36,
+        holes: 54,
+        feeValue: 3,
+        bdcLast4: "1001",
         isVoided: true,
         createdAt: "2026-12-20T09:01:00.000Z",
       }),
     ];
 
     const report = detectFeeAnomalies(entries);
-    expect(report.duplicateCount).toBe(2);
-    expect(report.excessHolesDaysCount).toBe(1);
-    expect(report.byEntryId["dup-1"]?.reasons).toContain("duplicate_suspected");
-    expect(report.byEntryId["dup-2"]?.reasons).toContain("duplicate_suspected");
-    expect(report.byEntryId["dup-1"]?.duplicateDiffMinutes).toBe(5);
-    expect(report.byEntryId["ex-1"]?.reasons).toContain("excess_holes");
-    expect(report.byEntryId["ex-1"]?.dailyTotalHoles).toBe(45);
-    expect(report.byEntryId["ok-1"]).toBeUndefined();
-    expect(report.byEntryId["diff-1"]).toBeUndefined();
+    expect(report.duplicateBdcCount).toBe(2);
+    expect(report.duplicateBdcGroupsCount).toBe(1);
+    expect(report.highDailyFeeDaysCount).toBe(1);
+    expect(report.byEntryId["bdc-1"]?.reasons).toContain("duplicate_bdc");
+    expect(report.byEntryId["bdc-2"]?.reasons).toContain("duplicate_bdc");
+    expect(report.byEntryId["bdc-1"]?.bdcLast4).toBe("8899");
+    expect(report.byEntryId["high-1"]?.reasons).toContain("high_daily_fee");
+    expect(report.byEntryId["high-1"]?.dailyTotalFee).toBe(3);
+    expect(report.byEntryId["high-1"]?.dailyTotalHoles).toBe(54);
+    expect(report.byEntryId["eod-1"]).toBeUndefined();
+    expect(report.byEntryId["eod-2"]).toBeUndefined();
+    expect(report.byEntryId["ok-25-1"]).toBeUndefined();
+    expect(report.byEntryId["bdc-other-day"]).toBeUndefined();
     expect(report.byEntryId["void-1"]).toBeUndefined();
   });
 

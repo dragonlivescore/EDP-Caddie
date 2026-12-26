@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AlertCircle, Cake, Search } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import type { BirthdaysYearOverview } from "@/lib/hr/ops-insights";
-import { formatDateVi, getInitials, normalizeCdCode, normalizeVietnamese } from "@/lib/utils";
+import { formatDateVi, getCdNameSearchRank, getInitials, sortCdCodeAsc } from "@/lib/utils";
 import type { Team } from "@/types/domain";
 
 interface Props {
@@ -21,17 +21,25 @@ export function BirthdaysYearClient({ overview, teams }: Props) {
 
   const monthItems = useMemo(() => {
     const raw = overview.byMonth[selectedMonth] ?? [];
-    const q = normalizeVietnamese(search);
-    const qCd = normalizeCdCode(search);
-    return raw.filter((item) => {
-      if (teamId && item.teamId !== teamId) return false;
-      if (!q) return true;
-      if (qCd && item.cdCode === qCd) return true;
-      return (
-        normalizeVietnamese(item.fullName).includes(q) ||
-        normalizeVietnamese(item.employeeCode).includes(q)
+    const trimmed = search.trim();
+    const matched: Array<{ item: (typeof raw)[number]; rank: number }> = [];
+    for (const item of raw) {
+      if (teamId && item.teamId !== teamId) continue;
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: item.cdCode, fullName: item.fullName },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ item, rank });
+    }
+    if (trimmed) {
+      matched.sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.item.cdCode, b.item.cdCode)
       );
-    });
+    }
+    return matched.map(({ item }) => item);
   }, [overview.byMonth, search, selectedMonth, teamId]);
 
   return (

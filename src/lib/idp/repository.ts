@@ -25,7 +25,7 @@ import {
   canManageTrainingSessions,
   canViewEmployee,
 } from "@/lib/rbac/permissions";
-import { getTodayIsoLocal, normalizeVietnamese, sortCdCodeAsc } from "@/lib/utils";
+import { getCdNameSearchRank, getTodayIsoLocal, sortCdCodeAsc } from "@/lib/utils";
 import type {
   AssessmentCycle,
   CaddieTrainingHandoverSummary,
@@ -373,45 +373,54 @@ export function listIdpHubForUser(
 ): IdpHubResult {
   const db = loadSandboxDb();
   const today = getTodayIsoLocal();
-  const q = filters?.search ? normalizeVietnamese(filters.search) : "";
+  const rawSearch = filters?.search?.trim() || "";
 
-  const visibleGoals = db.idpGoals
-    .filter((g) => {
+  const visibleGoalsWithRank = db.idpGoals
+    .map((g) => {
       const emp = db.employees.find((e) => e.id === g.employeeId);
-      if (!emp) return false;
+      if (!emp) return null;
       const isMentor = Boolean(
         actor.employeeId && actor.employeeId === g.mentorEmployeeId
       );
       if (!canViewEmployee(actor, emp) && !isMentor) {
-        return false;
+        return null;
       }
       if (filters?.employeeId && g.employeeId !== filters.employeeId) {
-        return false;
+        return null;
       }
       if (filters?.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
-        return false;
+        return null;
       }
       if (filters?.status && filters.status !== "all" && g.status !== filters.status) {
-        return false;
+        return null;
       }
-      if (q) {
-        const hay = normalizeVietnamese(
-          `${emp.cdCode ?? ""} ${emp.fullName} ${g.title} ${g.criteriaCode ?? ""} ${g.criteriaName ?? ""}`
-        );
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      const rank = rawSearch
+        ? getCdNameSearchRank(
+            {
+              cdCode: emp.cdCode,
+              fullNameNormalized: emp.fullNameNormalized,
+              extraText: `${g.title} ${g.criteriaCode ?? ""} ${g.criteriaName ?? ""}`,
+            },
+            rawSearch
+          )
+        : 0;
+      if (rank === null) return null;
+      return { view: toIdpGoalView(db, actor, g, today), rank };
     })
-    .map((g) => toIdpGoalView(db, actor, g, today));
+    .filter((x): x is { view: IdpGoalView; rank: number } => x !== null);
 
-  const filteredGoals = filters?.onlyOverdue
-    ? visibleGoals.filter((g) => g.isOverdue)
-    : visibleGoals;
+  const filteredWithRank = filters?.onlyOverdue
+    ? visibleGoalsWithRank.filter(({ view }) => view.isOverdue)
+    : visibleGoalsWithRank;
 
-  filteredGoals.sort((a, b) => {
-    if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
-    return a.dueDate.localeCompare(b.dueDate);
+  filteredWithRank.sort((a, b) => {
+    if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
+    if (a.view.isOverdue !== b.view.isOverdue) return a.view.isOverdue ? -1 : 1;
+    return a.view.dueDate.localeCompare(b.view.dueDate);
   });
+
+  const filteredGoals = filteredWithRank.map(({ view }) => view);
+  const visibleGoals = visibleGoalsWithRank.map(({ view }) => view);
 
   const visiblePlanIds = new Set(visibleGoals.map((g) => g.planId));
   const plans = db.idpPlans.filter((p) => {

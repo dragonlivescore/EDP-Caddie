@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { getCurrentMonthlyPeriodKey } from "@/lib/assessments/monthly-period";
 import { scoreToQuarterStars } from "@/lib/assessments/scoring";
-import { cn } from "@/lib/utils";
+import { cn, getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
 import type {
   AssessmentAssignmentListItem,
   AssessmentCycleStatus,
@@ -743,19 +743,31 @@ export function AssessmentsHubClient({
   }
 
   const filteredAssignments = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = assignments.filter((a) => {
-      if (teamFilter !== "all" && a.teamId !== teamFilter) return false;
-      if (statusFilter !== "all" && a.status !== statusFilter) return false;
-      if (onlyDiscrepancy && !a.isLargeDiscrepancy) return false;
-      if (q) {
-        const hay = `${a.cdCode || ""} ${a.employeeCode} ${a.employeeName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const trimmed = search.trim();
+    const matched: Array<{ item: AssessmentAssignmentListItem; rank: number }> = [];
+    for (const a of assignments) {
+      if (teamFilter !== "all" && a.teamId !== teamFilter) continue;
+      if (statusFilter !== "all" && a.status !== statusFilter) continue;
+      if (onlyDiscrepancy && !a.isLargeDiscrepancy) continue;
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: a.cdCode, fullName: a.employeeName },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ item: a, rank });
+    }
 
-    if (sortBy === "cd") return filtered;
+    if (sortBy === "cd") {
+      if (trimmed) {
+        matched.sort(
+          (a, b) =>
+            a.rank - b.rank || sortCdCodeAsc(a.item.cdCode, b.item.cdCode)
+        );
+      }
+      return matched.map(({ item }) => item);
+    }
 
     const effectiveScore = (a: AssessmentAssignmentListItem): number | null =>
       a.canViewTotalScore
@@ -765,17 +777,20 @@ export function AssessmentsHubClient({
           a.selfTotalScore
         : null;
 
-    return [...filtered].sort((a, b) => {
-      const sa = effectiveScore(a);
-      const sb = effectiveScore(b);
-      if (sa === null && sb === null) return 0;
-      if (sa === null) return 1;
-      if (sb === null) return -1;
-      const qa = scoreToQuarterStars(sa) ?? sa;
-      const qb = scoreToQuarterStars(sb) ?? sb;
-      if (qa !== qb) return sortBy === "stars_desc" ? qb - qa : qa - qb;
-      return sortBy === "stars_desc" ? sb - sa : sa - sb;
-    });
+    return matched
+      .sort((a, b) => {
+        if (trimmed && a.rank !== b.rank) return a.rank - b.rank;
+        const sa = effectiveScore(a.item);
+        const sb = effectiveScore(b.item);
+        if (sa === null && sb === null) return 0;
+        if (sa === null) return 1;
+        if (sb === null) return -1;
+        const qa = scoreToQuarterStars(sa) ?? sa;
+        const qb = scoreToQuarterStars(sb) ?? sb;
+        if (qa !== qb) return sortBy === "stars_desc" ? qb - qa : qa - qb;
+        return sortBy === "stars_desc" ? sb - sa : sa - sb;
+      })
+      .map(({ item }) => item);
   }, [assignments, search, teamFilter, statusFilter, onlyDiscrepancy, sortBy]);
 
   const sumEditingWeights = useMemo(() => {

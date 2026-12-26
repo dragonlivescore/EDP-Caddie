@@ -444,7 +444,7 @@ export function CyclesTab({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm nhanh theo Mã số CD (VD: 01, 08, 78) hoặc Họ tên..."
+            placeholder="Tìm theo Số CD (VD: 01, 08, 78) hoặc Họ tên..."
             className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25"
           />
         </div>

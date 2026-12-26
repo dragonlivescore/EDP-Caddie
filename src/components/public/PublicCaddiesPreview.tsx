@@ -13,8 +13,9 @@ import {
 } from "lucide-react";
 import {
   formatExperienceLabel,
+  getCdNameSearchRank,
   getInitials,
-  normalizeVietnamese,
+  sortCdCodeAsc,
 } from "@/lib/utils";
 import type { PublicCaddieCard } from "@/types/domain";
 
@@ -48,26 +49,36 @@ export function PublicCaddiesPreview({
   }, [caddies]);
 
   const filtered = useMemo(() => {
-    const q = normalizeVietnamese(search);
-    return caddies.filter((c) => {
-      if (q) {
-        const hay = `${c.cdCode} ${c.fullNameNormalized}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+    const trimmed = search.trim();
+    const matched: Array<{ c: PublicCaddieCard; rank: number }> = [];
+    for (const c of caddies) {
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: c.cdCode, fullNameNormalized: c.fullNameNormalized },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
       if (langFilter !== "all" && !c.languages.some((l) => l.code === langFilter)) {
-        return false;
+        continue;
       }
       if (tagFilter !== "all" && !c.personalityTags.includes(tagFilter)) {
-        return false;
+        continue;
       }
       if (minStars !== "all") {
         const threshold = Number(minStars);
         if (c.publicSkillStars === null || c.publicSkillStars < threshold) {
-          return false;
+          continue;
         }
       }
-      return true;
-    });
+      matched.push({ c, rank });
+    }
+    if (trimmed) {
+      matched.sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.c.cdCode, b.c.cdCode)
+      );
+    }
+    return matched.map(({ c }) => c);
   }, [caddies, search, langFilter, tagFilter, minStars]);
 
   const hasFilters =
@@ -87,7 +98,7 @@ export function PublicCaddiesPreview({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên CD (có hoặc không dấu) hoặc Mã số CD..."
+              placeholder="Tìm theo Số CD hoặc Họ tên (có hoặc không dấu)..."
               className="w-full pl-10 pr-3 py-2 text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/20 focus:border-[#0f4c3a]"
             />
           </div>

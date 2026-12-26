@@ -17,7 +17,7 @@ import {
   formatCompetencyGroupLabel,
   formatCriterionDisplayCode,
 } from "@/lib/assessments/scoring";
-import { formatDateVi, getTodayIsoLocal, normalizeVietnamese } from "@/lib/utils";
+import { formatDateVi, getCdNameSearchRank, getTodayIsoLocal, normalizeVietnamese, sortCdCodeAsc } from "@/lib/utils";
 import type {
   Team,
   TrainingCourse,
@@ -159,25 +159,32 @@ export function CreateTrainingSessionModal({
   );
 
   const filteredCaddies = useMemo(() => {
-    const q = normalizeVietnamese(caddieQuery);
-    return caddies.filter((c) => {
+    const trimmed = caddieQuery.trim();
+    const matched: Array<{ c: (typeof caddies)[number]; rank: number }> = [];
+    for (const c of caddies) {
       if (caddieTeamFilter !== "all" && c.teamId !== caddieTeamFilter) {
-        return false;
+        continue;
       }
       if (onlyHandoverCaddies) {
         const rep = latestReportByEmployeeId[c.id];
-        if (!rep) return false;
+        if (!rep) continue;
         const needs =
           rep.followUpStatus !== "passed" ||
           rep.criterionScores.some((cs) => cs.score !== null && cs.score <= 2);
-        if (!needs) return false;
+        if (!needs) continue;
       }
-      if (q) {
-        const hay = normalizeVietnamese(`${c.cdCode ?? ""} ${c.fullName}`);
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+      const rank = trimmed
+        ? getCdNameSearchRank({ cdCode: c.cdCode, fullName: c.fullName }, trimmed)
+        : 0;
+      if (rank === null) continue;
+      matched.push({ c, rank });
+    }
+    if (trimmed) {
+      matched.sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.c.cdCode, b.c.cdCode)
+      );
+    }
+    return matched.map(({ c }) => c);
   }, [
     caddies,
     caddieQuery,

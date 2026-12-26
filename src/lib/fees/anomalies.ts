@@ -1,24 +1,30 @@
 import type { FeeEntryView } from "@/types/domain";
 
-export type FeeAnomalyReason = "duplicate_suspected" | "excess_holes";
+export type FeeAnomalyReason = "duplicate_bdc" | "high_daily_fee";
 
 export interface FeeEntryAnomaly {
   entryId: string;
   reasons: FeeAnomalyReason[];
-  duplicateDiffMinutes?: number;
+  bdcLast4?: string;
+  duplicateBdcCount?: number;
+  dailyTotalFee?: number;
   dailyTotalHoles?: number;
 }
 
 export interface FeeAnomalyReport {
   byEntryId: Record<string, FeeEntryAnomaly>;
   flaggedEntryIds: string[];
-  duplicateCount: number;
-  excessHolesDaysCount: number;
+  duplicateBdcCount: number;
+  duplicateBdcGroupsCount: number;
+  highDailyFeeDaysCount: number;
   totalFlaggedEntries: number;
 }
 
-const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
-const EXCESS_HOLES_THRESHOLD = 36;
+export const HIGH_DAILY_FEE_THRESHOLD = 3;
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
 
 export function detectFeeAnomalies(entries: FeeEntryView[]): FeeAnomalyReport {
   const active = entries.filter((e) => !e.isVoided);
@@ -27,19 +33,25 @@ export function detectFeeAnomalies(entries: FeeEntryView[]): FeeAnomalyReport {
   const addReason = (
     entryId: string,
     reason: FeeAnomalyReason,
-    extra?: { duplicateDiffMinutes?: number; dailyTotalHoles?: number }
+    extra?: {
+      bdcLast4?: string;
+      duplicateBdcCount?: number;
+      dailyTotalFee?: number;
+      dailyTotalHoles?: number;
+    }
   ) => {
     const existing = byEntryId[entryId] ?? { entryId, reasons: [] };
     if (!existing.reasons.includes(reason)) {
       existing.reasons.push(reason);
     }
-    if (extra?.duplicateDiffMinutes !== undefined) {
-      if (
-        existing.duplicateDiffMinutes === undefined ||
-        extra.duplicateDiffMinutes < existing.duplicateDiffMinutes
-      ) {
-        existing.duplicateDiffMinutes = extra.duplicateDiffMinutes;
-      }
+    if (extra?.bdcLast4 !== undefined) {
+      existing.bdcLast4 = extra.bdcLast4;
+    }
+    if (extra?.duplicateBdcCount !== undefined) {
+      existing.duplicateBdcCount = extra.duplicateBdcCount;
+    }
+    if (extra?.dailyTotalFee !== undefined) {
+      existing.dailyTotalFee = extra.dailyTotalFee;
     }
     if (extra?.dailyTotalHoles !== undefined) {
       existing.dailyTotalHoles = extra.dailyTotalHoles;
@@ -47,63 +59,56 @@ export function detectFeeAnomalies(entries: FeeEntryView[]): FeeAnomalyReport {
     byEntryId[entryId] = existing;
   };
 
-  // 1) Nghi ký trùng: cùng CD + cùng ngày + cùng số hố + createdAt cách nhau <= 10 phút
-  const dupGroups = new Map<string, FeeEntryView[]>();
+  // 1) Trùng số BDC trong cùng ngày (bdcLast4 khác rỗng xuất hiện >= 2 lượt hợp lệ cùng feeDate)
+  const bdcGroups = new Map<string, { bdc: string; entries: FeeEntryView[] }>();
   for (const entry of active) {
-    const key = `${entry.employeeId}|${entry.feeDate}|${entry.holes}`;
-    const list = dupGroups.get(key) ?? [];
-    list.push(entry);
-    dupGroups.set(key, list);
+    const bdc = (entry.bdcLast4 ?? "").trim();
+    if (!bdc) continue;
+    const key = `${entry.feeDate}|${bdc}`;
+    const existing = bdcGroups.get(key) ?? { bdc, entries: [] };
+    existing.entries.push(entry);
+    bdcGroups.set(key, existing);
   }
 
-  let duplicateCount = 0;
-  for (const group of dupGroups.values()) {
-    if (group.length < 2) continue;
-    const sorted = [...group].sort((a, b) => {
-      const ta = Date.parse(a.createdAt);
-      const tb = Date.parse(b.createdAt);
-      if (Number.isNaN(ta) || Number.isNaN(tb)) return 0;
-      return ta - tb;
-    });
-    const flaggedInGroup = new Set<string>();
-    for (let i = 1; i < sorted.length; i += 1) {
-      const prev = sorted[i - 1];
-      const curr = sorted[i];
-      const prevMs = Date.parse(prev.createdAt);
-      const currMs = Date.parse(curr.createdAt);
-      if (Number.isNaN(prevMs) || Number.isNaN(currMs)) continue;
-      const diffMs = currMs - prevMs;
-      if (diffMs >= 0 && diffMs <= DUPLICATE_WINDOW_MS) {
-        const diffMin = Math.round(diffMs / 60000);
-        addReason(prev.id, "duplicate_suspected", {
-          duplicateDiffMinutes: diffMin,
-        });
-        addReason(curr.id, "duplicate_suspected", {
-          duplicateDiffMinutes: diffMin,
-        });
-        flaggedInGroup.add(prev.id);
-        flaggedInGroup.add(curr.id);
-      }
+  let duplicateBdcCount = 0;
+  let duplicateBdcGroupsCount = 0;
+  for (const group of bdcGroups.values()) {
+    if (group.entries.length < 2) continue;
+    duplicateBdcGroupsCount += 1;
+    duplicateBdcCount += group.entries.length;
+    for (const entry of group.entries) {
+      addReason(entry.id, "duplicate_bdc", {
+        bdcLast4: group.bdc,
+        duplicateBdcCount: group.entries.length,
+      });
     }
-    duplicateCount += flaggedInGroup.size;
   }
 
-  // 2) Bất thường > 36 hố/ngày
-  const dayGroups = new Map<string, { totalHoles: number; entries: FeeEntryView[] }>();
+  // 2) Ký >= 3 fee/ngày (tương đương >= 54 hố/ngày — trường hợp hiếm, cần đối soát)
+  const dayGroups = new Map<
+    string,
+    { totalFee: number; totalHoles: number; entries: FeeEntryView[] }
+  >();
   for (const entry of active) {
     const key = `${entry.employeeId}|${entry.feeDate}`;
-    const existing = dayGroups.get(key) ?? { totalHoles: 0, entries: [] };
+    const existing = dayGroups.get(key) ?? {
+      totalFee: 0,
+      totalHoles: 0,
+      entries: [],
+    };
+    existing.totalFee = round2(existing.totalFee + entry.feeValue);
     existing.totalHoles += entry.holes;
     existing.entries.push(entry);
     dayGroups.set(key, existing);
   }
 
-  let excessHolesDaysCount = 0;
+  let highDailyFeeDaysCount = 0;
   for (const group of dayGroups.values()) {
-    if (group.totalHoles > EXCESS_HOLES_THRESHOLD) {
-      excessHolesDaysCount += 1;
+    if (group.totalFee >= HIGH_DAILY_FEE_THRESHOLD) {
+      highDailyFeeDaysCount += 1;
       for (const entry of group.entries) {
-        addReason(entry.id, "excess_holes", {
+        addReason(entry.id, "high_daily_fee", {
+          dailyTotalFee: group.totalFee,
           dailyTotalHoles: group.totalHoles,
         });
       }
@@ -114,8 +119,9 @@ export function detectFeeAnomalies(entries: FeeEntryView[]): FeeAnomalyReport {
   return {
     byEntryId,
     flaggedEntryIds,
-    duplicateCount,
-    excessHolesDaysCount,
+    duplicateBdcCount,
+    duplicateBdcGroupsCount,
+    highDailyFeeDaysCount,
     totalFlaggedEntries: flaggedEntryIds.length,
   };
 }

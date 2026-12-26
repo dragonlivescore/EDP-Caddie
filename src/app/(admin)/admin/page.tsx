@@ -30,6 +30,7 @@ import { SelfAssessmentBanner } from "@/components/portal/SelfAssessmentBanner";
 import {
   canManageAnnouncements,
   canViewTalent9Box,
+  getPermissionScope,
   hasPermission,
   resolveUserPrimaryTeamId,
   ROLE_META,
@@ -63,6 +64,7 @@ export default async function AdminDashboardPage({
 
   const canReviewProfileRequests = hasPermission(session, "employee_pii:write");
   const canManageBulletin = canManageAnnouncements(session);
+  const isSelfFeeOnly = getPermissionScope(session, "fee_records:read") === "self";
 
   const statsPromise = getDataRepository().getAdminDashboardStats(session);
   const feeOverviewPromise = hasPermission(session, "fee_records:read")
@@ -274,7 +276,11 @@ export default async function AdminDashboardPage({
                 >
                   <ReceiptText className="w-4 h-4 shrink-0" />
                   <span className="truncate">
-                    {isSecretary ? "Xem Ký fee & Excel" : "Mở bảng Ký fee"}
+                    {isSecretary
+                      ? "Xem Ký fee & Excel"
+                      : isSelfFeeOnly
+                        ? "Ký fee cá nhân"
+                        : "Mở bảng Ký fee"}
                   </span>
                 </Link>
               )}
@@ -331,7 +337,7 @@ export default async function AdminDashboardPage({
             {feeOverview?.totals.entryCount ?? 0}
           </p>
           <p className="text-xs sm:text-sm font-semibold text-[#15342d] mt-0.5 group-hover:text-[#08634e]">
-            Lượt ký fee trong kỳ
+            {isSelfFeeOnly ? "Fee cá nhân trong kỳ" : "Lượt ký fee trong kỳ"}
           </p>
           <p className="text-[11px] text-[#536d64] mt-0.5 font-mono">
             Hôm nay: {feeOverview?.totals.todayEntries ?? 0} ·{" "}

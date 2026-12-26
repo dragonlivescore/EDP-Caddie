@@ -4,6 +4,7 @@ import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel"
 import { ALL_ROLE_CODES, ROLE_META, canAssignRole } from "@/lib/rbac/permissions";
 import {
   formatDateTimeVi,
+  getCdNameSearchRank,
   normalizeCdCode,
   normalizeVietnamese,
 } from "@/lib/utils";
@@ -91,38 +92,46 @@ export function filterUsersForExport(params: {
   const role = params.filters?.role?.trim() || "";
   const status = params.filters?.status?.trim() || "";
   const teamId = params.filters?.teamId?.trim() || "";
-  const q = normalizeVietnamese(params.filters?.search || "");
+  const trimmedSearch = (params.filters?.search || "").trim();
 
-  return params.users.filter((u) => {
-    const emp = u.employeeId ? empById.get(u.employeeId) : undefined;
-    if (role && role !== "all" && !u.roles.includes(role as RoleCode)) {
-      return false;
-    }
-    if (teamId && teamId !== "all") {
-      const inScope = u.scopedTeamIds.includes(teamId);
-      const inEmpTeam = emp?.teamId === teamId;
-      if (!inScope && !inEmpTeam) return false;
-    }
-    if (status && status !== "all") {
-      if (status === "active" && !u.isActive) return false;
-      if (status === "locked" && u.isActive) return false;
-      if (status === "never_logged_in" && u.lastLoginAt) return false;
-      if (status === "must_change_password" && !u.mustChangePassword) return false;
-      if (
-        status === "resigned_active" &&
-        !(u.isActive && emp?.employmentStatus === "resigned")
-      ) {
-        return false;
+  const matched = params.users
+    .map((u) => {
+      const emp = u.employeeId ? empById.get(u.employeeId) : undefined;
+      if (role && role !== "all" && !u.roles.includes(role as RoleCode)) {
+        return null;
       }
-    }
-    if (q) {
-      const hay = normalizeVietnamese(
-        `${u.fullName} ${u.email} ${emp?.employeeCode || ""} ${emp?.cdCode || ""}`
-      );
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+      if (teamId && teamId !== "all") {
+        const inScope = u.scopedTeamIds.includes(teamId);
+        const inEmpTeam = emp?.teamId === teamId;
+        if (!inScope && !inEmpTeam) return null;
+      }
+      if (status && status !== "all") {
+        if (status === "active" && !u.isActive) return null;
+        if (status === "locked" && u.isActive) return null;
+        if (status === "never_logged_in" && u.lastLoginAt) return null;
+        if (status === "must_change_password" && !u.mustChangePassword) return null;
+        if (
+          status === "resigned_active" &&
+          !(u.isActive && emp?.employmentStatus === "resigned")
+        ) {
+          return null;
+        }
+      }
+      const rank = trimmedSearch
+        ? getCdNameSearchRank(
+            { cdCode: emp?.cdCode ?? null, fullName: u.fullName, extraText: u.email },
+            trimmedSearch
+          )
+        : 0;
+      if (rank === null) return null;
+      return { u, rank };
+    })
+    .filter((x): x is { u: SafeUserAccount; rank: number } => x !== null);
+
+  if (trimmedSearch) {
+    matched.sort((a, b) => a.rank - b.rank);
+  }
+  return matched.map(({ u }) => u);
 }
 
 /**

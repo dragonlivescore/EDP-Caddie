@@ -224,7 +224,7 @@ export function GlobalCommandSearch({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="Gõ Mã số CD (03, 78, 212) hoặc họ tên không dấu..."
+            placeholder="Tìm theo Số CD (03, 78, 212) hoặc Họ tên..."
             className="flex-1 text-sm text-[#13221d] placeholder:text-stone-400 focus:outline-none bg-transparent"
           />
           {query && (

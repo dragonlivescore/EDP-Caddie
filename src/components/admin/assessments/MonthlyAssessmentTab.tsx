@@ -448,7 +448,7 @@ export function MonthlyAssessmentTab({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm mã CD, tên nhân sự..."
+              placeholder="Tìm theo Số CD hoặc Họ tên..."
               className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-[#d6ddd5] bg-[#f7f8f5] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/25"
             />
           </div>

@@ -32,11 +32,11 @@ import {
 import {
   calculateExperienceYears,
   formatMonthLabelVi,
+  getCdNameSearchRank,
   getCurrentMonthKey,
   getMonthDateRange,
   getTodayIsoLocal,
   isValidIsoCalendarDate,
-  matchesCdCodeExact,
   normalizeCdCode,
   normalizeVietnamese,
   sortCdCodeAsc,
@@ -541,56 +541,56 @@ export function listEmployeesForUser(
 ): EmployeeViewModel[] {
   const db = loadDb();
   const rawSearch = filters.search?.trim() || "";
-  const q = rawSearch ? normalizeVietnamese(rawSearch) : "";
-  const qNormCd = rawSearch ? normalizeCdCode(rawSearch) : null;
   const opsMap = buildQuickOpsMapForMonth(db, getCurrentMonthKey());
 
-  return db.employees
-    .filter((emp) => canViewEmployee(user, emp))
-    .filter((emp) => {
-      if (filters.onlyCaddies && !emp.cdCode) return false;
-      if (filters.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
-        return false;
-      }
-      if (
-        filters.contractType &&
-        filters.contractType !== "all" &&
-        emp.contractType !== filters.contractType
-      ) {
-        return false;
-      }
-      if (
-        filters.caddieGrade &&
-        filters.caddieGrade !== "all" &&
-        emp.caddieGrade !== filters.caddieGrade
-      ) {
-        return false;
-      }
-      if (
-        filters.status &&
-        filters.status !== "all" &&
-        emp.employmentStatus !== filters.status
-      ) {
-        return false;
-      }
-      if (q) {
-        const hay = `${emp.cdCode || ""} ${emp.employeeCode} ${emp.fullNameNormalized}`.toLowerCase();
-        const cdMatch = qNormCd && emp.cdCode === qNormCd;
-        if (!cdMatch && !hay.includes(q)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      if (rawSearch) {
-        const aExact = matchesCdCodeExact(a.cdCode, rawSearch) ? 0 : 1;
-        const bExact = matchesCdCodeExact(b.cdCode, rawSearch) ? 0 : 1;
-        if (aExact !== bExact) return aExact - bExact;
-      }
-      const cdCmp = sortCdCodeAsc(a.cdCode, b.cdCode);
-      if (cdCmp !== 0) return cdCmp;
-      return a.employeeCode.localeCompare(b.employeeCode);
-    })
-    .map((emp) => toViewModel(db, user, emp, opsMap));
+  const matched: Array<{ emp: Employee; rank: number }> = [];
+  for (const emp of db.employees) {
+    if (!canViewEmployee(user, emp)) continue;
+    if (filters.onlyCaddies && !emp.cdCode) continue;
+    if (filters.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
+      continue;
+    }
+    if (
+      filters.contractType &&
+      filters.contractType !== "all" &&
+      emp.contractType !== filters.contractType
+    ) {
+      continue;
+    }
+    if (
+      filters.caddieGrade &&
+      filters.caddieGrade !== "all" &&
+      emp.caddieGrade !== filters.caddieGrade
+    ) {
+      continue;
+    }
+    if (
+      filters.status &&
+      filters.status !== "all" &&
+      emp.employmentStatus !== filters.status
+    ) {
+      continue;
+    }
+    const rank = rawSearch
+      ? getCdNameSearchRank(
+          { cdCode: emp.cdCode, fullNameNormalized: emp.fullNameNormalized },
+          rawSearch
+        )
+      : 0;
+    if (rank === null) continue;
+    matched.push({ emp, rank });
+  }
+
+  matched.sort((a, b) => {
+    if (rawSearch && a.rank !== b.rank) {
+      return a.rank - b.rank;
+    }
+    const cdCmp = sortCdCodeAsc(a.emp.cdCode, b.emp.cdCode);
+    if (cdCmp !== 0) return cdCmp;
+    return a.emp.fullName.localeCompare(b.emp.fullName, "vi");
+  });
+
+  return matched.map(({ emp }) => toViewModel(db, user, emp, opsMap));
 }
 
 export function getEmployeeDetailForUser(
@@ -1547,11 +1547,9 @@ export function listPenaltiesForUser(
 
   const empById = new Map(db.employees.map((e) => [e.id, e]));
   const rawSearch = filters.search?.trim() || "";
-  const normSearch = rawSearch ? normalizeVietnamese(rawSearch) : "";
-  const normCd = rawSearch ? normalizeCdCode(rawSearch) : null;
   const statusFilter = filters.status && filters.status !== "all" ? filters.status : "all";
 
-  const scopedBeforeStatus: PenaltyRecordView[] = [];
+  const scopedBeforeStatus: Array<{ view: PenaltyRecordView; rank: number }> = [];
   for (const p of db.penaltyRecords) {
     if (!filters.includeVoided && p.isVoided) continue;
     const emp = empById.get(p.employeeId);
@@ -1567,15 +1565,27 @@ export function listPenaltiesForUser(
     if (fromDate && p.incidentDate < fromDate) continue;
     if (toDate && p.incidentDate > toDate) continue;
 
-    if (normSearch) {
-      const cdMatch = Boolean(
-        normCd && (emp.cdCode === normCd || p.cdCodeSnapshot === normCd)
+    let rank = 0;
+    if (rawSearch) {
+      const r1 = getCdNameSearchRank(
+        {
+          cdCode: emp.cdCode || p.cdCodeSnapshot,
+          fullNameNormalized: emp.fullNameNormalized,
+          extraText: `${p.violationContent} ${p.customHandling || ""} ${p.notes || ""}`,
+        },
+        rawSearch
       );
-      const hay = `${emp.cdCode || ""} ${p.cdCodeSnapshot || ""} ${emp.employeeCode} ${emp.fullNameNormalized} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")} ${normalizeVietnamese(p.notes || "")}`.toLowerCase();
-      if (!cdMatch && !hay.includes(normSearch)) continue;
+      const r2 =
+        p.cdCodeSnapshot && p.cdCodeSnapshot !== emp.cdCode
+          ? getCdNameSearchRank({ cdCode: p.cdCodeSnapshot }, rawSearch)
+          : null;
+      const best =
+        r1 !== null && r2 !== null ? Math.min(r1, r2) : r1 ?? r2;
+      if (best === null) continue;
+      rank = best;
     }
 
-    scopedBeforeStatus.push(toPenaltyView(db, user, p));
+    scopedBeforeStatus.push({ view: toPenaltyView(db, user, p), rank });
   }
 
   const statusCounts: PenaltyStatusCounts = {
@@ -1585,7 +1595,7 @@ export function listPenaltiesForUser(
     report_submitted: 0,
     report_missing: 0,
   };
-  for (const item of scopedBeforeStatus) {
+  for (const { view: item } of scopedBeforeStatus) {
     if (item.isVoided) continue;
     const st = normalizePenaltyStatus(item.violationStatus);
     statusCounts.all += 1;
@@ -1593,16 +1603,19 @@ export function listPenaltiesForUser(
   }
 
   const items = scopedBeforeStatus
-    .filter((item) => {
+    .filter(({ view: item }) => {
       if (statusFilter === "all") return true;
       if (item.isVoided) return false;
       return normalizePenaltyStatus(item.violationStatus) === statusFilter;
     })
-    .sort(
-      (a, b) =>
-        b.incidentDate.localeCompare(a.incidentDate) ||
-        b.createdAt.localeCompare(a.createdAt)
-    );
+    .sort((a, b) => {
+      if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
+      return (
+        b.view.incidentDate.localeCompare(a.view.incidentDate) ||
+        b.view.createdAt.localeCompare(a.view.createdAt)
+      );
+    })
+    .map(({ view }) => view);
 
   const totalPenaltyDays = Number(
     items
@@ -1955,25 +1968,34 @@ export function getOpsStatisticsForUser(
   const monthsScale = daysSpan <= 35 ? 1 : Math.max(1, Math.round(daysSpan / 30));
 
   const rawSearch = filters.search?.trim() || "";
-  const q = rawSearch ? normalizeVietnamese(rawSearch) : "";
-  const qNormCd = rawSearch ? normalizeCdCode(rawSearch) : null;
 
-  const visibleCaddies = db.employees
-    .filter((emp) => canReadOpsForEmployee(user, emp))
-    .filter((emp) => {
-      if (filters.employeeId) return emp.id === filters.employeeId;
-      if (!emp.cdCode) return false;
-      if (filters.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
-        return false;
-      }
-      if (q) {
-        const hay = `${emp.cdCode || ""} ${emp.employeeCode} ${emp.fullNameNormalized}`.toLowerCase();
-        const cdMatch = qNormCd && emp.cdCode === qNormCd;
-        if (!cdMatch && !hay.includes(q)) return false;
-      }
-      return true;
+  const matchedCaddies: Array<{ emp: Employee; rank: number }> = [];
+  for (const emp of db.employees) {
+    if (!canReadOpsForEmployee(user, emp)) continue;
+    if (filters.employeeId) {
+      if (emp.id !== filters.employeeId) continue;
+      matchedCaddies.push({ emp, rank: 0 });
+      continue;
+    }
+    if (!emp.cdCode) continue;
+    if (filters.teamId && filters.teamId !== "all" && emp.teamId !== filters.teamId) {
+      continue;
+    }
+    const rank = rawSearch
+      ? getCdNameSearchRank(
+          { cdCode: emp.cdCode, fullNameNormalized: emp.fullNameNormalized },
+          rawSearch
+        )
+      : 0;
+    if (rank === null) continue;
+    matchedCaddies.push({ emp, rank });
+  }
+  const visibleCaddies = matchedCaddies
+    .sort((a, b) => {
+      if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
+      return sortCdCodeAsc(a.emp.cdCode, b.emp.cdCode);
     })
-    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode));
+    .map(({ emp }) => emp);
 
   const visibleIds = new Set(visibleCaddies.map((e) => e.id));
   const teamMap = new Map(db.teams.map((t) => [t.id, t]));

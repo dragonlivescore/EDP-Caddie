@@ -13,7 +13,7 @@ import {
   getCoreLanguageLevel,
   type CoreLanguageCode,
 } from "@/lib/hr/ops-insights";
-import { normalizeCdCode, normalizeVietnamese } from "@/lib/utils";
+import { getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
 import type { EmployeeViewModel, Team } from "@/types/domain";
 
 interface Props {
@@ -60,26 +60,34 @@ export function LanguageMatrixClient({ initialEmployees, teams }: Props) {
   const summary = useMemo(() => buildLanguageMatrixSummary(employees), [employees]);
 
   const filtered = useMemo(() => {
-    const q = normalizeVietnamese(search);
-    const qCd = normalizeCdCode(search);
-    return employees.filter((emp) => {
-      if (emp.employmentStatus === "resigned") return false;
-      if (teamId && emp.teamId !== teamId) return false;
+    const trimmed = search.trim();
+    const matched: Array<{ emp: EmployeeViewModel; rank: number }> = [];
+    for (const emp of employees) {
+      if (emp.employmentStatus === "resigned") continue;
+      if (teamId && emp.teamId !== teamId) continue;
       if (activeLang !== "all") {
-        if (!getCoreLanguageLevel(emp.languages, activeLang)) return false;
+        if (!getCoreLanguageLevel(emp.languages, activeLang)) continue;
       } else if (onlyWithAnyLang) {
         const hasAny = CORE_LANGUAGES.some((l) =>
           Boolean(getCoreLanguageLevel(emp.languages, l.code))
         );
-        if (!hasAny) return false;
+        if (!hasAny) continue;
       }
-      if (!q) return true;
-      if (qCd && emp.cdCode === qCd) return true;
-      return (
-        normalizeVietnamese(emp.fullName).includes(q) ||
-        normalizeVietnamese(emp.employeeCode).includes(q)
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: emp.cdCode, fullName: emp.fullName },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ emp, rank });
+    }
+    if (trimmed) {
+      matched.sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.emp.cdCode, b.emp.cdCode)
       );
-    });
+    }
+    return matched.map(({ emp }) => emp);
   }, [activeLang, employees, onlyWithAnyLang, search, teamId]);
 
   function openEdit(emp: EmployeeViewModel) {

@@ -66,6 +66,7 @@ export interface CoreSnapshotScope {
     skipAttendance?: boolean;
   };
   users?: boolean;
+  userRolesOnly?: boolean;
   auditLogs?: boolean;
   auditLogsLimit?: number;
   auditLogsFilters?: SelectRowFilter[];
@@ -483,7 +484,7 @@ export async function loadSnapshotFromSupabase(
     scope.users || scope.history || loadFullAssessments
       ? selectAllRows(client, "users", { orderBy: { column: "created_at", ascending: true } })
       : Promise.resolve([]),
-    scope.users
+    scope.users || scope.userRolesOnly
       ? selectAllRows(client, "user_roles", {
           select: "user_id, scope_team_id, roles(code)",
         })
@@ -708,6 +709,31 @@ export async function loadSnapshotFromSupabase(
     rowToPenaltyRecord(r, supplementsByPenaltyId)
   );
   db.attendanceMarks = attRows.map(rowToAttendanceMark);
+
+  if (scope.users || scope.userRolesOnly) {
+    const assistantIds = new Set<string>();
+    for (const rr of userRoleRows) {
+      const uid = typeof rr.user_id === "string" ? rr.user_id : "";
+      if (!uid) continue;
+      let roleCode: string | null = null;
+      if (typeof rr.role_code === "string") {
+        roleCode = rr.role_code;
+      } else if (Array.isArray(rr.roles)) {
+        const first = (rr.roles[0] as { code?: unknown } | undefined)?.code;
+        if (typeof first === "string") roleCode = first;
+      } else if (
+        rr.roles &&
+        typeof rr.roles === "object" &&
+        typeof (rr.roles as { code?: unknown }).code === "string"
+      ) {
+        roleCode = (rr.roles as { code: string }).code;
+      }
+      if (roleCode === "caddy_assistant") {
+        assistantIds.add(uid);
+      }
+    }
+    db.assistantUserIds = Array.from(assistantIds);
+  }
 
   if (scope.users) {
     const empByUserId = new Map<string, string>();

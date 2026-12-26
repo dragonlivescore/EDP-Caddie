@@ -121,6 +121,7 @@ export class SupabaseFeeRepository implements FeeRepository {
       employees: true,
       privateDetails: true,
       privateDetailsSelect: "employee_id, gender",
+      userRolesOnly: true,
       fees: true,
       feeFilter: {
         startDate: resolved.startDate,
@@ -146,6 +147,7 @@ export class SupabaseFeeRepository implements FeeRepository {
       skipDepartments: true,
       employees: true,
       privateDetails: false,
+      userRolesOnly: true,
       fees: true,
       feeFilter: {
         startDate: resolved.startDate,
@@ -170,6 +172,7 @@ export class SupabaseFeeRepository implements FeeRepository {
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
       employees: true,
+      userRolesOnly: true,
       fees: true,
       feeFilter: {
         startDate: validated.startDate,

@@ -32,6 +32,10 @@ import {
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
 import {
+  detectFeeAnomalies,
+  HIGH_DAILY_FEE_THRESHOLD,
+} from "@/lib/fees/anomalies";
+import {
   createClientRequestId,
   enqueueOfflineFeeItem,
   flushOfflineFeeQueue,
@@ -193,6 +197,31 @@ export function MyFeeSigningPanel({
         100
     ) / 100;
 
+  const anomalyReport = useMemo(
+    () => detectFeeAnomalies(overview.entries),
+    [overview.entries]
+  );
+
+  const selectedOpt =
+    FEE_HOLE_OPTIONS.find((o) => o.holes === holes) ?? FEE_HOLE_OPTIONS[1];
+
+  const projectedDailyFee =
+    Math.round((sameDayTotalFee + selectedOpt.feeValue) * 100) / 100;
+  const projectedDailyHoles = sameDayTotalHoles + selectedOpt.holes;
+  const isHighDailyFeeWarning = projectedDailyFee >= HIGH_DAILY_FEE_THRESHOLD;
+
+  const bdcTrimmed = bdcLast4.trim();
+  const duplicateBdcMatchesCount = useMemo(() => {
+    if (!bdcTrimmed) return 0;
+    const inServer = sameDayEntries.filter(
+      (e) => (e.bdcLast4 ?? "").trim() === bdcTrimmed
+    ).length;
+    const inOffline = sameDayOffline.filter(
+      (item) => (item.payload.bdcLast4 ?? "").trim() === bdcTrimmed
+    ).length;
+    return inServer + inOffline;
+  }, [bdcTrimmed, sameDayEntries, sameDayOffline]);
+
   const refreshOverview = useCallback(
     async (targetPeriod: string = periodCodeRef.current) => {
       const seq = ++refreshSeqRef.current;
@@ -275,9 +304,6 @@ export function MyFeeSigningPanel({
     return undefined;
   }, [currentUserId, handleSync]);
 
-  const selectedOpt =
-    FEE_HOLE_OPTIONS.find((o) => o.holes === holes) ?? FEE_HOLE_OPTIONS[1];
-
   const handleOpenConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || submitLockRef.current) return;
@@ -358,7 +384,10 @@ export function MyFeeSigningPanel({
         });
         return;
       }
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        warnings?: string[];
+      };
       if (!res.ok) {
         throw new Error(json.error || "Không thể ghi nhận ký fee");
       }
@@ -372,9 +401,13 @@ export function MyFeeSigningPanel({
         category === "daily"
           ? "Fee thường"
           : `1 lượt fee (Đánh dấu: ${FEE_CATEGORY_META[category].shortLabel})`;
+      const serverWarnings = Array.isArray(json.warnings) ? json.warnings : [];
       setFeedback({
-        type: "success",
-        text: `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. Nếu bấm nhầm, bạn có thể tự hủy trong vòng ${SELF_VOID_WINDOW_MINUTES} phút.`,
+        type: serverWarnings.length > 0 ? "info" : "success",
+        text:
+          serverWarnings.length > 0
+            ? `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. ${serverWarnings.join(" ")}`
+            : `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. Nếu bấm nhầm, bạn có thể tự hủy trong vòng ${SELF_VOID_WINDOW_MINUTES} phút.`,
       });
       await refreshOverview(periodCodeRef.current);
     } catch (err) {
@@ -796,14 +829,29 @@ export function MyFeeSigningPanel({
             })}
           </div>
 
-          {/* Same-day duplicate warning */}
-          {sameDayTotalCount > 0 && (
+          {/* Cảnh báo >= 3 fee/ngày & trùng số BDC */}
+          {isHighDailyFeeWarning && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <span>
-                Ngày <strong>{formatDateVi(feeDate)}</strong> bạn đã ký{" "}
-                <strong>{sameDayTotalCount} lượt</strong> ({sameDayTotalHoles} hố ·{" "}
-                {formatFeeNumber(sameDayTotalFee)} fee). Hãy kiểm tra kỹ để tránh bấm trùng!
+                <strong>Cảnh báo ≥ 3 fee/ngày:</strong> Tổng ngày{" "}
+                <strong>{formatDateVi(feeDate)}</strong> sau lượt này là{" "}
+                <strong>{formatFeeNumber(projectedDailyFee)} fee</strong> (
+                {projectedDailyHoles} hố). Trường hợp ký từ 3 fee/ngày trở lên
+                rất hiếm — vui lòng kiểm tra kỹ trước khi xác nhận!
+              </span>
+            </div>
+          )}
+
+          {duplicateBdcMatchesCount > 0 && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+              <span>
+                <strong>Cảnh báo trùng số BDC:</strong> Bạn đã nhập số BDC{" "}
+                <strong className="font-mono">{bdcTrimmed}</strong> ở{" "}
+                {duplicateBdcMatchesCount} lượt khác trong ngày{" "}
+                <strong>{formatDateVi(feeDate)}</strong>. Vui lòng kiểm tra lại
+                để tránh nhập trùng!
               </span>
             </div>
           )}
@@ -1054,6 +1102,29 @@ export function MyFeeSigningPanel({
                         Lý do hủy: {entry.voidReason}
                       </p>
                     )}
+                    {!entry.isVoided && anomalyReport.byEntryId[entry.id] && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {anomalyReport.byEntryId[entry.id].reasons.includes(
+                          "duplicate_bdc"
+                        ) && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                            <AlertTriangle className="w-2.5 h-2.5" /> Trùng BDC{" "}
+                            {anomalyReport.byEntryId[entry.id].bdcLast4}
+                          </span>
+                        )}
+                        {anomalyReport.byEntryId[entry.id].reasons.includes(
+                          "high_daily_fee"
+                        ) && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                            <AlertTriangle className="w-2.5 h-2.5" /> ≥3 fee/ngày (
+                            {formatFeeNumber(
+                              anomalyReport.byEntryId[entry.id].dailyTotalFee ?? 0
+                            )}{" "}
+                            fee)
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {!entry.isVoided && entry.canVoid && (
                       <button
                         type="button"
@@ -1176,12 +1247,38 @@ export function MyFeeSigningPanel({
               )}
             </div>
 
-            {sameDayTotalCount > 0 && (
+            {isHighDailyFeeWarning && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <span>
-                  Lưu ý: Ngày {formatDateVi(feeDate)} bạn đã có{" "}
-                  <strong>{sameDayTotalCount} lượt ký</strong> ({sameDayTotalHoles} hố). Vui lòng xác nhận đây là lượt đi sân mới.
+                  <strong>Cảnh báo ≥ 3 fee/ngày:</strong> Ngày{" "}
+                  {formatDateVi(feeDate)} sau lượt này sẽ có tổng{" "}
+                  <strong>{formatFeeNumber(projectedDailyFee)} fee</strong> (
+                  {projectedDailyHoles} hố). Trường hợp 3 fee/ngày khá hiếm — vui
+                  lòng xác nhận đúng thực tế!
+                </span>
+              </div>
+            )}
+
+            {duplicateBdcMatchesCount > 0 && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
+                  <strong className="font-mono">{bdcTrimmed}</strong> đã tồn tại
+                  trong ngày {formatDateVi(feeDate)}. Vui lòng kiểm tra lại!
+                </span>
+              </div>
+            )}
+
+            {!isHighDailyFeeWarning && sameDayTotalCount > 0 && (
+              <div className="p-3 rounded-xl bg-[#f0f7f2] border border-[#cfe5d8] text-xs text-[#31594c] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#08634e] shrink-0 mt-0.5" />
+                <span>
+                  Ngày {formatDateVi(feeDate)} bạn đã có{" "}
+                  <strong>{sameDayTotalCount} lượt ký</strong> ({sameDayTotalHoles} hố ·{" "}
+                  {formatFeeNumber(sameDayTotalFee)} fee). Sau lượt này tổng là{" "}
+                  <strong>{formatFeeNumber(projectedDailyFee)} fee</strong>.
                 </span>
               </div>
             )}

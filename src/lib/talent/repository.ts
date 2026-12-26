@@ -27,7 +27,7 @@ import {
   canViewTalent9Box,
   canViewTotalScore,
 } from "@/lib/rbac/permissions";
-import { getTodayIsoLocal, normalizeVietnamese, sortCdCodeAsc } from "@/lib/utils";
+import { getCdNameSearchRank, getTodayIsoLocal, sortCdCodeAsc } from "@/lib/utils";
 import type {
   AssessmentDeltaView,
   CareerPathProfile,
@@ -417,27 +417,33 @@ export function getNineBoxOverviewForUser(
     throw new Error("FORBIDDEN");
   }
   const db = loadSandboxDb();
-  const q = filters?.search ? normalizeVietnamese(filters.search) : "";
+  const rawSearch = filters?.search?.trim() || "";
 
   const cards = db.nineBoxPlacements
     .map((p) => toNineBoxCardView(db, p))
-    .filter((c): c is NineBoxCardView => {
-      if (!c) return false;
+    .map((c) => {
+      if (!c) return null;
       if (filters?.teamId && filters.teamId !== "all" && c.teamId !== filters.teamId) {
-        return false;
+        return null;
       }
       if (filters?.grade && filters.grade !== "all" && c.caddieGrade !== filters.grade) {
-        return false;
+        return null;
       }
-      if (q) {
-        const hay = normalizeVietnamese(
-          `${c.cdCode ?? ""} ${c.fullName} ${c.employeeCode} ${c.teamName ?? ""}`
-        );
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      const rank = rawSearch
+        ? getCdNameSearchRank(
+            { cdCode: c.cdCode, fullName: c.fullName, extraText: c.teamName },
+            rawSearch
+          )
+        : 0;
+      if (rank === null) return null;
+      return { c, rank };
     })
-    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode));
+    .filter((x): x is { c: NineBoxCardView; rank: number } => x !== null)
+    .sort((a, b) => {
+      if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
+      return sortCdCodeAsc(a.c.cdCode, b.c.cdCode);
+    })
+    .map(({ c }) => c);
 
   const boxCounts = emptyBoxCounts();
   for (const card of cards) {

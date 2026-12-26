@@ -20,7 +20,7 @@ import {
   formatCompetencyGroupLabel,
   formatCriterionDisplayCode,
 } from "@/lib/assessments/scoring";
-import { formatDateVi, normalizeVietnamese } from "@/lib/utils";
+import { formatDateVi, getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
 import type {
   CaddieTrainingHandoverSummary,
   Team,
@@ -70,39 +70,70 @@ export function TrainingSessionsTab({
   const [addError, setAddError] = useState<string | null>(null);
 
   const visibleHandover = useMemo(() => {
-    return handoverQueue.filter((item) => {
-      if (teamFilter !== "all" && item.teamId !== teamFilter) return false;
-      if (search.trim()) {
-        const q = normalizeVietnamese(search);
-        const hay = normalizeVietnamese(
-          `${item.cdCode ?? ""} ${item.fullName} ${item.latestReport.improvementNotes} ${item.latestReport.trainerName}`
-        );
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const trimmed = search.trim();
+    const matched: Array<{ item: (typeof handoverQueue)[number]; rank: number }> = [];
+    for (const item of handoverQueue) {
+      if (teamFilter !== "all" && item.teamId !== teamFilter) continue;
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            {
+              cdCode: item.cdCode,
+              fullName: item.fullName,
+              extraText: `${item.latestReport.improvementNotes} ${item.latestReport.trainerName}`,
+            },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ item, rank });
+    }
+    if (trimmed) {
+      matched.sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.item.cdCode, b.item.cdCode)
+      );
+    }
+    return matched.map(({ item }) => item);
   }, [handoverQueue, teamFilter, search]);
 
   const visibleSessions = useMemo(() => {
-    const q = normalizeVietnamese(search);
-    return sessions.filter((sess) => {
-      if (statusFilter !== "all" && sess.status !== statusFilter) return false;
+    const trimmed = search.trim();
+    const matched: Array<{ sess: TrainingSessionView; rank: number }> = [];
+    for (const sess of sessions) {
+      if (statusFilter !== "all" && sess.status !== statusFilter) continue;
       if (
         teamFilter !== "all" &&
         !sess.reports.some((r) => r.teamId === teamFilter)
       ) {
-        return false;
+        continue;
       }
-      if (q) {
-        const hay = normalizeVietnamese(
-          `${sess.title} ${sess.courseCode ?? ""} ${sess.trainerName} ${sess.reports
-            .map((r) => `${r.employeeCdCode ?? ""} ${r.employeeName}`)
-            .join(" ")}`
+      let rank = 0;
+      if (trimmed) {
+        let best: number | null = null;
+        for (const r of sess.reports) {
+          const rRank = getCdNameSearchRank(
+            { cdCode: r.employeeCdCode, fullName: r.employeeName },
+            trimmed
+          );
+          if (rRank !== null && (best === null || rRank < best)) best = rRank;
+        }
+        const metaRank = getCdNameSearchRank(
+          {
+            extraText: `${sess.title} ${sess.courseCode ?? ""} ${sess.trainerName}`,
+          },
+          trimmed
         );
-        if (!hay.includes(q)) return false;
+        if (metaRank !== null && (best === null || metaRank < best)) {
+          best = metaRank;
+        }
+        if (best === null) continue;
+        rank = best;
       }
-      return true;
-    });
+      matched.push({ sess, rank });
+    }
+    if (trimmed) {
+      matched.sort((a, b) => a.rank - b.rank);
+    }
+    return matched.map(({ sess }) => sess);
   }, [sessions, statusFilter, teamFilter, search]);
 
   async function handleAddParticipant(sessionId: string) {

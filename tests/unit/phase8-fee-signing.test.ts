@@ -4,6 +4,7 @@ import {
   listEmployeesForUser,
   resetSandboxDatabase,
   updateEmployeeForUser,
+  updateUserAccountForAdmin,
 } from "@/lib/data/repository";
 import { buildFeePeriodWorkbook } from "@/lib/excel/fees-excel";
 import {
@@ -25,6 +26,8 @@ import {
   canExportFeeWorkbook,
   canManageFeePeriods,
   canSignSelfFee,
+  canViewFeeLeaderboard,
+  getPermissionScope,
 } from "@/lib/rbac/permissions";
 import type { SessionUser } from "@/types/domain";
 
@@ -287,10 +290,38 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
     expect(selfSigned.feeValue).toBe(1);
   });
 
-  it("enforces Team Supervisor scope, Assistant void-own rule, Period Lock, and mid-period CD code change", () => {
+  it("enforces Team Supervisor scope, Assistant self-only fee rules, Assistant team filter, Leaderboard RBAC, Period Lock, and mid-period CD code change", () => {
     const all = listEmployeesForUser(GOM_USER);
     const t1Emp = all.find((e) => e.teamCode === "T1" && Boolean(e.cdCode))!;
-    const t2Emp = all.find((e) => e.teamCode === "T2" && Boolean(e.cdCode))!;
+    const t2Emp = all.find(
+      (e) => e.teamCode === "T2" && Boolean(e.cdCode) && Boolean(e.userId)
+    )!;
+    const t2OtherEmp = all.find(
+      (e) =>
+        e.teamCode === "T2" &&
+        Boolean(e.cdCode) &&
+        e.id !== t2Emp.id
+    )!;
+
+    // Appoint t2Emp (who belongs to T2) to caddy_assistant role
+    updateUserAccountForAdmin(
+      GOM_USER,
+      t2Emp.userId!,
+      { roles: ["caddy_employee", "caddy_assistant"] },
+      "Bổ nhiệm Team Hỗ trợ test"
+    );
+
+    const assistantLinkedUser: SessionUser = {
+      id: t2Emp.userId!,
+      email: "assistant-t2@edpcaddie.vn",
+      fullName: t2Emp.fullName,
+      roles: ["caddy_employee", "caddy_assistant"],
+      primaryRole: "caddy_assistant",
+      scopedTeamIds: [],
+      employeeId: t2Emp.id,
+      cdCode: t2Emp.cdCode,
+      mode: "sandbox",
+    };
 
     const supT1: SessionUser = {
       id: "usr-sup-t1",
@@ -303,6 +334,22 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       employeeId: null,
       mode: "sandbox",
     };
+
+    // Leaderboard visibility: Tổ trưởng trở lên thấy, Assistant / Thư ký / CD không thấy
+    expect(canViewFeeLeaderboard(GOM_USER)).toBe(true);
+    expect(canViewFeeLeaderboard(MASTER_USER)).toBe(true);
+    expect(canViewFeeLeaderboard(supT1)).toBe(true);
+    expect(canViewFeeLeaderboard(assistantLinkedUser)).toBe(false);
+    expect(
+      canViewFeeLeaderboard({
+        roles: ["department_secretary"],
+      })
+    ).toBe(false);
+    expect(
+      canViewFeeLeaderboard({
+        roles: ["caddy_trainer"],
+      })
+    ).toBe(false);
 
     // Supervisor T1 can sign for T1 (even older than 7 days in open period)
     const oldDate = "2026-12-02";
@@ -330,23 +377,64 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       })
     ).toThrow(/FORBIDDEN/);
 
-    // Assistant can sign for T2, void own entry, but CANNOT void Supervisor's entry
-    const asstEntry = signFeeForUser(ASSISTANT_USER, {
-      employeeId: t2Emp.id,
-      feeDate: oldDate,
-      feeCategory: "booking",
-      holes: 36,
-    });
+    // Assistant (Team Hỗ trợ): self-only fee scope, cannot export, cannot proxy-sign others
+    expect(getPermissionScope(assistantLinkedUser, "fee_records:read")).toBe("self");
+    expect(canSignSelfFee(assistantLinkedUser)).toBe(true);
+    expect(canExportFeeWorkbook(assistantLinkedUser)).toBe(false);
+
     expect(() =>
-      voidFeeEntryForUser(ASSISTANT_USER, {
+      signFeeForUser(assistantLinkedUser, {
+        employeeId: t2OtherEmp.id,
+        feeDate: getTodayIsoVietnam(),
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/FORBIDDEN/);
+
+    expect(() =>
+      signFeeForUser(ASSISTANT_USER, {
+        employeeId: t2Emp.id,
+        feeDate: oldDate,
+        feeCategory: "booking",
+        holes: 36,
+      })
+    ).toThrow(/FORBIDDEN/);
+
+    // Assistant CAN self-sign own fee today and ONLY sees own fee entries & summary
+    const today = getTodayIsoVietnam();
+    const asstSelfEntry = signFeeForUser(assistantLinkedUser, {
+      feeDate: today,
+      feeCategory: "booking",
+      holes: 18,
+    });
+    const asstOverview = getFeePeriodOverviewForUser(assistantLinkedUser);
+    expect(asstOverview.byCaddie).toHaveLength(1);
+    expect(asstOverview.byCaddie[0]?.employeeId).toBe(t2Emp.id);
+    expect(asstOverview.byCaddie[0]?.dailyTotal).toBe(1);
+    expect(asstOverview.entries.every((x) => x.employeeId === t2Emp.id)).toBe(true);
+
+    // Assistant CANNOT void Supervisor's entry, CAN self-void own entry within 10 minutes
+    expect(() =>
+      voidFeeEntryForUser(assistantLinkedUser, {
         entryId: e1.id,
         reason: "Hỗ trợ thử hủy của Tổ trưởng",
       })
     ).toThrow(/FORBIDDEN/);
 
-    const voidedAsst = voidFeeEntryForUser(ASSISTANT_USER, {
-      entryId: asstEntry.id,
-      reason: "Nhập nhầm sang Booking",
+    // Filter by "Đội Caddie Assistant" (team-assistant) MUST include t2Emp (who is in T2 with caddy_assistant role)
+    const assistantTeamOverview = getFeePeriodOverviewForUser(GOM_USER, {
+      teamId: "team-assistant",
+    });
+    expect(
+      assistantTeamOverview.byCaddie.some((r) => r.employeeId === t2Emp.id)
+    ).toBe(true);
+    expect(
+      assistantTeamOverview.entries.some((e) => e.id === asstSelfEntry.id)
+    ).toBe(true);
+
+    const voidedAsst = voidFeeEntryForUser(assistantLinkedUser, {
+      entryId: asstSelfEntry.id,
+      reason: "Tự hủy nhầm lượt của bản thân",
     });
     expect(voidedAsst.isVoided).toBe(true);
 

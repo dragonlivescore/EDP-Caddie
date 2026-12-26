@@ -36,12 +36,11 @@ import {
   cn,
   formatDateVi,
   formatMonthLabelVi,
+  getCdNameSearchRank,
   getCurrentMonthKey,
   getMonthDateRange,
   getTodayIsoLocal,
-  matchesCdCodeExact,
-  normalizeCdCode,
-  normalizeVietnamese,
+  sortCdCodeAsc,
 } from "@/lib/utils";
 import type {
   EmployeeViewModel,
@@ -461,33 +460,40 @@ export function OpsTrackerClient({
   const quickCdMatches = useMemo(() => {
     const raw = quickCdSearch.trim();
     if (!raw) return writableCaddies.slice(0, 12);
-    const norm = normalizeVietnamese(raw);
-    const normCd = normalizeCdCode(raw);
     return writableCaddies
-      .filter((c) => {
-        if (normCd && c.cdCode === normCd) return true;
-        return `${c.cdCode || ""} ${c.fullNameNormalized}`.toLowerCase().includes(norm);
-      })
-      .sort((a, b) => {
-        const ae = matchesCdCodeExact(a.cdCode, raw) ? 0 : 1;
-        const be = matchesCdCodeExact(b.cdCode, raw) ? 0 : 1;
-        return ae - be;
-      })
-      .slice(0, 12);
+      .map((c) => ({
+        c,
+        rank: getCdNameSearchRank(
+          { cdCode: c.cdCode, fullNameNormalized: c.fullNameNormalized },
+          raw
+        ),
+      }))
+      .filter((x): x is { c: EmployeeViewModel; rank: number } => x.rank !== null)
+      .sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.c.cdCode, b.c.cdCode)
+      )
+      .slice(0, 12)
+      .map(({ c }) => c);
   }, [writableCaddies, quickCdSearch]);
 
   const partnerMatches = useMemo(() => {
     const raw = partnerSearch.trim();
     if (!raw) return [];
-    const norm = normalizeVietnamese(raw);
-    const normCd = normalizeCdCode(raw);
     return caddies
       .filter((c) => Boolean(c.cdCode) && c.id !== selectedEmpId)
-      .filter((c) => {
-        if (normCd && c.cdCode === normCd) return true;
-        return `${c.cdCode || ""} ${c.fullNameNormalized}`.toLowerCase().includes(norm);
-      })
-      .slice(0, 8);
+      .map((c) => ({
+        c,
+        rank: getCdNameSearchRank(
+          { cdCode: c.cdCode, fullNameNormalized: c.fullNameNormalized },
+          raw
+        ),
+      }))
+      .filter((x): x is { c: EmployeeViewModel; rank: number } => x.rank !== null)
+      .sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.c.cdCode, b.c.cdCode)
+      )
+      .slice(0, 8)
+      .map(({ c }) => c);
   }, [caddies, partnerSearch, selectedEmpId]);
 
   const selectedEmp = useMemo(
@@ -844,57 +850,62 @@ export function OpsTrackerClient({
 
   const filteredSummary = useMemo(() => {
     const raw = search.trim();
-    const norm = raw ? normalizeVietnamese(raw) : "";
-    const normCd = raw ? normalizeCdCode(raw) : null;
+    const matched: Array<{ item: OpsStatisticsResult["byCaddie"][number]; rank: number }> = [];
 
-    return stats.byCaddie
-      .filter((c) => {
-        if (
-          onlyWithActivity &&
-          c.penaltyCount === 0 &&
-          c.leaveCount === 0 &&
-          c.shiftSwapCount === 0 &&
-          c.swapSupportCount === 0 &&
-          c.caddieChangeCount === 0
-        ) {
-          return false;
-        }
-        if (onlyAlerts && !c.hasAlert) return false;
-        if (norm) {
-          if (normCd && c.cdCode === normCd) return true;
-          const hay = `${c.cdCode || ""} ${normalizeVietnamese(c.fullName)} ${c.teamName || ""}`.toLowerCase();
-          if (!hay.includes(norm)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (raw) {
-          const ae = matchesCdCodeExact(a.cdCode, raw) ? 0 : 1;
-          const be = matchesCdCodeExact(b.cdCode, raw) ? 0 : 1;
-          if (ae !== be) return ae - be;
-        }
-        if (sortKey === "penaltyDays") {
-          return b.totalPenaltyDays - a.totalPenaltyDays || b.penaltyCount - a.penaltyCount;
-        }
-        if (sortKey === "penaltyCount") {
-          return b.penaltyCount - a.penaltyCount || b.totalPenaltyDays - a.totalPenaltyDays;
-        }
-        if (sortKey === "leaveCount") return b.leaveCount - a.leaveCount;
-        if (sortKey === "shiftSwapCount") return b.shiftSwapCount - a.shiftSwapCount;
-        if (sortKey === "caddieChangeCount") {
-          return (
-            b.caddieChangeCount - a.caddieChangeCount ||
-            b.guestRequestedChangeCount - a.guestRequestedChangeCount
-          );
-        }
-        if (sortKey === "guestRequestedChangeCount") {
-          return (
-            b.guestRequestedChangeCount - a.guestRequestedChangeCount ||
-            b.caddieChangeCount - a.caddieChangeCount
-          );
-        }
-        return 0;
-      });
+    for (const c of stats.byCaddie) {
+      if (
+        onlyWithActivity &&
+        c.penaltyCount === 0 &&
+        c.leaveCount === 0 &&
+        c.shiftSwapCount === 0 &&
+        c.swapSupportCount === 0 &&
+        c.caddieChangeCount === 0
+      ) {
+        continue;
+      }
+      if (onlyAlerts && !c.hasAlert) continue;
+      const rank = raw
+        ? getCdNameSearchRank(
+            { cdCode: c.cdCode, fullName: c.fullName, extraText: c.teamName },
+            raw
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ item: c, rank });
+    }
+
+    matched.sort((a, b) => {
+      if (raw && a.rank !== b.rank) return a.rank - b.rank;
+      if (sortKey === "penaltyDays") {
+        return (
+          b.item.totalPenaltyDays - a.item.totalPenaltyDays ||
+          b.item.penaltyCount - a.item.penaltyCount
+        );
+      }
+      if (sortKey === "penaltyCount") {
+        return (
+          b.item.penaltyCount - a.item.penaltyCount ||
+          b.item.totalPenaltyDays - a.item.totalPenaltyDays
+        );
+      }
+      if (sortKey === "leaveCount") return b.item.leaveCount - a.item.leaveCount;
+      if (sortKey === "shiftSwapCount") return b.item.shiftSwapCount - a.item.shiftSwapCount;
+      if (sortKey === "caddieChangeCount") {
+        return (
+          b.item.caddieChangeCount - a.item.caddieChangeCount ||
+          b.item.guestRequestedChangeCount - a.item.guestRequestedChangeCount
+        );
+      }
+      if (sortKey === "guestRequestedChangeCount") {
+        return (
+          b.item.guestRequestedChangeCount - a.item.guestRequestedChangeCount ||
+          b.item.caddieChangeCount - a.item.caddieChangeCount
+        );
+      }
+      return 0;
+    });
+
+    return matched.map(({ item }) => item);
   }, [stats.byCaddie, search, onlyWithActivity, onlyAlerts, sortKey]);
 
   const basePenaltiesForList = useMemo(
@@ -904,16 +915,31 @@ export function OpsTrackerClient({
 
   const penaltiesMatchingName = useMemo(() => {
     const raw = search.trim();
-    const norm = raw ? normalizeVietnamese(raw) : "";
-    const normCd = raw ? normalizeCdCode(raw) : null;
-    return basePenaltiesForList.filter((p) => {
-      if (p.isVoided) return false;
-      if (!norm) return true;
-      const hay = `${p.employeeCdCode || ""} ${normalizeVietnamese(p.employeeName)} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")} ${normalizeVietnamese(p.notes || "")}`.toLowerCase();
-      return (
-        Boolean(normCd && p.employeeCdCode === normCd) || hay.includes(norm)
+    const matched: Array<{ item: PenaltyRecordView; rank: number }> = [];
+    for (const p of basePenaltiesForList) {
+      if (p.isVoided) continue;
+      const rank = raw
+        ? getCdNameSearchRank(
+            {
+              cdCode: p.employeeCdCode,
+              fullName: p.employeeName,
+              extraText: `${p.violationContent} ${p.customHandling || ""} ${p.notes || ""}`,
+            },
+            raw
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ item: p, rank });
+    }
+    if (raw) {
+      matched.sort(
+        (a, b) =>
+          a.rank - b.rank ||
+          b.item.incidentDate.localeCompare(a.item.incidentDate) ||
+          b.item.createdAt.localeCompare(a.item.createdAt)
       );
-    });
+    }
+    return matched.map(({ item }) => item);
   }, [basePenaltiesForList, search]);
 
   const penaltyStatusCounts = useMemo<PenaltyStatusCounts>(() => {
@@ -964,24 +990,38 @@ export function OpsTrackerClient({
 
   const filteredAttendance = useMemo(() => {
     const raw = search.trim();
-    const norm = raw ? normalizeVietnamese(raw) : "";
-    const normCd = raw ? normalizeCdCode(raw) : null;
-    return stats.attendanceMarks
-      .filter((m) => {
-        if (attendanceSubFilter !== "all" && m.markType !== attendanceSubFilter) {
-          return false;
-        }
-        if (!norm) return true;
-        const hay = `${m.employeeCdCode || ""} ${normalizeVietnamese(m.employeeName)} ${m.swapPartnerCdCode || ""} ${normalizeVietnamese(m.note || "")}`.toLowerCase();
-        return (
-          Boolean(normCd && (m.employeeCdCode === normCd || m.swapPartnerCdCode === normCd)) ||
-          hay.includes(norm)
+    const matched: Array<{ item: (typeof stats.attendanceMarks)[number]; rank: number }> = [];
+    for (const m of stats.attendanceMarks) {
+      if (attendanceSubFilter !== "all" && m.markType !== attendanceSubFilter) {
+        continue;
+      }
+      let rank = 0;
+      if (raw) {
+        const r1 = getCdNameSearchRank(
+          {
+            cdCode: m.employeeCdCode,
+            fullName: m.employeeName,
+            extraText: m.note,
+          },
+          raw
         );
-      })
-      .sort(
-        (a, b) =>
-          b.markDate.localeCompare(a.markDate) || b.createdAt.localeCompare(a.createdAt)
+        const r2 = m.swapPartnerCdCode
+          ? getCdNameSearchRank({ cdCode: m.swapPartnerCdCode }, raw)
+          : null;
+        const best = r1 !== null && r2 !== null ? Math.min(r1, r2) : r1 ?? r2;
+        if (best === null) continue;
+        rank = best;
+      }
+      matched.push({ item: m, rank });
+    }
+    matched.sort((a, b) => {
+      if (raw && a.rank !== b.rank) return a.rank - b.rank;
+      return (
+        b.item.markDate.localeCompare(a.item.markDate) ||
+        b.item.createdAt.localeCompare(a.item.createdAt)
       );
+    });
+    return matched.map(({ item }) => item);
   }, [stats.attendanceMarks, attendanceSubFilter, search]);
 
   const exportUrl = useMemo(() => {
@@ -1257,7 +1297,7 @@ export function OpsTrackerClient({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Gõ Mã số CD (03, 78, 212) hoặc họ tên..."
+              placeholder="Tìm theo Số CD (03, 78, 212) hoặc Họ tên..."
               className="w-full pl-10 pr-3 py-2 text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/20 focus:border-[#0f4c3a]"
             />
           </div>

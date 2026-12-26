@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Trophy,
   WifiOff,
   X,
 } from "lucide-react";
@@ -31,7 +32,10 @@ import {
   isNightFeeCategory,
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
-import { detectFeeAnomalies } from "@/lib/fees/anomalies";
+import {
+  detectFeeAnomalies,
+  HIGH_DAILY_FEE_THRESHOLD,
+} from "@/lib/fees/anomalies";
 import {
   createClientRequestId,
   enqueueOfflineFeeItem,
@@ -40,10 +44,12 @@ import {
   type OfflineFeeItem,
 } from "@/lib/offline/fee-queue";
 import {
+  compareVietnamese,
   formatDateTimeVi,
   formatDateVi,
+  getCdNameSearchRank,
   normalizeCdCode,
-  normalizeVietnamese,
+  sortCdCodeAsc,
 } from "@/lib/utils";
 import type {
   FeeCategory,
@@ -72,6 +78,7 @@ interface Props {
   canSignSelf: boolean;
   canManagePeriods: boolean;
   canExport: boolean;
+  canViewLeaderboard: boolean;
   isSecretary: boolean;
   selfEmployeeId: string | null;
   selfCdCode: string | null;
@@ -96,6 +103,7 @@ export function FeeTrackerClient({
   canSignSelf,
   canManagePeriods,
   canExport,
+  canViewLeaderboard,
   isSecretary,
   selfEmployeeId,
   selfCdCode,
@@ -118,7 +126,9 @@ export function FeeTrackerClient({
         : isNightChecked
           ? "night"
           : "daily";
-  const [subView, setSubView] = useState<"entries" | "summary">("entries");
+  const [subView, setSubView] = useState<"entries" | "summary" | "ranking">(
+    "entries"
+  );
   const [filterTeamId, setFilterTeamId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showVoided, setShowVoided] = useState(true);
@@ -290,14 +300,15 @@ export function FeeTrackerClient({
     if (!canSignAny) return [];
     const raw = cdInput.trim();
     if (!raw || matchedCaddie) return [];
-    const normQuery = normalizeVietnamese(raw);
-    const normCd = normalizeCdCode(raw);
     return caddies
-      .filter((c) => {
-        if (normCd && c.cdCode && c.cdCode.includes(normCd)) return true;
-        return normalizeVietnamese(c.fullName).includes(normQuery);
-      })
-      .slice(0, 6);
+      .map((c) => ({
+        c,
+        rank: getCdNameSearchRank({ cdCode: c.cdCode, fullName: c.fullName }, raw),
+      }))
+      .filter((x): x is { c: FeeCaddieOption; rank: number } => x.rank !== null)
+      .sort((a, b) => a.rank - b.rank || sortCdCodeAsc(a.c.cdCode, b.c.cdCode))
+      .slice(0, 6)
+      .map(({ c }) => c);
   }, [canSignAny, caddies, cdInput, matchedCaddie]);
 
   const activeFilterStats = useMemo(() => {
@@ -368,34 +379,43 @@ export function FeeTrackerClient({
   }, [logCategoryFilter, overview.entries, selectedDateFilter]);
 
   const filteredEntries = useMemo(() => {
-    const q = normalizeVietnamese(searchQuery);
-    const qCd = normalizeCdCode(searchQuery);
-    return overview.entries.filter((e) => {
-      if (onlyAnomalies && !anomalyReport.byEntryId[e.id]) return false;
-      if (!showVoided && e.isVoided) return false;
-      if (selectedDateFilter && e.feeDate !== selectedDateFilter) return false;
+    const trimmed = searchQuery.trim();
+    const matched: Array<{ e: FeeEntryView; rank: number }> = [];
+    for (const e of overview.entries) {
+      if (onlyAnomalies && !anomalyReport.byEntryId[e.id]) continue;
+      if (!showVoided && e.isVoided) continue;
+      if (selectedDateFilter && e.feeDate !== selectedDateFilter) continue;
       if (
         logCategoryFilter === "booking" &&
         !isBookingFeeCategory(e.feeCategory)
       ) {
-        return false;
+        continue;
       }
       if (
         logCategoryFilter === "night" &&
         !isNightFeeCategory(e.feeCategory)
       ) {
-        return false;
+        continue;
       }
-      if (!q) return true;
-      if (qCd && e.employeeCdCode === qCd) return true;
-      if (e.employeeCdCode && e.employeeCdCode.includes(searchQuery.trim())) {
-        return true;
-      }
-      return (
-        normalizeVietnamese(e.employeeName).includes(q) ||
-        normalizeVietnamese(e.employeeCode).includes(q)
-      );
-    });
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: e.employeeCdCode, fullName: e.employeeName },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ e, rank });
+    }
+    if (trimmed) {
+      matched.sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        if (a.e.feeDate !== b.e.feeDate) {
+          return b.e.feeDate > a.e.feeDate ? 1 : -1;
+        }
+        return b.e.createdAt.localeCompare(a.e.createdAt);
+      });
+    }
+    return matched.map(({ e }) => e);
   }, [
     anomalyReport.byEntryId,
     logCategoryFilter,
@@ -407,18 +427,84 @@ export function FeeTrackerClient({
   ]);
 
   const filteredSummary = useMemo(() => {
-    const q = normalizeVietnamese(searchQuery);
-    const qCd = normalizeCdCode(searchQuery);
-    return overview.byCaddie.filter((row) => {
-      if (!q) return true;
-      if (qCd && row.cdCode === qCd) return true;
-      if (row.cdCode && row.cdCode.includes(searchQuery.trim())) return true;
-      return (
-        normalizeVietnamese(row.fullName).includes(q) ||
-        normalizeVietnamese(row.employeeCode).includes(q)
+    const trimmed = searchQuery.trim();
+    const matched: Array<{ row: FeePeriodOverview["byCaddie"][number]; rank: number }> = [];
+    for (const row of overview.byCaddie) {
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: row.cdCode, fullName: row.fullName },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ row, rank });
+    }
+    if (trimmed) {
+      matched.sort(
+        (a, b) => a.rank - b.rank || sortCdCodeAsc(a.row.cdCode, b.row.cdCode)
       );
-    });
+    }
+    return matched.map(({ row }) => row);
   }, [overview.byCaddie, searchQuery]);
+
+  const rankedSummary = useMemo(() => {
+    const sorted = [...overview.byCaddie].sort((a, b) => {
+      if (b.dailyTotal !== a.dailyTotal) return b.dailyTotal - a.dailyTotal;
+      if (b.totalHoles !== a.totalHoles) return b.totalHoles - a.totalHoles;
+      if (b.entryCount !== a.entryCount) return b.entryCount - a.entryCount;
+      const cdDiff = sortCdCodeAsc(a.cdCode, b.cdCode);
+      if (cdDiff !== 0) return cdDiff;
+      return compareVietnamese(a.fullName, b.fullName);
+    });
+    let prevFee: number | null = null;
+    let currentRank = 0;
+    return sorted.map((row, idx) => {
+      if (prevFee === null || row.dailyTotal !== prevFee) {
+        currentRank = idx + 1;
+        prevFee = row.dailyTotal;
+      }
+      return {
+        row,
+        positionRank: currentRank,
+      };
+    });
+  }, [overview.byCaddie]);
+
+  const rankingStats = useMemo(() => {
+    const count = rankedSummary.length;
+    const maxFee = rankedSummary[0]?.row.dailyTotal ?? 0;
+    const activeCount = rankedSummary.filter((r) => r.row.dailyTotal > 0).length;
+    const sumFee = rankedSummary.reduce((acc, r) => acc + r.row.dailyTotal, 0);
+    const avgFee = count > 0 ? Math.round((sumFee / count) * 100) / 100 : 0;
+    return { count, maxFee, activeCount, avgFee };
+  }, [rankedSummary]);
+
+  const filteredRanking = useMemo(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return rankedSummary;
+    return rankedSummary
+      .map((item) => ({
+        item,
+        searchRank: getCdNameSearchRank(
+          { cdCode: item.row.cdCode, fullName: item.row.fullName },
+          trimmed
+        ),
+      }))
+      .filter(
+        (
+          x
+        ): x is {
+          item: (typeof rankedSummary)[number];
+          searchRank: number;
+        } => x.searchRank !== null
+      )
+      .sort(
+        (a, b) =>
+          a.searchRank - b.searchRank ||
+          a.item.positionRank - b.item.positionRank
+      )
+      .map(({ item }) => item);
+  }, [rankedSummary, searchQuery]);
 
   const selectedHoleOption =
     FEE_HOLE_OPTIONS.find((o) => o.holes === selectedHoles) ?? FEE_HOLE_OPTIONS[1];
@@ -464,6 +550,90 @@ export function FeeTrackerClient({
     }
     return targets;
   }, [canSignAny, flightCaddies, matchedCaddie]);
+
+  // Cảnh báo tức thời trên form ký: trùng số BDC cùng ngày & tổng >= 3 fee/ngày
+  const formDuplicateBdcMatches = useMemo(() => {
+    const bdc = bdcLast4.trim();
+    if (!bdc) return [];
+    const fromServer = overview.entries
+      .filter(
+        (e) =>
+          !e.isVoided &&
+          e.feeDate === feeDate &&
+          (e.bdcLast4 ?? "").trim() === bdc
+      )
+      .map(
+        (e) =>
+          `CD ${e.employeeCdCode ?? e.employeeCode} · ${e.employeeName} (${e.holes} hố)`
+      );
+    const fromOffline = offlineQueue
+      .filter(
+        (item) =>
+          item.payload.feeDate === feeDate &&
+          (item.payload.bdcLast4 ?? "").trim() === bdc
+      )
+      .map((item) => `${item.employeeLabel} (đang chờ mạng)`);
+    return [...fromServer, ...fromOffline];
+  }, [bdcLast4, feeDate, offlineQueue, overview.entries]);
+
+  const formHighDailyFeeTargets = useMemo(() => {
+    const warnings: Array<{ label: string; projectedFee: number; projectedHoles: number }> = [];
+    const targetList =
+      resolvedTargetCaddies.length > 0
+        ? resolvedTargetCaddies
+        : !canSignAny && selfEmployeeId
+          ? [
+              {
+                id: selfEmployeeId,
+                cdCode: selfCdCode,
+                employeeCode: selfCdCode ?? "",
+                fullName: selfFullName,
+                teamId: null,
+                teamCode: null,
+                teamName: null,
+              },
+            ]
+          : [];
+
+    for (const target of targetList) {
+      const existingServer = overview.entries.filter(
+        (e) => !e.isVoided && e.employeeId === target.id && e.feeDate === feeDate
+      );
+      const existingOffline = offlineQueue.filter(
+        (item) =>
+          item.payload.employeeId === target.id &&
+          item.payload.feeDate === feeDate
+      );
+      const existingFee =
+        existingServer.reduce((sum, e) => sum + e.feeValue, 0) +
+        existingOffline.reduce((sum, item) => sum + item.payload.holes / 18, 0);
+      const existingHoles =
+        existingServer.reduce((sum, e) => sum + e.holes, 0) +
+        existingOffline.reduce((sum, item) => sum + item.payload.holes, 0);
+      const projectedFee =
+        Math.round((existingFee + selectedHoleOption.feeValue) * 100) / 100;
+      const projectedHoles = existingHoles + selectedHoleOption.holes;
+      if (projectedFee >= HIGH_DAILY_FEE_THRESHOLD) {
+        warnings.push({
+          label: `CD ${target.cdCode ?? target.employeeCode} · ${target.fullName}`,
+          projectedFee,
+          projectedHoles,
+        });
+      }
+    }
+    return warnings;
+  }, [
+    canSignAny,
+    feeDate,
+    offlineQueue,
+    overview.entries,
+    resolvedTargetCaddies,
+    selectedHoleOption.feeValue,
+    selectedHoleOption.holes,
+    selfCdCode,
+    selfEmployeeId,
+    selfFullName,
+  ]);
 
   const handleSignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -546,6 +716,7 @@ export function FeeTrackerClient({
     let queuedCount = 0;
     const failedCaddies: FeeCaddieOption[] = [];
     const failedLabels: string[] = [];
+    const serverWarnings: string[] = [];
     let lastErrorMessage = "";
 
     let networkDropped = false;
@@ -606,9 +777,17 @@ export function FeeTrackerClient({
             queuedCount += 1;
             continue;
           }
-          const json = (await res.json().catch(() => ({}))) as { error?: string };
+          const json = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            warnings?: string[];
+          };
           if (!res.ok) {
             throw new Error(json.error || "Không thể ghi nhận ký fee");
+          }
+          if (Array.isArray(json.warnings)) {
+            for (const w of json.warnings) {
+              if (!serverWarnings.includes(w)) serverWarnings.push(w);
+            }
           }
           successCount += 1;
         } catch (err) {
@@ -658,13 +837,16 @@ export function FeeTrackerClient({
           ? `CD ${single.cdCode ?? single.employeeCode} · ${single.fullName}`
           : `CD ${selfCdCode ?? ""} · ${selfFullName}`;
         setFeedback({
-          type: "success",
-          text: `Đã ký ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
+          type: serverWarnings.length > 0 ? "info" : "success",
+          text:
+            serverWarnings.length > 0
+              ? `Đã ký ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}. ${serverWarnings.join(" ")}`
+              : `Đã ký ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee) cho ${employeeLabel}.`,
         });
       } else if (failedLabels.length > 0) {
         setFeedback({
           type: successCount > 0 ? "info" : "error",
-          text: `Đã ký thành công ${successCount}/${targets.length} CD${queuedCount > 0 ? `, lưu offline ${queuedCount} CD` : ""}. Chưa ký được ${failedLabels.join(", ")}: ${lastErrorMessage}`,
+          text: `Đã ký thành công ${successCount}/${targets.length} CD${queuedCount > 0 ? `, lưu offline ${queuedCount} CD` : ""}. Chưa ký được ${failedLabels.join(", ")}: ${lastErrorMessage}${serverWarnings.length > 0 ? ` ${serverWarnings.join(" ")}` : ""}`,
         });
       } else if (queuedCount > 0) {
         setFeedback({
@@ -673,8 +855,8 @@ export function FeeTrackerClient({
         });
       } else {
         setFeedback({
-          type: "success",
-          text: `Đã ký thành công ${successCount}/${targets.length} CD · ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee).`,
+          type: serverWarnings.length > 0 ? "info" : "success",
+          text: `Đã ký thành công ${successCount}/${targets.length} CD · ${signedCategoryDesc} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee} fee).${serverWarnings.length > 0 ? ` ${serverWarnings.join(" ")}` : ""}`,
         });
       }
     } finally {
@@ -1478,6 +1660,47 @@ export function FeeTrackerClient({
               </div>
             </div>
 
+            {/* Cảnh báo tức thời trên form ký: Trùng BDC & >= 3 fee/ngày */}
+            {formDuplicateBdcMatches.length > 0 && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    Cảnh báo trùng số BDC ({bdcLast4.trim()}) trong ngày{" "}
+                    {formatDateVi(feeDate)}
+                  </p>
+                  <p className="mt-0.5 text-rose-900">
+                    Đã tồn tại ở: {formDuplicateBdcMatches.slice(0, 3).join("; ")}
+                    {formDuplicateBdcMatches.length > 3
+                      ? ` và ${formDuplicateBdcMatches.length - 3} lượt khác`
+                      : ""}
+                    . Vui lòng kiểm tra kỹ để tránh nhập trùng!
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {formHighDailyFeeTargets.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    Cảnh báo ký ≥ {HIGH_DAILY_FEE_THRESHOLD} fee/ngày ngày{" "}
+                    {formatDateVi(feeDate)} (trường hợp hiếm)
+                  </p>
+                  <p className="mt-0.5 text-amber-900">
+                    {formHighDailyFeeTargets
+                      .map(
+                        (w) =>
+                          `${w.label} → ${formatFeeNumber(w.projectedFee)} fee (${w.projectedHoles} hố)`
+                      )
+                      .join("; ")}
+                    . Vui lòng kiểm tra kỹ trước khi xác nhận!
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
               <p className="text-[11px] text-[#536d64]">
                 {isBookingChecked || isNightChecked
@@ -1513,19 +1736,20 @@ export function FeeTrackerClient({
                 Phát hiện {anomalyReport.totalFlaggedEntries} lượt ký cần đối soát lại
               </p>
               <p className="text-amber-900/90 mt-0.5">
-                {anomalyReport.duplicateCount > 0 && (
+                {anomalyReport.duplicateBdcCount > 0 && (
                   <span>
-                    Nghi ký trùng (≤10 phút, cùng số hố):{" "}
-                    <strong>{anomalyReport.duplicateCount}</strong> lượt
+                    Trùng số BDC trong ngày:{" "}
+                    <strong>{anomalyReport.duplicateBdcCount}</strong> lượt (
+                    {anomalyReport.duplicateBdcGroupsCount} nhóm BDC)
                   </span>
                 )}
-                {anomalyReport.duplicateCount > 0 &&
-                  anomalyReport.excessHolesDaysCount > 0 &&
+                {anomalyReport.duplicateBdcCount > 0 &&
+                  anomalyReport.highDailyFeeDaysCount > 0 &&
                   " · "}
-                {anomalyReport.excessHolesDaysCount > 0 && (
+                {anomalyReport.highDailyFeeDaysCount > 0 && (
                   <span>
-                    CD có tổng <strong>&gt;36 hố/ngày</strong>:{" "}
-                    <strong>{anomalyReport.excessHolesDaysCount}</strong> ngày-CD
+                    CD ký <strong>≥ {HIGH_DAILY_FEE_THRESHOLD} fee/ngày</strong>:{" "}
+                    <strong>{anomalyReport.highDailyFeeDaysCount}</strong> ngày-CD
                   </span>
                 )}
               </p>
@@ -1549,11 +1773,11 @@ export function FeeTrackerClient({
         {/* Sub-view tabs + Search + Team Filter */}
         <div className="p-4 border-b border-[#e8f0eb] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex p-1 rounded-xl bg-[#f0f7f2] border border-[#dce9e1]">
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#f0f7f2] border border-[#dce9e1]">
               <button
                 type="button"
                 onClick={() => setSubView("entries")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   subView === "entries"
                     ? "bg-white text-[#08634e] shadow-2xs"
                     : "text-[#536d64] hover:text-[#15342d]"
@@ -1564,7 +1788,7 @@ export function FeeTrackerClient({
               <button
                 type="button"
                 onClick={() => setSubView("summary")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   subView === "summary"
                     ? "bg-white text-[#08634e] shadow-2xs"
                     : "text-[#536d64] hover:text-[#15342d]"
@@ -1572,6 +1796,20 @@ export function FeeTrackerClient({
               >
                 Tổng hợp theo CD ({filteredSummary.length})
               </button>
+              {canViewLeaderboard && (
+                <button
+                  type="button"
+                  onClick={() => setSubView("ranking")}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    subView === "ranking"
+                      ? "bg-white text-[#b45309] shadow-2xs"
+                      : "text-[#536d64] hover:text-[#15342d]"
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  Xếp hạng Fee ({filteredRanking.length})
+                </button>
+              )}
             </div>
 
             {subView === "entries" && (
@@ -1606,7 +1844,7 @@ export function FeeTrackerClient({
                 inputMode="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm theo Số CD, Mã NV hoặc Họ tên..."
+                placeholder="Tìm theo Số CD hoặc Họ tên..."
                 className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-xs sm:text-sm text-[#15342d] focus:outline-none focus:border-[#08634e]"
               />
             </div>
@@ -1827,21 +2065,23 @@ export function FeeTrackerClient({
                       {anomalyReport.byEntryId[entry.id] && (
                         <div className="flex flex-wrap gap-1.5">
                           {anomalyReport.byEntryId[entry.id].reasons.includes(
-                            "duplicate_suspected"
+                            "duplicate_bdc"
                           ) && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
-                              <AlertTriangle className="w-3 h-3" /> Nghi trùng
-                              {anomalyReport.byEntryId[entry.id]
-                                .duplicateDiffMinutes !== undefined
-                                ? ` (${anomalyReport.byEntryId[entry.id].duplicateDiffMinutes}p)`
-                                : ""}
+                              <AlertTriangle className="w-3 h-3" /> Trùng BDC{" "}
+                              {anomalyReport.byEntryId[entry.id].bdcLast4}
                             </span>
                           )}
                           {anomalyReport.byEntryId[entry.id].reasons.includes(
-                            "excess_holes"
+                            "high_daily_fee"
                           ) && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
-                              <AlertTriangle className="w-3 h-3" /> &gt;36 hố/ngày (
+                              <AlertTriangle className="w-3 h-3" /> ≥
+                              {HIGH_DAILY_FEE_THRESHOLD} fee/ngày (
+                              {formatFeeNumber(
+                                anomalyReport.byEntryId[entry.id].dailyTotalFee ?? 0
+                              )}{" "}
+                              fee ·{" "}
                               {anomalyReport.byEntryId[entry.id].dailyTotalHoles}h)
                             </span>
                           )}
@@ -1987,23 +2227,22 @@ export function FeeTrackerClient({
                                   <div className="flex flex-wrap gap-1">
                                     {anomalyReport.byEntryId[
                                       entry.id
-                                    ].reasons.includes("duplicate_suspected") && (
+                                    ].reasons.includes("duplicate_bdc") && (
                                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
-                                        Nghi trùng
-                                        {anomalyReport.byEntryId[entry.id]
-                                          .duplicateDiffMinutes !== undefined
-                                          ? ` (${anomalyReport.byEntryId[entry.id].duplicateDiffMinutes}p)`
-                                          : " ≤10p"}
+                                        Trùng BDC{" "}
+                                        {anomalyReport.byEntryId[entry.id].bdcLast4}
                                       </span>
                                     )}
                                     {anomalyReport.byEntryId[
                                       entry.id
-                                    ].reasons.includes("excess_holes") && (
+                                    ].reasons.includes("high_daily_fee") && (
                                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
-                                        &gt;36 hố/ngày (
-                                        {anomalyReport.byEntryId[entry.id]
-                                          .dailyTotalHoles}
-                                        h)
+                                        ≥{HIGH_DAILY_FEE_THRESHOLD} fee/ngày (
+                                        {formatFeeNumber(
+                                          anomalyReport.byEntryId[entry.id]
+                                            .dailyTotalFee ?? 0
+                                        )}{" "}
+                                        fee)
                                       </span>
                                     )}
                                   </div>
@@ -2108,6 +2347,263 @@ export function FeeTrackerClient({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* SUB-VIEW 3: FEE LEADERBOARD (Quản lý từ cấp Tổ trưởng trở lên) */}
+        {subView === "ranking" && canViewLeaderboard && (
+          <div className="space-y-0">
+            <div className="px-4 py-3 bg-[#fffaf0] border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-amber-950">
+                <Trophy className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <strong>Xếp hạng số fee kỳ {overview.periodLabel}</strong>{" "}
+                  (nhiều fee nhất lên đầu · hiện chỉ hiển thị với cấp quản lý từ Tổ trưởng trở lên).
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#31594c]">
+                <span>
+                  Cao nhất:{" "}
+                  <strong className="text-[#b45309]">
+                    {formatFeeNumber(rankingStats.maxFee)} fee
+                  </strong>
+                </span>
+                <span>
+                  Trung bình:{" "}
+                  <strong className="text-[#08634e]">
+                    {formatFeeNumber(rankingStats.avgFee)} fee
+                  </strong>
+                </span>
+                <span>
+                  Có phát sinh:{" "}
+                  <strong>
+                    {rankingStats.activeCount}/{rankingStats.count} CD
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            {filteredRanking.length === 0 ? (
+              <div className="p-8 text-center text-xs sm:text-sm text-[#536d64]">
+                Không tìm thấy nhân sự nào khớp điều kiện lọc trong kỳ{" "}
+                <strong>{overview.periodLabel}</strong>.
+              </div>
+            ) : (
+              <>
+                {/* Mobile Cards */}
+                <div className="md:hidden divide-y divide-[#e8f0eb]">
+                  {filteredRanking.map(({ row, positionRank }) => {
+                    const isTop1 = positionRank === 1 && row.dailyTotal > 0;
+                    const isTop2 = positionRank === 2 && row.dailyTotal > 0;
+                    const isTop3 = positionRank === 3 && row.dailyTotal > 0;
+                    const pct =
+                      rankingStats.maxFee > 0
+                        ? Math.min(
+                            100,
+                            Math.round((row.dailyTotal / rankingStats.maxFee) * 100)
+                          )
+                        : 0;
+                    return (
+                      <div key={row.employeeId} className="p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-7 h-7 rounded-lg font-mono text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                                isTop1
+                                  ? "bg-amber-400 text-amber-950"
+                                  : isTop2
+                                    ? "bg-slate-200 text-slate-800"
+                                    : isTop3
+                                      ? "bg-orange-200 text-orange-950"
+                                      : "bg-[#f0f7f2] text-[#536d64]"
+                              }`}
+                            >
+                              #{positionRank}
+                            </span>
+                            <CdCodeBadge
+                              code={row.cdCode}
+                              fallbackLabel={row.employeeCode}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-bold text-sm text-[#15342d] truncate">
+                                {row.fullName}
+                              </p>
+                              <p className="text-[11px] text-[#536d64] truncate">
+                                {row.teamCode || "—"} · {row.positionName}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-mono text-base font-extrabold text-[#b45309]">
+                              {formatFeeNumber(row.dailyTotal)}
+                            </p>
+                            <p className="text-[10px] font-mono text-[#536d64]">
+                              {row.totalHoles}h · {row.entryCount} lượt
+                            </p>
+                          </div>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-[#edf4ef] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              isTop1
+                                ? "bg-amber-500"
+                                : isTop2
+                                  ? "bg-slate-400"
+                                  : isTop3
+                                    ? "bg-orange-400"
+                                    : "bg-[#08634e]"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        {(row.bookingTotal > 0 || row.nightTotal > 0) && (
+                          <div className="flex items-center gap-2 text-[11px] font-mono">
+                            {row.bookingTotal > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-[#eef2ff] text-indigo-800 font-semibold">
+                                Booking: {formatFeeNumber(row.bookingTotal)}
+                              </span>
+                            )}
+                            {row.nightTotal > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-[#fff8e6] text-amber-900 font-semibold">
+                                Đèn đêm: {formatFeeNumber(row.nightTotal)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
+                        <th className="px-4 py-3 w-20">Hạng</th>
+                        <th className="px-3 py-3">CD / Họ và tên</th>
+                        <th className="px-3 py-3">Tổ</th>
+                        <th className="px-3 py-3 text-right bg-[#fef9c3]/70 text-[#854d0e]">
+                          Tổng Fee kỳ
+                        </th>
+                        <th className="px-3 py-3 w-44">Tỷ lệ so với Top 1</th>
+                        <th className="px-3 py-3 text-right">Booking</th>
+                        <th className="px-3 py-3 text-right">Đèn đêm</th>
+                        <th className="px-4 py-3 text-right">Số hố / Lượt</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e8f0eb]">
+                      {filteredRanking.map(({ row, positionRank }) => {
+                        const isTop1 = positionRank === 1 && row.dailyTotal > 0;
+                        const isTop2 = positionRank === 2 && row.dailyTotal > 0;
+                        const isTop3 = positionRank === 3 && row.dailyTotal > 0;
+                        const pct =
+                          rankingStats.maxFee > 0
+                            ? Math.min(
+                                100,
+                                Math.round(
+                                  (row.dailyTotal / rankingStats.maxFee) * 100
+                                )
+                              )
+                            : 0;
+                        return (
+                          <tr
+                            key={row.employeeId}
+                            className={
+                              isTop1
+                                ? "bg-amber-50/50 hover:bg-amber-50"
+                                : "hover:bg-[#f6fbf8]"
+                            }
+                          >
+                            <td className="px-4 py-2.5">
+                              <span
+                                className={`inline-flex items-center justify-center min-w-[34px] px-2 py-0.5 rounded-lg font-mono font-extrabold ${
+                                  isTop1
+                                    ? "bg-amber-400 text-amber-950"
+                                    : isTop2
+                                      ? "bg-slate-200 text-slate-800"
+                                      : isTop3
+                                        ? "bg-orange-200 text-orange-950"
+                                        : "bg-[#f0f7f2] text-[#536d64]"
+                                }`}
+                              >
+                                #{positionRank}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <CdCodeBadge
+                                  code={row.cdCode}
+                                  fallbackLabel={row.employeeCode}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-[#15342d] truncate">
+                                    {row.fullName}
+                                  </p>
+                                  <p className="text-[10px] text-[#536d64]">
+                                    {row.positionName}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[#536d64]">
+                              {row.teamCode || "—"}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono text-sm font-extrabold bg-[#fef9c3]/40 text-[#854d0e]">
+                              {formatFeeNumber(row.dailyTotal)}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 h-2 rounded-full bg-[#edf4ef] overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      isTop1
+                                        ? "bg-amber-500"
+                                        : isTop2
+                                          ? "bg-slate-400"
+                                          : isTop3
+                                            ? "bg-orange-400"
+                                            : "bg-[#08634e]"
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[10px] font-mono text-[#536d64] w-8 text-right">
+                                  {pct}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono">
+                              {row.bookingTotal > 0 ? (
+                                <span className="font-semibold text-indigo-700">
+                                  {formatFeeNumber(row.bookingTotal)}
+                                </span>
+                              ) : (
+                                <span className="text-stone-300">0</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono">
+                              {row.nightTotal > 0 ? (
+                                <span className="font-semibold text-amber-800">
+                                  {formatFeeNumber(row.nightTotal)}
+                                </span>
+                              ) : (
+                                <span className="text-stone-300">0</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-[#536d64]">
+                              {row.totalHoles} hố ({row.entryCount})
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         )}
       </section>

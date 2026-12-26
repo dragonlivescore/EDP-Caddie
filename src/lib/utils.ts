@@ -67,6 +67,88 @@ export function matchesCdCodeExact(cdCode: string | null, query: string): boolea
   return Boolean(qNorm && qNorm === cdCode);
 }
 
+/**
+ * Tính thứ hạng khớp cho mọi thanh tìm kiếm nhân sự:
+ * Ưu tiên tuyệt đối Số CD trước (1: khớp chính xác, 2: tiền tố, 3: chứa chuỗi),
+ * sau đó đến Họ tên không dấu (4: đầu tên/từ, 5: chứa chuỗi),
+ * cuối cùng mới đến trường phụ tùy chọn như email/nội dung lỗi (6).
+ * KHÔNG tìm theo Mã nhân viên (employeeCode / MSNV).
+ * Trả về 0 khi từ khóa rỗng, trả về null khi không khớp.
+ */
+export function getCdNameSearchRank(
+  target: {
+    cdCode?: string | null;
+    fullName?: string | null;
+    fullNameNormalized?: string | null;
+    extraText?: string | null;
+  },
+  rawQuery: string
+): number | null {
+  const trimmed = (rawQuery || "").trim();
+  if (!trimmed) return 0;
+
+  const qNorm = normalizeVietnamese(trimmed);
+  if (!qNorm) return 0;
+
+  const strippedCode = trimmed.replace(/^(?:cd|#|\s)+/i, "").trim();
+  const isCodeLike = /^[a-z0-9]+$/i.test(strippedCode);
+  const qCdExact =
+    strippedCode && /^\d+$/.test(strippedCode)
+      ? normalizeCdCode(strippedCode)
+      : isCodeLike
+        ? strippedCode.toUpperCase()
+        : null;
+
+  const cdRaw = target.cdCode?.trim() || "";
+  if (cdRaw && isCodeLike) {
+    const cdUpper = cdRaw.toUpperCase();
+    const cdNorm = normalizeCdCode(cdRaw) ?? cdUpper;
+    const strippedUpper = strippedCode.toUpperCase();
+
+    if (qCdExact && (cdUpper === qCdExact || cdNorm === qCdExact)) {
+      return 1;
+    }
+    if (
+      cdUpper.startsWith(strippedUpper) ||
+      (qCdExact !== null && cdNorm.startsWith(qCdExact))
+    ) {
+      return 2;
+    }
+    if (cdUpper.includes(strippedUpper)) {
+      return 3;
+    }
+  }
+
+  const nameNorm = target.fullNameNormalized
+    ? normalizeVietnamese(target.fullNameNormalized)
+    : target.fullName
+      ? normalizeVietnamese(target.fullName)
+      : "";
+  if (nameNorm) {
+    const words = nameNorm.split(/\s+/).filter(Boolean);
+    const givenName = words[words.length - 1] ?? "";
+    if (
+      givenName.startsWith(qNorm) ||
+      nameNorm.startsWith(qNorm) ||
+      words.some((w) => w.startsWith(qNorm))
+    ) {
+      return 4;
+    }
+    if (nameNorm.includes(qNorm)) {
+      return 5;
+    }
+  }
+
+  if (target.extraText) {
+    const extraNorm = normalizeVietnamese(target.extraText);
+    if (extraNorm && extraNorm.includes(qNorm)) {
+      return 6;
+    }
+  }
+
+  return null;
+}
+
 export function formatPenaltyDays(days: number): string {
   if (Number.isInteger(days)) return `${days} ngày`;
   return `${String(days).replace(".", ",")} ngày`;

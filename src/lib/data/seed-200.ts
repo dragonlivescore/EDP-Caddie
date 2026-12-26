@@ -55,6 +55,7 @@ export interface SandboxDatabase {
   teams: Team[];
   positions: Position[];
   users: UserAccount[];
+  assistantUserIds?: string[];
   employees: Employee[];
   privateDetails: EmployeePrivateDetails[];
   reportingLines: ReportingLine[];

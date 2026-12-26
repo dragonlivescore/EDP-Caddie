@@ -3,6 +3,7 @@ import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import {
   canManageSupportTeam,
   canViewTalent9Box,
+  getPermissionScope,
   hasPermission,
   ROLE_META,
 } from "@/lib/rbac/permissions";
@@ -33,7 +34,10 @@ export default async function AdminLayout({
       ? [
           {
             href: "/admin/fees",
-            label: "Ký fee & Excel 3 bảng",
+            label:
+              getPermissionScope(session, "fee_records:read") === "self"
+                ? "Ký fee cá nhân"
+                : "Ký fee & Excel 3 bảng",
             shortLabel: "Ký fee",
             iconKey: "fees" as const,
           },

@@ -23,7 +23,7 @@ import {
   resolveUserPrimaryTeamId,
   shouldDisplayCaddieStars,
 } from "@/lib/rbac/permissions";
-import { sortCdCodeAsc } from "@/lib/utils";
+import { getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
 import type {
   AssessmentAssignment,
   AssessmentAssignmentDetail,
@@ -2106,29 +2106,37 @@ export function listAssignmentsForCycle(
   const cycle = db.assessmentCycles.find((c) => c.id === cycleId);
   if (!cycle) throw new Error("NOT_FOUND");
 
-  const searchQ = filters?.search?.trim().toLowerCase() || "";
-
-  return db.assessmentAssignments
+  const rawSearch = filters?.search?.trim() || "";
+  const matched = db.assessmentAssignments
     .filter((a) => a.cycleId === cycleId)
     .map((a) => toAssignmentListItem(db, actor, a, cycle))
     .filter((item): item is AssessmentAssignmentListItem => Boolean(item))
-    .filter((item) => {
+    .map((item) => {
       if (filters?.teamId && filters.teamId !== "all" && item.teamId !== filters.teamId) {
-        return false;
+        return null;
       }
       if (filters?.status && filters.status !== "all" && item.status !== filters.status) {
-        return false;
+        return null;
       }
       if (filters?.onlyDiscrepancy && !item.isLargeDiscrepancy) {
-        return false;
+        return null;
       }
-      if (searchQ) {
-        const hay = `${item.cdCode || ""} ${item.employeeCode} ${item.employeeName}`.toLowerCase();
-        if (!hay.includes(searchQ)) return false;
-      }
-      return true;
+      const rank = rawSearch
+        ? getCdNameSearchRank(
+            { cdCode: item.cdCode, fullName: item.employeeName },
+            rawSearch
+          )
+        : 0;
+      if (rank === null) return null;
+      return { item, rank };
     })
-    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode));
+    .filter((x): x is { item: AssessmentAssignmentListItem; rank: number } => x !== null)
+    .sort((a, b) => {
+      if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
+      return sortCdCodeAsc(a.item.cdCode, b.item.cdCode);
+    });
+
+  return matched.map(({ item }) => item);
 }
 
 export function getAssignmentDetailForUser(

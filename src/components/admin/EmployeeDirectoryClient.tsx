@@ -34,9 +34,8 @@ import {
 } from "@/lib/rbac/permissions";
 import {
   formatExperienceLabel,
-  matchesCdCodeExact,
-  normalizeCdCode,
-  normalizeVietnamese,
+  getCdNameSearchRank,
+  sortCdCodeAsc,
 } from "@/lib/utils";
 import type {
   AssessmentCycleStatus,
@@ -134,54 +133,63 @@ export function EmployeeDirectoryClient({
 
   const filteredData = useMemo(() => {
     const raw = search.trim();
-    const q = normalizeVietnamese(raw);
-    const qNormCd = raw ? normalizeCdCode(raw) : null;
+    const matched: Array<{ item: EmployeeViewModel; rank: number }> = [];
 
-    return initialEmployees
-      .filter((e) => {
-        if (audienceFilter === "with_cd" && !e.cdCode) return false;
-        if (
-          audienceFilter === "starred_staff" &&
-          !shouldDisplayCaddieStars(e.positionCode)
-        ) {
-          return false;
-        }
-        if (
-          audienceFilter === "squad_cd" &&
-          !["CADDIE_A", "CADDIE_B", "CADDIE_C"].includes(e.positionCode)
-        ) {
-          return false;
-        }
-        if (teamFilter !== "all" && e.teamId !== teamFilter) return false;
-        if (contractFilter !== "all" && e.contractType !== contractFilter)
-          return false;
-        if (gradeFilter !== "all" && e.caddieGrade !== gradeFilter) return false;
-        if (statusFilter !== "all" && e.employmentStatus !== statusFilter)
-          return false;
-        if (q) {
-          if (qNormCd && e.cdCode === qNormCd) return true;
-          const hay =
-            `${e.cdCode || ""} ${e.employeeCode} ${e.fullNameNormalized} ${e.teamName || ""}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === "stars_desc" || sortBy === "stars_asc") {
-          const sa = shouldDisplayCaddieStars(a.positionCode) ? a.edpTotalScore : null;
-          const sb = shouldDisplayCaddieStars(b.positionCode) ? b.edpTotalScore : null;
-          if (sa === null && sb === null) return 0;
-          if (sa === null) return 1;
-          if (sb === null) return -1;
-          return sortBy === "stars_desc" ? sb - sa : sa - sb;
-        }
-        if (raw) {
-          const ae = matchesCdCodeExact(a.cdCode, raw) ? 0 : 1;
-          const be = matchesCdCodeExact(b.cdCode, raw) ? 0 : 1;
-          if (ae !== be) return ae - be;
-        }
-        return 0;
-      });
+    for (const e of initialEmployees) {
+      if (audienceFilter === "with_cd" && !e.cdCode) continue;
+      if (
+        audienceFilter === "starred_staff" &&
+        !shouldDisplayCaddieStars(e.positionCode)
+      ) {
+        continue;
+      }
+      if (
+        audienceFilter === "squad_cd" &&
+        !["CADDIE_A", "CADDIE_B", "CADDIE_C"].includes(e.positionCode)
+      ) {
+        continue;
+      }
+      if (teamFilter !== "all" && e.teamId !== teamFilter) continue;
+      if (contractFilter !== "all" && e.contractType !== contractFilter)
+        continue;
+      if (gradeFilter !== "all" && e.caddieGrade !== gradeFilter) continue;
+      if (statusFilter !== "all" && e.employmentStatus !== statusFilter)
+        continue;
+      const rank = raw
+        ? getCdNameSearchRank(
+            {
+              cdCode: e.cdCode,
+              fullNameNormalized: e.fullNameNormalized,
+              extraText: e.teamName,
+            },
+            raw
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ item: e, rank });
+    }
+
+    matched.sort((a, b) => {
+      if (raw && a.rank !== b.rank) return a.rank - b.rank;
+      if (sortBy === "stars_desc" || sortBy === "stars_asc") {
+        const sa = shouldDisplayCaddieStars(a.item.positionCode)
+          ? a.item.edpTotalScore
+          : null;
+        const sb = shouldDisplayCaddieStars(b.item.positionCode)
+          ? b.item.edpTotalScore
+          : null;
+        if (sa === null && sb === null) return 0;
+        if (sa === null) return 1;
+        if (sb === null) return -1;
+        return sortBy === "stars_desc" ? sb - sa : sa - sb;
+      }
+      if (raw) {
+        return sortCdCodeAsc(a.item.cdCode, b.item.cdCode);
+      }
+      return 0;
+    });
+
+    return matched.map(({ item }) => item);
   }, [
     initialEmployees,
     search,
@@ -582,7 +590,7 @@ export function EmployeeDirectoryClient({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Gõ nhanh Mã số CD (03, 78, 212) hoặc họ tên..."
+              placeholder="Tìm theo Số CD (03, 78, 212) hoặc Họ tên..."
               className="w-full pl-10 pr-3 py-2.5 sm:py-2 text-base sm:text-sm rounded-xl border border-[#d6ddd5] focus:outline-none focus:ring-2 focus:ring-[#0f4c3a]/20 focus:border-[#0f4c3a]"
             />
           </div>

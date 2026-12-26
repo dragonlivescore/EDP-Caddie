@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireActiveApiSession } from "@/lib/auth/session";
+import { loadSandboxDb } from "@/lib/data/repository";
 import { getFeeRepository } from "@/lib/fees/provider";
 import { VALID_FEE_HOLES } from "@/lib/fees/period";
-import { isValidIsoCalendarDate } from "@/lib/utils";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
+import { formatDateVi, isValidIsoCalendarDate } from "@/lib/utils";
 import type { FeeCategory } from "@/types/domain";
 
 const SignFeeSchema = z.object({
@@ -94,11 +96,51 @@ export async function POST(request: Request) {
       );
     }
 
-    const created = await getFeeRepository().signFeeForUser(
-      session,
-      parsed.data
+    const repo = getFeeRepository();
+    const created = await repo.signFeeForUser(session, parsed.data);
+
+    const warnings: string[] = [];
+    const bdcTrimmed = (created.bdcLast4 ?? "").trim();
+    if (bdcTrimmed) {
+      let otherBdcCount = 0;
+      if (repo.mode === "supabase") {
+        const adminClient = createSupabaseAdminClient();
+        if (adminClient) {
+          try {
+            const { count } = await adminClient
+              .from("fee_entries")
+              .select("id", { count: "exact", head: true })
+              .eq("fee_date", created.feeDate)
+              .eq("bdc_last4", bdcTrimmed)
+              .eq("is_voided", false)
+              .neq("id", created.id);
+            otherBdcCount = count ?? 0;
+          } catch {
+            // Non-blocking warning check
+          }
+        }
+      } else {
+        const db = loadSandboxDb();
+        otherBdcCount = db.feeEntries.filter(
+          (e) =>
+            !e.isVoided &&
+            e.id !== created.id &&
+            e.feeDate === created.feeDate &&
+            (e.bdcLast4 ?? "").trim() === bdcTrimmed
+        ).length;
+      }
+
+      if (otherBdcCount > 0) {
+        warnings.push(
+          `Cảnh báo: Số BDC ${bdcTrimmed} đã xuất hiện ở ${otherBdcCount} lượt ký khác trong ngày ${formatDateVi(created.feeDate)}. Vui lòng kiểm tra lại để tránh nhập trùng!`
+        );
+      }
+    }
+
+    return NextResponse.json(
+      warnings.length > 0 ? { data: created, warnings } : { data: created },
+      { status: 201 }
     );
-    return NextResponse.json({ data: created }, { status: 201 });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Không thể ghi nhận ký fee";
     const isForbidden =

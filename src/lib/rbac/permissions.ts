@@ -210,10 +210,8 @@ export const ROLE_PERMISSIONS: Record<RoleCode, RolePermissionMap> = {
     "ops_records:read": "all",
     "ops_records:write": "all",
     "ops_records:void": "all",
-    "fee_records:read": "all",
+    "fee_records:read": "self",
     "fee_records:sign_self": "self",
-    "fee_records:sign_any": "all",
-    "fee_records:void": "all",
     "assessment_total_score:read": "all",
     "frameworks:read": "all",
     "assessments:read": "all",
@@ -657,15 +655,31 @@ export function canVoidFeeRecord(
     if (user.roles.includes("caddy_supervisor")) {
       if (isInUserTeamScope(user, employee)) return true;
     }
-    if (user.roles.includes("caddy_assistant")) {
-      if (record.recordedBy === user.id) return true;
-    }
   }
   return canSelfVoidOwnFeeRecord(user, record, nowMs);
 }
 
 export function canManageFeePeriods(user: SessionUser | null): boolean {
   return hasPermission(user, "fee_periods:manage");
+}
+
+/**
+ * Tab Xếp hạng số fee trong kỳ:
+ * Hiện tại chỉ hiển thị cho cấp quản lý từ Tổ trưởng trở lên
+ * (Tổ trưởng, Caddie Master, GOM, System Admin).
+ * Sau khi họp nếu quyết định công khai toàn bộ phận, chỉ cần mở rộng tại đây.
+ */
+export function canViewFeeLeaderboard(
+  user: Pick<SessionUser, "roles"> | null
+): boolean {
+  if (!user) return false;
+  return user.roles.some(
+    (r) =>
+      r === "caddy_supervisor" ||
+      r === "caddy_master" ||
+      r === "gom" ||
+      r === "system_admin"
+  );
 }
 
 export function canManageAnnouncements(user: SessionUser | null): boolean {

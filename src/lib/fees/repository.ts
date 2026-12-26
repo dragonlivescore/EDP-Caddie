@@ -78,6 +78,42 @@ function teamSortRank(teamCode: string | null): number {
   return 200;
 }
 
+function isAssistantTeam(team: Team | null | undefined): boolean {
+  if (!team) return false;
+  return (
+    team.teamType === "assistant_squad" ||
+    team.code.toUpperCase() === "ASSISTANT_TEAM"
+  );
+}
+
+function getAssistantUserIdSet(db: SandboxDatabase): Set<string> {
+  const ids = new Set<string>(db.assistantUserIds ?? []);
+  for (const u of db.users) {
+    if (u.isActive !== false && u.roles.includes("caddy_assistant")) {
+      ids.add(u.id);
+    }
+  }
+  return ids;
+}
+
+function doesEmployeeMatchTeamFilter(
+  emp: Employee,
+  filterTeamId: string | undefined,
+  teamMap: Map<string, Team>,
+  posMap: Map<string, { code: string }>,
+  assistantUserIds: Set<string>
+): boolean {
+  if (!filterTeamId) return true;
+  if (emp.teamId === filterTeamId) return true;
+  const selectedTeam = teamMap.get(filterTeamId);
+  if (isAssistantTeam(selectedTeam)) {
+    const pos = posMap.get(emp.positionId);
+    if (pos?.code === "CADDIE_ASSISTANT") return true;
+    if (emp.userId && assistantUserIds.has(emp.userId)) return true;
+  }
+  return false;
+}
+
 function positionContractSortRank(
   positionCode: string,
   contractType: string
@@ -174,6 +210,10 @@ export function getFeePeriodOverviewForUser(
   const posMap = new Map(db.positions.map((p) => [p.id, p]));
   const piiMap = new Map(db.privateDetails.map((d) => [d.employeeId, d]));
   const empMap = new Map(db.employees.map((e) => [e.id, e]));
+  const assistantUserIds = getAssistantUserIdSet(db);
+  const filteringAssistantTeam = Boolean(
+    filters?.teamId && isAssistantTeam(teamMap.get(filters.teamId))
+  );
 
   // All entries in this period visible to actor
   const visiblePeriodEntries = db.feeEntries.filter((entry) => {
@@ -183,7 +223,17 @@ export function getFeePeriodOverviewForUser(
     const emp = empMap.get(entry.employeeId);
     if (!emp) return false;
     if (!canReadFeesForEmployee(actor, emp)) return false;
-    if (filters?.teamId && emp.teamId !== filters.teamId) return false;
+    if (
+      !doesEmployeeMatchTeamFilter(
+        emp,
+        filters?.teamId,
+        teamMap,
+        posMap,
+        assistantUserIds
+      )
+    ) {
+      return false;
+    }
     if (filters?.employeeId && emp.id !== filters.employeeId) return false;
     return true;
   });
@@ -290,11 +340,27 @@ export function getFeePeriodOverviewForUser(
   // Include all active visible CD employees (even if 0 fee so Excel sheet & roster are complete)
   for (const emp of db.employees) {
     if (!canReadFeesForEmployee(actor, emp)) continue;
-    if (filters?.teamId && emp.teamId !== filters.teamId) continue;
+    if (
+      !doesEmployeeMatchTeamFilter(
+        emp,
+        filters?.teamId,
+        teamMap,
+        posMap,
+        assistantUserIds
+      )
+    ) {
+      continue;
+    }
     if (filters?.employeeId && emp.id !== filters.employeeId) continue;
     const hasCd = Boolean(emp.cdCode && emp.cdCode.trim().length > 0);
     const isActive = emp.employmentStatus !== "resigned";
-    if ((hasCd && isActive) || employeesWithEntries.has(emp.id)) {
+    const isRequestedSelf = Boolean(filters?.employeeId && emp.id === filters.employeeId);
+    if (
+      (hasCd && isActive) ||
+      (filteringAssistantTeam && isActive) ||
+      (isRequestedSelf && isActive) ||
+      employeesWithEntries.has(emp.id)
+    ) {
       ensureSummary(emp);
     }
   }
@@ -393,7 +459,9 @@ export function getFeePageBootstrapForUser(
 
   const teams =
     actor.primaryRole === "caddy_supervisor" && actor.scopedTeamIds.length > 0
-      ? db.teams.filter((t) => actor.scopedTeamIds.includes(t.id))
+      ? db.teams.filter(
+          (t) => actor.scopedTeamIds.includes(t.id) || isAssistantTeam(t)
+        )
       : [...db.teams];
 
   return {
@@ -568,7 +636,7 @@ export function signFeeForUser(
       bdcLast4: entry.bdcLast4 ?? null,
       cartNumber: entry.cartNumber ?? null,
     },
-    reason: isSelf ? "Caddie tự ký fee" : "Quản lý / Hỗ trợ ký fee",
+    reason: isSelf ? "Caddie tự ký fee" : "Quản lý ký hộ fee",
   });
 
   return toFeeEntryView(db, actor, entry, false);
@@ -606,7 +674,7 @@ export function voidFeeEntryForUser(
       );
     }
     throw new Error(
-      `FORBIDDEN: Bạn không có quyền hủy lượt ký fee này (CD chỉ tự hủy lượt do chính mình ký trong vòng ${SELF_VOID_WINDOW_MINUTES} phút; Tổ trưởng hủy trong tổ; Hỗ trợ hủy lượt mình ký; CD Master / GOM hủy toàn bộ).`
+      `FORBIDDEN: Bạn không có quyền hủy lượt ký fee này (CD chỉ tự hủy lượt do chính mình ký trong vòng ${SELF_VOID_WINDOW_MINUTES} phút; Tổ trưởng hủy trong tổ; CD Master / GOM hủy toàn bộ).`
     );
   }
 
@@ -621,7 +689,7 @@ export function voidFeeEntryForUser(
     Boolean(actor.employeeId && actor.employeeId === entry.employeeId) &&
     entry.recordedBy === actor.id &&
     !actor.roles.some((r) =>
-      ["gom", "caddy_master", "system_admin", "caddy_supervisor", "caddy_assistant"].includes(r)
+      ["gom", "caddy_master", "system_admin", "caddy_supervisor"].includes(r)
     );
 
   const now = new Date().toISOString();
@@ -809,6 +877,7 @@ export function getDailyGuestReportForUser(
   const teamMap = new Map(db.teams.map((t) => [t.id, t]));
   const posMap = new Map(db.positions.map((p) => [p.id, p]));
   const empMap = new Map(db.employees.map((e) => [e.id, e]));
+  const assistantUserIds = getAssistantUserIdSet(db);
 
   const visibleEntries = db.feeEntries
     .filter((entry) => {
@@ -817,7 +886,17 @@ export function getDailyGuestReportForUser(
       const emp = empMap.get(entry.employeeId);
       if (!emp) return false;
       if (!canReadFeesForEmployee(actor, emp)) return false;
-      if (filters.teamId && emp.teamId !== filters.teamId) return false;
+      if (
+        !doesEmployeeMatchTeamFilter(
+          emp,
+          filters.teamId,
+          teamMap,
+          posMap,
+          assistantUserIds
+        )
+      ) {
+        return false;
+      }
       return true;
     })
     .sort((a, b) => {
@@ -833,7 +912,17 @@ export function getDailyGuestReportForUser(
 
   for (const emp of db.employees) {
     if (!canReadFeesForEmployee(actor, emp)) continue;
-    if (filters.teamId && emp.teamId !== filters.teamId) continue;
+    if (
+      !doesEmployeeMatchTeamFilter(
+        emp,
+        filters.teamId,
+        teamMap,
+        posMap,
+        assistantUserIds
+      )
+    ) {
+      continue;
+    }
     const hasCd = Boolean(emp.cdCode && emp.cdCode.trim().length > 0);
     const isActive = emp.employmentStatus !== "resigned";
     if ((hasCd && isActive) || employeesWithEntries.has(emp.id)) {

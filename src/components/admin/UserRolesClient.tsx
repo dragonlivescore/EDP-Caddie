@@ -39,7 +39,7 @@ import {
   ROLE_PERMISSIONS,
   getPrimaryRole,
 } from "@/lib/rbac/permissions";
-import { formatDateTimeVi, normalizeVietnamese } from "@/lib/utils";
+import { formatDateTimeVi, getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
 import type { RoleCode, Team } from "@/types/domain";
 
 type TabId = "list" | "excel" | "health" | "matrix";
@@ -151,35 +151,42 @@ export function UserRolesClient({
   }, [users, employeeMetaById]);
 
   const filteredUsers = useMemo(() => {
-    const q = normalizeVietnamese(search);
-    return users.filter((u) => {
+    const trimmed = search.trim();
+    const matched: Array<{ u: SafeUserAccount; rank: number; cd: string | null }> = [];
+    for (const u of users) {
       const emp = u.employeeId ? employeeMetaById[u.employeeId] : undefined;
-      if (roleFilter !== "all" && !u.roles.includes(roleFilter)) return false;
+      if (roleFilter !== "all" && !u.roles.includes(roleFilter)) continue;
       if (teamFilter !== "all") {
         const inScope = u.scopedTeamIds.includes(teamFilter);
         const inEmpTeam = emp?.teamId === teamFilter;
-        if (!inScope && !inEmpTeam) return false;
+        if (!inScope && !inEmpTeam) continue;
       }
-      if (statusFilter === "active" && !u.isActive) return false;
-      if (statusFilter === "locked" && u.isActive) return false;
-      if (statusFilter === "never_logged_in" && u.lastLoginAt) return false;
+      if (statusFilter === "active" && !u.isActive) continue;
+      if (statusFilter === "locked" && u.isActive) continue;
+      if (statusFilter === "never_logged_in" && u.lastLoginAt) continue;
       if (statusFilter === "must_change_password" && !u.mustChangePassword) {
-        return false;
+        continue;
       }
       if (
         statusFilter === "resigned_active" &&
         !(u.isActive && emp?.employmentStatus === "resigned")
       ) {
-        return false;
+        continue;
       }
-      if (q) {
-        const cd = u.employeeId ? employeeCdById[u.employeeId] || "" : "";
-        const msnv = emp?.employeeCode || "";
-        const hay = normalizeVietnamese(`${u.fullName} ${u.email} ${cd} ${msnv}`);
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+      const cd = u.employeeId ? employeeCdById[u.employeeId] || null : null;
+      const rank = trimmed
+        ? getCdNameSearchRank(
+            { cdCode: cd, fullName: u.fullName, extraText: u.email },
+            trimmed
+          )
+        : 0;
+      if (rank === null) continue;
+      matched.push({ u, rank, cd });
+    }
+    if (trimmed) {
+      matched.sort((a, b) => a.rank - b.rank || sortCdCodeAsc(a.cd, b.cd));
+    }
+    return matched.map(({ u }) => u);
   }, [users, search, roleFilter, teamFilter, statusFilter, employeeCdById, employeeMetaById]);
 
   const currentFilterQuery = useMemo(() => {
@@ -789,7 +796,7 @@ export function UserRolesClient({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Tìm tên, email, MSNV, CD..."
+                    placeholder="Tìm theo Số CD, họ tên hoặc email..."
                     className="pl-8 pr-3 py-1.5 rounded-lg border border-[#d6ddd5] bg-white w-full sm:w-52 text-base sm:text-xs focus:outline-none focus:border-[#0f4c3a]"
                   />
                 </div>
