@@ -28,10 +28,12 @@ export function LoginClient({
   demoAccounts,
   isSupabaseLive,
   nextPath,
+  logoutReason,
 }: {
   demoAccounts: DemoAccount[];
   isSupabaseLive: boolean;
   nextPath?: string;
+  logoutReason?: "expired" | "locked";
 }) {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
@@ -122,6 +124,28 @@ export function LoginClient({
                   </p>
                 </div>
               </div>
+
+              {logoutReason && !error && (
+                <div
+                  role="status"
+                  className={
+                    logoutReason === "locked"
+                      ? "mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2"
+                      : "mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2"
+                  }
+                >
+                  <ShieldAlert
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      logoutReason === "locked" ? "text-red-700" : "text-amber-700"
+                    }`}
+                  />
+                  <span>
+                    {logoutReason === "locked"
+                      ? "Tài khoản đã bị khóa hoặc không còn hoạt động. Vui lòng liên hệ System Admin hoặc Caddie Master."
+                      : "Phiên đăng nhập trước đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại để tiếp tục."}
+                  </span>
+                </div>
+              )}
 
               {error && (
                 <div

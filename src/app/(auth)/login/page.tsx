@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string; reason?: string }>;
 }) {
   const session = await getSessionUser();
   if (session) {
@@ -25,6 +25,11 @@ export default async function LoginPage({
       demoAccounts={demoAccounts}
       isSupabaseLive={isSupabaseLive}
       nextPath={params.next}
+      logoutReason={
+        params.reason === "expired" || params.reason === "locked"
+          ? params.reason
+          : undefined
+      }
     />
   );
 }

@@ -5,6 +5,7 @@ import { ROLE_META } from "@/lib/rbac/permissions";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { ChangePasswordPageClient } from "@/components/auth/ChangePasswordPageClient";
+import { SessionKeepAlive } from "@/components/auth/SessionKeepAlive";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export default async function ChangePasswordPage({
 
   return (
     <div className="min-h-screen bg-[#f7f8f5] flex flex-col">
+      <SessionKeepAlive />
       <header className="bg-white border-b border-[#e3e8e2] sticky top-0 z-20">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">

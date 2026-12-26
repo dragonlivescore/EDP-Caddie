@@ -27,6 +27,7 @@ import { LogoutButton } from "@/components/layout/LogoutButton";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { GlobalCommandSearch } from "@/components/layout/GlobalCommandSearch";
 import { ChangePasswordModal } from "@/components/auth/ChangePasswordModal";
+import { SessionKeepAlive } from "@/components/auth/SessionKeepAlive";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { cn } from "@/lib/utils";
@@ -443,6 +444,7 @@ export function AdminNavShell({
         open={passwordModalOpen}
         onClose={() => setPasswordModalOpen(false)}
       />
+      <SessionKeepAlive />
     </div>
   );
 }

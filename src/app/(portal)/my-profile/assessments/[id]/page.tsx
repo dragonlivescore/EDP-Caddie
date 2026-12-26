@@ -4,6 +4,7 @@ import { requireActivePasswordSession } from "@/lib/auth/session";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { LogoutButton } from "@/components/layout/LogoutButton";
+import { SessionKeepAlive } from "@/components/auth/SessionKeepAlive";
 import { AssessmentEvaluateClient } from "@/components/admin/AssessmentEvaluateClient";
 import { MonthlyEvaluateClient } from "@/components/admin/assessments/MonthlyEvaluateClient";
 
@@ -36,6 +37,7 @@ export default async function MyProfileAssessmentPage({
 
   return (
     <div className="min-h-screen bg-[#f7f8f5]">
+      <SessionKeepAlive />
       <header className="bg-white border-b border-[#e3e8e2] sticky top-0 z-20">
         <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
@@ -33,7 +34,7 @@ export function signSessionToken(userId: string): string {
   return `${payload}.${sig}`;
 }
 
-const MAX_SANDBOX_SESSION_AGE_MS = 1000 * 60 * 60 * 24 * 7;
+export const MAX_SANDBOX_SESSION_AGE_MS = 1000 * 60 * 60 * 24 * 7;
 
 export function verifySessionToken(token: string): string | null {
   const parts = token.split(".");
@@ -65,7 +66,7 @@ export function verifySessionToken(token: string): string | null {
   }
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   if (isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return null;
@@ -152,7 +153,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     mustChangePassword: Boolean(account.mustChangePassword),
     mode: "sandbox",
   };
-}
+});
 
 export async function requireSession(): Promise<SessionUser> {
   const session = await getSessionUser();

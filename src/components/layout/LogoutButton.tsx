@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { clearTransientUserCachesOnLogout } from "@/lib/offline/ops-queue";
+import { AUTH_SESSION_CHANNEL_NAME } from "@/lib/auth/jwt-expiry";
 
 export function LogoutButton({
   compact = false,
@@ -20,6 +21,15 @@ export function LogoutButton({
     try {
       clearTransientUserCachesOnLogout();
       await fetch("/api/auth/logout", { method: "POST" });
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const ch = new BroadcastChannel(AUTH_SESSION_CHANNEL_NAME);
+          ch.postMessage({ type: "logout" });
+          ch.close();
+        } catch {
+          // Ignore BroadcastChannel errors
+        }
+      }
       router.push("/login");
       router.refresh();
     } finally {

@@ -1,5 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import {
+  API_MIDDLEWARE_REFRESH_WINDOW_MS,
+  getSupabaseTokenExpiryInfo,
+  isSupabaseAuthTokenCookieName,
+} from "@/lib/auth/jwt-expiry";
 import { SANDBOX_SESSION_COOKIE } from "@/lib/auth/constants";
 import { isProductionRuntime } from "@/lib/auth/runtime-guard";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
@@ -108,9 +113,26 @@ export async function middleware(request: NextRequest) {
     );
   }
 
-  // Mọi API route đều tự gọi requireActiveApiSession() — bỏ qua gọi auth.getUser() lặp lại ở middleware
-  if (pathname.startsWith("/api/")) {
+  // Bỏ qua auth endpoints để tránh can thiệp login/logout/refresh/change-password
+  if (pathname.startsWith("/api/auth/")) {
     return applySecurityHeaders(NextResponse.next());
+  }
+
+  const isApiRoute = pathname.startsWith("/api/");
+
+  // Mọi API route đều tự gọi requireActiveApiSession() — chỉ refresh token ở middleware
+  // khi Access Token sắp/đã hết hạn (kiểm tra exp cục bộ, 0 subrequest khi token còn hạn).
+  if (isApiRoute) {
+    if (!isSupabaseConfigured()) {
+      return applySecurityHeaders(NextResponse.next());
+    }
+    const expiryInfo = getSupabaseTokenExpiryInfo(
+      request.cookies.getAll(),
+      API_MIDDLEWARE_REFRESH_WINDOW_MS
+    );
+    if (!expiryInfo.hasAuthCookie || !expiryInfo.shouldRefresh) {
+      return applySecurityHeaders(NextResponse.next());
+    }
   }
 
   const isProtected =
@@ -144,7 +166,7 @@ export async function middleware(request: NextRequest) {
 
   const hasSupabaseCookie = request.cookies
     .getAll()
-    .some((c) => c.name.startsWith("sb-"));
+    .some((c) => isSupabaseAuthTokenCookieName(c.name));
 
   if (!hasSupabaseCookie) {
     if (isProtected) {

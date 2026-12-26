@@ -17,11 +17,14 @@ const inFlightOpsFlush = new Map<
   Promise<{ synced: number; failed: number; remaining: number; authRequired?: boolean }>
 >();
 
+import { AUTH_SESSION_STORAGE_KEY } from "@/lib/auth/jwt-expiry";
+
 export function clearTransientUserCachesOnLogout(): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(RECENT_SEARCHES_KEY);
     window.localStorage.removeItem(CACHED_OPS_CADDIES_KEY);
+    window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
