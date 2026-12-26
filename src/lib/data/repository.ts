@@ -83,6 +83,11 @@ import { isFeeAuditAction, type AuditLogCategory } from "@/lib/audit/categories"
 import { appendSystemAlertNotification } from "@/lib/notifications/system-alerts";
 import { getTodayIsoVietnam } from "@/lib/fees/period";
 import { getContractExpiryStatus } from "@/lib/hr/ops-insights";
+import type {
+  PenaltyListFilterParams,
+  PenaltyListResult,
+  PenaltyStatusCounts,
+} from "./repository-types";
 import {
   DEFAULT_ALERT_THRESHOLDS,
   DEMO_PASSWORD,
@@ -1397,12 +1402,12 @@ export function recordPenaltyForUser(
 
   const penaltyMode: PenaltyMode = input.penaltyMode === "custom" ? "custom" : "days";
   const customHandling = input.customHandling?.trim() || null;
-  const rawDays = input.penaltyDays ?? 0;
+  const rawDays = Number(input.penaltyDays ?? 0);
 
   if (penaltyMode === "custom" && (!customHandling || customHandling.length < 3)) {
     throw new Error("Vui lòng nhập hình thức xử lý phạt thủ công (tối thiểu 3 ký tự).");
   }
-  if (Number.isNaN(rawDays) || rawDays < 0 || rawDays > 365) {
+  if (!Number.isFinite(rawDays) || rawDays < 0 || rawDays > 365) {
     throw new Error("Số ngày bị phạt không hợp lệ (từ 0 đến 365 ngày).");
   }
 
@@ -1420,7 +1425,7 @@ export function recordPenaltyForUser(
     supplements: [],
     notes: input.notes?.trim() || null,
     recordedBy: user.id,
-    recordedByName: user.fullName,
+    recordedByName: (user.fullName || user.email || "Hệ thống").trim().slice(0, 150),
     recordedByRole: user.primaryRole,
     isVoided: false,
     voidReason: null,
@@ -1515,6 +1520,105 @@ export function updatePenaltyStatusForUser(
   });
 
   return toPenaltyView(db, user, record);
+}
+
+export function listPenaltiesForUser(
+  user: SessionUser,
+  filters: PenaltyListFilterParams = {}
+): PenaltyListResult {
+  const db = loadDb();
+
+  let fromDate: string | null = null;
+  let toDate: string | null = null;
+
+  if (filters.fromDate && filters.toDate) {
+    fromDate =
+      filters.fromDate <= filters.toDate ? filters.fromDate : filters.toDate;
+    toDate =
+      filters.fromDate <= filters.toDate ? filters.toDate : filters.fromDate;
+  } else if (filters.month && /^\d{4}-\d{2}$/.test(filters.month)) {
+    const range = getMonthDateRange(filters.month);
+    fromDate = range.fromDate;
+    toDate = range.toDate;
+  } else {
+    fromDate = filters.fromDate || null;
+    toDate = filters.toDate || null;
+  }
+
+  const empById = new Map(db.employees.map((e) => [e.id, e]));
+  const rawSearch = filters.search?.trim() || "";
+  const normSearch = rawSearch ? normalizeVietnamese(rawSearch) : "";
+  const normCd = rawSearch ? normalizeCdCode(rawSearch) : null;
+  const statusFilter = filters.status && filters.status !== "all" ? filters.status : "all";
+
+  const scopedBeforeStatus: PenaltyRecordView[] = [];
+  for (const p of db.penaltyRecords) {
+    if (!filters.includeVoided && p.isVoided) continue;
+    const emp = empById.get(p.employeeId);
+    if (!emp || !canReadOpsForEmployee(user, emp)) continue;
+    if (filters.employeeId && p.employeeId !== filters.employeeId) continue;
+    if (
+      filters.teamId &&
+      filters.teamId !== "all" &&
+      emp.teamId !== filters.teamId
+    ) {
+      continue;
+    }
+    if (fromDate && p.incidentDate < fromDate) continue;
+    if (toDate && p.incidentDate > toDate) continue;
+
+    if (normSearch) {
+      const cdMatch = Boolean(
+        normCd && (emp.cdCode === normCd || p.cdCodeSnapshot === normCd)
+      );
+      const hay = `${emp.cdCode || ""} ${p.cdCodeSnapshot || ""} ${emp.employeeCode} ${emp.fullNameNormalized} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")} ${normalizeVietnamese(p.notes || "")}`.toLowerCase();
+      if (!cdMatch && !hay.includes(normSearch)) continue;
+    }
+
+    scopedBeforeStatus.push(toPenaltyView(db, user, p));
+  }
+
+  const statusCounts: PenaltyStatusCounts = {
+    all: 0,
+    pending: 0,
+    resolved: 0,
+    report_submitted: 0,
+    report_missing: 0,
+  };
+  for (const item of scopedBeforeStatus) {
+    if (item.isVoided) continue;
+    const st = normalizePenaltyStatus(item.violationStatus);
+    statusCounts.all += 1;
+    statusCounts[st] += 1;
+  }
+
+  const items = scopedBeforeStatus
+    .filter((item) => {
+      if (statusFilter === "all") return true;
+      if (item.isVoided) return false;
+      return normalizePenaltyStatus(item.violationStatus) === statusFilter;
+    })
+    .sort(
+      (a, b) =>
+        b.incidentDate.localeCompare(a.incidentDate) ||
+        b.createdAt.localeCompare(a.createdAt)
+    );
+
+  const totalPenaltyDays = Number(
+    items
+      .filter((item) => !item.isVoided)
+      .reduce((sum, item) => sum + item.effectivePenaltyDays, 0)
+      .toFixed(1)
+  );
+
+  return {
+    items,
+    total: items.length,
+    totalPenaltyDays,
+    statusCounts,
+    fromDate,
+    toDate,
+  };
 }
 
 export function addPenaltySupplementForUser(

@@ -1,6 +1,13 @@
 "use client";
 
-import { ArrowLeftRight, CalendarOff, Gavel, Repeat2, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  CalendarOff,
+  Gavel,
+  Repeat2,
+  ShieldAlert,
+  X,
+} from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { PENALTY_STATUS_OPTIONS } from "@/lib/ops/penalty-status";
 import { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/ops/violation-presets";
@@ -46,6 +53,7 @@ export function OpsModals({
   selectedPartner,
   partnerMatches,
   submitting,
+  quickError,
   onSubmitQuick,
   suppTarget,
   onCloseSupp,
@@ -57,11 +65,13 @@ export function OpsModals({
   setSuppCustom,
   suppReason,
   setSuppReason,
+  suppError,
   onSubmitSupp,
   voidTarget,
   onCloseVoid,
   voidReason,
   setVoidReason,
+  voidError,
   onSubmitVoid,
 }: {
   quickOpen: boolean;
@@ -96,6 +106,7 @@ export function OpsModals({
   selectedPartner: EmployeeViewModel | null;
   partnerMatches: EmployeeViewModel[];
   submitting: boolean;
+  quickError: string | null;
   onSubmitQuick: (e: React.FormEvent) => void;
   suppTarget: PenaltyRecordView | null;
   onCloseSupp: () => void;
@@ -107,11 +118,13 @@ export function OpsModals({
   setSuppCustom: (v: string) => void;
   suppReason: string;
   setSuppReason: (v: string) => void;
+  suppError: string | null;
   onSubmitSupp: (e: React.FormEvent) => void;
   voidTarget: VoidTargetState | null;
   onCloseVoid: () => void;
   voidReason: string;
   setVoidReason: (v: string) => void;
+  voidError: string | null;
   onSubmitVoid: (e: React.FormEvent) => void;
 }) {
   return (
@@ -335,7 +348,8 @@ export function OpsModals({
                     {penaltyMode === "days" ? (
                       <input
                         type="number"
-                        step="0.5"
+                        inputMode="decimal"
+                        step="0.1"
                         min="0"
                         max="365"
                         required
@@ -346,6 +360,7 @@ export function OpsModals({
                     ) : (
                       <input
                         required
+                        minLength={3}
                         value={customHandling}
                         onChange={(e) => setCustomHandling(e.target.value)}
                         placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP, trực vệ sinh, kiểm điểm...)..."
@@ -377,10 +392,11 @@ export function OpsModals({
                     </div>
                     <textarea
                       required
+                      minLength={3}
                       rows={3}
                       value={violationContent}
                       onChange={(e) => setViolationContent(e.target.value)}
-                      placeholder="Ghi rõ nội dung lỗi vi phạm..."
+                      placeholder="Ghi rõ nội dung lỗi vi phạm (tối thiểu 3 ký tự)..."
                       className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-[#d6ddd5]"
                     />
                   </div>
@@ -560,6 +576,16 @@ export function OpsModals({
                 />
               </div>
 
+              {quickError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2"
+                >
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="font-medium">{quickError}</span>
+                </div>
+              )}
+
               <div className="pt-2 flex items-center gap-2">
                 <button
                   type="button"
@@ -687,6 +713,15 @@ export function OpsModals({
                 className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] text-sm"
               />
             </div>
+            {suppError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2"
+              >
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="font-medium">{suppError}</span>
+              </div>
+            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -737,6 +772,15 @@ export function OpsModals({
                 autoFocus
               />
             </div>
+            {voidError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2"
+              >
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="font-medium">{voidError}</span>
+              </div>
+            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
+import { hasPermission } from "@/lib/rbac/permissions";
 
 const UpdateStatusSchema = z.object({
   violationStatus: z.enum([
@@ -19,6 +20,13 @@ export async function PATCH(
   const auth = await requireActiveApiSession();
   if (!auth.session) return auth.errorResponse;
   const session = auth.session;
+
+  if (!hasPermission(session, "ops_records:write")) {
+    return NextResponse.json(
+      { error: "Bạn không có quyền cập nhật trạng thái biên bản phạt." },
+      { status: 403 }
+    );
+  }
 
   try {
     const { id } = await context.params;
@@ -46,7 +54,12 @@ export async function PATCH(
       err instanceof Error
         ? err.message
         : "Không thể cập nhật trạng thái lỗi vi phạm";
-    const status = msg.includes("không có quyền") ? 403 : 400;
+    const status =
+      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền")
+        ? 403
+        : msg.includes("Không tìm thấy")
+          ? 404
+          : 400;
     return NextResponse.json({ error: msg }, { status });
   }
 }

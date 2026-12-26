@@ -3,6 +3,8 @@ import type {
   EmployeeDetailResult,
   EmployeeFilterParams,
   OpsStatsFilterParams,
+  PenaltyListFilterParams,
+  PenaltyListResult,
   UpsertEmployeeInput,
   ValidatedExcelEmployeeRow,
 } from "./repository-types";
@@ -106,6 +108,11 @@ export interface DataRepository {
     penaltyId: string,
     violationStatus: PenaltyStatus
   ): Promise<PenaltyRecordView>;
+
+  listPenaltiesForUser(
+    user: SessionUser,
+    filters?: PenaltyListFilterParams
+  ): Promise<PenaltyListResult>;
 
   addPenaltySupplementForUser(
     user: SessionUser,

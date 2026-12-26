@@ -89,6 +89,9 @@ export function EmployeeOpsPanel({
   const [violationStatus, setViolationStatus] = useState<PenaltyStatus>("pending");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [updatingStatusIds, setUpdatingStatusIds] = useState<
+    Record<string, boolean>
+  >({});
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Supplement modal on existing penalty
@@ -125,12 +128,20 @@ export function EmployeeOpsPanel({
           qs.set("toDate", opts.t);
         }
         const res = await fetch(`/api/ops/stats?${qs.toString()}`);
-        const json = (await res.json()) as { data?: OpsStatisticsResult };
-        if (res.ok && json.data) {
+        const text = await res.text();
+        let json: { data?: OpsStatisticsResult } | null = null;
+        try {
+          json = text ? (JSON.parse(text) as { data?: OpsStatisticsResult }) : null;
+        } catch {
+          json = null;
+        }
+        if (res.ok && json?.data) {
           setStats(json.data);
           setFromDate(json.data.fromDate);
           setToDate(json.data.toDate);
         }
+      } catch {
+        // Keep current stats on transient network failure
       } finally {
         setLoading(false);
       }
@@ -150,8 +161,46 @@ export function EmployeeOpsPanel({
   async function submitQuick(e: React.FormEvent) {
     e.preventDefault();
     if (quickForm === "none") return;
-    setSaving(true);
     setMsg(null);
+
+    const trimmedViolation = violation.trim();
+    const trimmedCustom = customHandling.trim();
+    const normalizedDays = days.trim().replace(",", ".");
+    const parsedDays =
+      penaltyMode === "custom"
+        ? Number(normalizedDays || 0)
+        : Number(normalizedDays);
+
+    if (quickForm === "penalty") {
+      if (trimmedViolation.length < 3) {
+        setMsg({
+          type: "err",
+          text: "Vui lòng nhập nội dung lỗi vi phạm (tối thiểu 3 ký tự).",
+        });
+        return;
+      }
+      if (penaltyMode === "custom" && trimmedCustom.length < 3) {
+        setMsg({
+          type: "err",
+          text: "Vui lòng nhập hình thức xử lý phạt thủ công (tối thiểu 3 ký tự).",
+        });
+        return;
+      }
+      if (
+        (penaltyMode === "days" && normalizedDays === "") ||
+        !Number.isFinite(parsedDays) ||
+        parsedDays < 0 ||
+        parsedDays > 365
+      ) {
+        setMsg({
+          type: "err",
+          text: "Số ngày bị phạt không hợp lệ (từ 0 đến 365 ngày).",
+        });
+        return;
+      }
+    }
+
+    setSaving(true);
     try {
       const endpoint =
         quickForm === "penalty" ? "/api/ops/penalties" : "/api/ops/attendance";
@@ -160,19 +209,19 @@ export function EmployeeOpsPanel({
           ? {
               employeeId,
               incidentDate: dateVal,
-              violationContent: violation,
+              violationContent: trimmedViolation,
               penaltyMode,
-              penaltyDays: penaltyMode === "custom" ? Number(days || 0) : Number(days),
-              customHandling: penaltyMode === "custom" ? customHandling : null,
+              penaltyDays: parsedDays,
+              customHandling: penaltyMode === "custom" ? trimmedCustom : null,
               violationStatus,
-              notes: note || null,
+              notes: note.trim() || null,
             }
           : {
               employeeId,
               markType:
                 quickForm === "caddie_change" ? caddieChangeCase : quickForm,
               markDate: dateVal,
-              note: note || null,
+              note: note.trim() || null,
             };
 
       const res = await fetch(endpoint, {
@@ -180,9 +229,18 @@ export function EmployeeOpsPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = (await res.json()) as { error?: string };
+      const text = await res.text();
+      let json: { error?: string } | null = null;
+      try {
+        json = text ? (JSON.parse(text) as { error?: string }) : null;
+      } catch {
+        json = null;
+      }
       if (!res.ok) {
-        setMsg({ type: "err", text: json.error || "Lưu thất bại" });
+        setMsg({
+          type: "err",
+          text: json?.error || `Lưu thất bại (mã lỗi ${res.status})`,
+        });
         return;
       }
       setMsg({
@@ -190,8 +248,8 @@ export function EmployeeOpsPanel({
         text:
           quickForm === "penalty"
             ? penaltyMode === "custom"
-              ? `Đã ghi nhận phạt (${customHandling}) cho CD ${cdCode ?? ""}.`
-              : `Đã ghi nhận phạt (${days} ngày) cho CD ${cdCode ?? ""}.`
+              ? `Đã ghi nhận phạt (${trimmedCustom}) cho CD ${cdCode ?? ""}.`
+              : `Đã ghi nhận phạt (${parsedDays} ngày) cho CD ${cdCode ?? ""}.`
             : quickForm === "caddie_change"
               ? `Đã ghi nhận ${caddieChangeCase === "caddie_change_guest" ? "Bị khách đổi CD" : "Xin đổi CD"} ngày ${formatDateVi(dateVal)}.`
               : `Đã đánh dấu ${quickForm === "leave" ? "Xin nghỉ" : "Xin đổi ca"} ngày ${formatDateVi(dateVal)}.`,
@@ -202,31 +260,63 @@ export function EmployeeOpsPanel({
       setViolationStatus("pending");
       setNote("");
       void loadRange({ m: mode, mk: month, f: fromDate, t: toDate });
+    } catch {
+      setMsg({ type: "err", text: "Không thể kết nối máy chủ để lưu ghi nhận." });
     } finally {
       setSaving(false);
     }
   }
 
   async function handleUpdateStatus(penaltyId: string, nextStatus: PenaltyStatus) {
+    if (updatingStatusIds[penaltyId]) return;
     setMsg(null);
+    setUpdatingStatusIds((prev) => ({ ...prev, [penaltyId]: true }));
     try {
       const res = await fetch(`/api/ops/penalties/${penaltyId}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ violationStatus: nextStatus }),
       });
-      const json = (await res.json()) as { error?: string };
+      const text = await res.text();
+      let json: { data?: PenaltyRecordView; error?: string } | null = null;
+      try {
+        json = text
+          ? (JSON.parse(text) as { data?: PenaltyRecordView; error?: string })
+          : null;
+      } catch {
+        json = null;
+      }
       if (!res.ok) {
         setMsg({
           type: "err",
-          text: json.error || "Không thể cập nhật trạng thái lỗi vi phạm.",
+          text:
+            json?.error ||
+            `Không thể cập nhật trạng thái lỗi vi phạm (mã lỗi ${res.status}).`,
         });
         return;
       }
-      setMsg({ type: "ok", text: "Đã cập nhật trạng thái lỗi vi phạm." });
+      if (json?.data) {
+        const updated = json.data;
+        setStats((prev) => ({
+          ...prev,
+          penalties: prev.penalties.map((item) =>
+            item.id === penaltyId ? updated : item
+          ),
+        }));
+      }
+      setMsg({
+        type: "ok",
+        text: `Đã chuyển trạng thái lỗi vi phạm sang "${PENALTY_STATUS_META[nextStatus].label}".`,
+      });
       void loadRange({ m: mode, mk: month, f: fromDate, t: toDate });
     } catch {
       setMsg({ type: "err", text: "Không thể kết nối máy chủ." });
+    } finally {
+      setUpdatingStatusIds((prev) => {
+        const next = { ...prev };
+        delete next[penaltyId];
+        return next;
+      });
     }
   }
 
@@ -242,13 +332,24 @@ export function EmployeeOpsPanel({
         body: JSON.stringify({
           supplementMode: suppMode,
           additionalPenaltyDays: suppMode === "days" ? Number(suppDays) : Number(suppDays || 0),
-          customHandling: suppMode === "custom" ? suppCustom : null,
-          reason: suppReason,
+          customHandling: suppMode === "custom" ? suppCustom.trim() : null,
+          reason: suppReason.trim(),
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const text = await res.text();
+      let json: { error?: string } | null = null;
+      try {
+        json = text ? (JSON.parse(text) as { error?: string }) : null;
+      } catch {
+        json = null;
+      }
       if (!res.ok) {
-        setMsg({ type: "err", text: json.error || "Không thể bổ sung xử lý phạt" });
+        setMsg({
+          type: "err",
+          text:
+            json?.error ||
+            `Không thể bổ sung xử lý phạt (mã lỗi ${res.status})`,
+        });
         return;
       }
       setSuppTarget(null);
@@ -259,6 +360,8 @@ export function EmployeeOpsPanel({
         text: "Đã bổ sung xử lý phạt vào phiếu và lưu nhật ký Audit Log.",
       });
       void loadRange({ m: mode, mk: month, f: fromDate, t: toDate });
+    } catch {
+      setMsg({ type: "err", text: "Không thể kết nối máy chủ." });
     } finally {
       setSaving(false);
     }
@@ -519,7 +622,8 @@ export function EmployeeOpsPanel({
                   {penaltyMode === "days" ? (
                     <input
                       type="number"
-                      step="0.5"
+                      inputMode="decimal"
+                      step="0.1"
                       min="0"
                       max="365"
                       required
@@ -530,6 +634,7 @@ export function EmployeeOpsPanel({
                   ) : (
                     <input
                       required
+                      minLength={3}
                       value={customHandling}
                       onChange={(e) => setCustomHandling(e.target.value)}
                       placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP 1 tuần)..."
@@ -563,9 +668,10 @@ export function EmployeeOpsPanel({
                   </div>
                   <input
                     required
+                    minLength={3}
                     value={violation}
                     onChange={(e) => setViolation(e.target.value)}
-                    placeholder="Nhập nội dung lỗi vi phạm..."
+                    placeholder="Nhập nội dung lỗi vi phạm (tối thiểu 3 ký tự)..."
                     className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white"
                   />
                 </div>
@@ -773,6 +879,7 @@ export function EmployeeOpsPanel({
                         return canRecord && p.canSupplement ? (
                           <select
                             aria-label="Trạng thái lỗi vi phạm"
+                            disabled={Boolean(updatingStatusIds[p.id])}
                             value={statusKey}
                             onChange={(e) =>
                               void handleUpdateStatus(
@@ -780,7 +887,7 @@ export function EmployeeOpsPanel({
                                 e.target.value as PenaltyStatus
                               )
                             }
-                            className="px-2 py-0.5 rounded-lg border border-[#d6ddd5] bg-white text-[11px] font-semibold text-[#13221d] cursor-pointer"
+                            className="px-2 py-0.5 rounded-lg border border-[#d6ddd5] bg-white text-[11px] font-semibold text-[#13221d] cursor-pointer disabled:opacity-50"
                           >
                             {PENALTY_STATUS_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>

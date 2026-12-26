@@ -21,6 +21,7 @@ export function OpsKpiAndCharts({
   maxTrendValue,
   onTeamChange,
   onMonthChange,
+  onOpenPenaltiesTab,
 }: {
   stats: OpsStatisticsResult;
   loading: boolean;
@@ -30,6 +31,7 @@ export function OpsKpiAndCharts({
   maxTrendValue: number;
   onTeamChange: (teamId: string) => void;
   onMonthChange: (monthKey: string) => void;
+  onOpenPenaltiesTab?: () => void;
 }) {
   return (
     <>
@@ -40,7 +42,11 @@ export function OpsKpiAndCharts({
           loading && "opacity-60"
         )}
       >
-        <div className="bg-white rounded-2xl border border-red-200/80 p-4 shadow-xs">
+        <button
+          type="button"
+          onClick={onOpenPenaltiesTab}
+          className="text-left bg-white rounded-2xl border border-red-200/80 p-4 shadow-xs hover:border-red-400 hover:bg-red-50/20 transition cursor-pointer"
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-[#54665f]">Vi phạm / Phạt</p>
             <Gavel className="w-4 h-4 text-red-600" />
@@ -54,7 +60,7 @@ export function OpsKpiAndCharts({
           <p className="text-xs font-mono font-semibold text-red-800/85 mt-1">
             Tổng: {formatPenaltyDays(stats.totals.totalPenaltyDays)} phạt
           </p>
-        </div>
+        </button>
 
         <div className="bg-white rounded-2xl border border-amber-200/80 p-4 shadow-xs">
           <div className="flex items-center justify-between">

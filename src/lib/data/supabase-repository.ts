@@ -15,6 +15,7 @@ import {
   getRawEmployeesSnapshotForValidation,
   listAuditLogsForUser,
   listEmployeesForUser,
+  listPenaltiesForUser,
   listProfileChangeRequestsForUser,
   listPublicCaddies,
   listUsersForAdmin,
@@ -33,6 +34,8 @@ import type {
   EmployeeDetailResult,
   EmployeeFilterParams,
   OpsStatsFilterParams,
+  PenaltyListFilterParams,
+  PenaltyListResult,
   UpsertEmployeeInput,
   ValidatedExcelEmployeeRow,
 } from "./repository-types";
@@ -47,8 +50,10 @@ import {
   profileChangeRequestToRow,
   reportingLineToRow,
   rowToAttendanceMark,
+  rowToEmployee,
   rowToPenaltyRecord,
   rowToPenaltySupplement,
+  rowToTeam,
   type SqlRow,
 } from "./supabase-mappers";
 import { notificationToRow } from "@/lib/notifications/supabase-mappers";
@@ -170,6 +175,23 @@ export class SupabaseDataRepository implements DataRepository {
       );
     }
     return client;
+  }
+
+  private async fetchSingleByEq(
+    client: SupabaseLikeClient,
+    table: string,
+    column: string,
+    value: unknown
+  ): Promise<SqlRow | null> {
+    const { data, error } = await client
+      .from(table)
+      .select("*")
+      .eq(column, value)
+      .maybeSingle();
+    if (error) {
+      throw formatSupabaseError(`Lỗi đọc dữ liệu bảng ${table}`, error);
+    }
+    return (data as SqlRow | null) ?? null;
   }
 
   private async getPublicClient(): Promise<SupabaseLikeClient> {
@@ -471,42 +493,50 @@ export class SupabaseDataRepository implements DataRepository {
     }
   ): Promise<PenaltyRecordView> {
     const client = await this.getClient();
-    const clientReqId = input.clientRequestId?.trim() || null;
-    const [snapshot, existingPenaltyRes] = await Promise.all([
-      loadSnapshotFromSupabase(client, {
-        org: true,
-        employees: true,
-      }),
-      clientReqId
-        ? client
-            .from("penalty_records")
-            .select("*")
-            .eq("client_request_id", clientReqId)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
+    const clientRequestId = input.clientRequestId?.trim() || null;
+
+    const [empRow, existingPenRow] = await Promise.all([
+      this.fetchSingleByEq(client, "employees", "id", input.employeeId),
+      clientRequestId
+        ? this.fetchSingleByEq(
+            client,
+            "penalty_records",
+            "client_request_id",
+            clientRequestId
+          )
+        : Promise.resolve(null),
     ]);
-    if (existingPenaltyRes.error) {
-      throw formatSupabaseError(
-        "Lỗi kiểm tra trùng bản ghi phạt",
-        existingPenaltyRes.error
-      );
+
+    const snapshot = createEmptySandboxDatabase();
+    const teamIds = new Set<string>();
+    if (empRow) {
+      const emp = rowToEmployee(empRow);
+      snapshot.employees.push(emp);
+      if (emp.teamId) teamIds.add(emp.teamId);
     }
-    if (existingPenaltyRes.data) {
-      const existingRow = existingPenaltyRes.data as SqlRow;
-      const existingId = String(existingRow.id ?? "");
-      const supRows = existingId
-        ? await selectAllRows(client, "penalty_supplements", {
-            filters: [{ op: "eq", column: "penalty_id", value: existingId }],
-            orderBy: { column: "created_at", ascending: true },
-          })
-        : [];
-      const supMap = new Map(
-        existingId
-          ? [[existingId, supRows.map(rowToPenaltySupplement)]]
-          : []
-      );
-      snapshot.penaltyRecords.push(rowToPenaltyRecord(existingRow, supMap));
+
+    if (existingPenRow) {
+      const existingSupRows = await selectAllRows(client, "penalty_supplements", {
+        filters: [{ op: "eq", column: "penalty_id", value: existingPenRow.id }],
+        orderBy: { column: "created_at", ascending: true },
+      });
+      const supMap = new Map([
+        [String(existingPenRow.id), existingSupRows.map(rowToPenaltySupplement)],
+      ]);
+      snapshot.penaltyRecords.push(rowToPenaltyRecord(existingPenRow, supMap));
     }
+
+    if (teamIds.size > 0) {
+      const teamRows = await Promise.all(
+        Array.from(teamIds).map((tid) =>
+          this.fetchSingleByEq(client, "teams", "id", tid)
+        )
+      );
+      for (const t of teamRows) {
+        if (t) snapshot.teams.push(rowToTeam(t));
+      }
+    }
+
     const beforePenaltyIds = new Set(snapshot.penaltyRecords.map((p) => p.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
     const beforeNotifIds = new Set(snapshot.notifications.map((n) => n.id));
@@ -535,28 +565,29 @@ export class SupabaseDataRepository implements DataRepository {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
         if (
-          clientReqId &&
-          (msg.includes("23505") || msg.includes("uq_penalty_records_client_request_id"))
+          clientRequestId &&
+          (msg.includes("23505") ||
+            msg.includes("uq_penalty_records_client_request_id"))
         ) {
-          const { data: dupRow } = await client
-            .from("penalty_records")
-            .select("*")
-            .eq("client_request_id", clientReqId)
-            .maybeSingle();
-          if (dupRow) {
-            const existingRow = dupRow as SqlRow;
-            const existingId = String(existingRow.id ?? "");
-            const supRows = existingId
-              ? await selectAllRows(client, "penalty_supplements", {
-                  filters: [{ op: "eq", column: "penalty_id", value: existingId }],
-                  orderBy: { column: "created_at", ascending: true },
-                })
-              : [];
-            const supMap = new Map(
-              existingId ? [[existingId, supRows.map(rowToPenaltySupplement)]] : []
-            );
-            snapshot.penaltyRecords = [rowToPenaltyRecord(existingRow, supMap)];
-            return runWithDbSnapshot(snapshot, () =>
+          const dupRow = await this.fetchSingleByEq(
+            client,
+            "penalty_records",
+            "client_request_id",
+            clientRequestId
+          );
+          if (dupRow && String(dupRow.employee_id) === input.employeeId) {
+            const dupSupRows = await selectAllRows(client, "penalty_supplements", {
+              filters: [{ op: "eq", column: "penalty_id", value: dupRow.id }],
+              orderBy: { column: "created_at", ascending: true },
+            });
+            const supMap = new Map([
+              [String(dupRow.id), dupSupRows.map(rowToPenaltySupplement)],
+            ]);
+            const dupSnapshot = createEmptySandboxDatabase();
+            dupSnapshot.employees.push(...snapshot.employees);
+            dupSnapshot.teams.push(...snapshot.teams);
+            dupSnapshot.penaltyRecords.push(rowToPenaltyRecord(dupRow, supMap));
+            return runWithDbSnapshot(dupSnapshot, () =>
               recordPenaltyForUser(user, input)
             );
           }
@@ -587,11 +618,43 @@ export class SupabaseDataRepository implements DataRepository {
     violationStatus: PenaltyStatus
   ): Promise<PenaltyRecordView> {
     const client = await this.getClient();
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      ops: true,
-    });
+    const penRow = await this.fetchSingleByEq(
+      client,
+      "penalty_records",
+      "id",
+      penaltyId
+    );
+    const snapshot = createEmptySandboxDatabase();
+
+    if (penRow) {
+      const [empRow, supRows] = await Promise.all([
+        this.fetchSingleByEq(client, "employees", "id", penRow.employee_id),
+        selectAllRows(client, "penalty_supplements", {
+          filters: [{ op: "eq", column: "penalty_id", value: penaltyId }],
+          orderBy: { column: "created_at", ascending: true },
+        }),
+      ]);
+      const supMap = new Map([[
+        String(penRow.id),
+        supRows.map(rowToPenaltySupplement),
+      ]]);
+      snapshot.penaltyRecords.push(rowToPenaltyRecord(penRow, supMap));
+      if (empRow) {
+        const emp = rowToEmployee(empRow);
+        snapshot.employees.push(emp);
+        if (emp.teamId) {
+          const teamRow = await this.fetchSingleByEq(
+            client,
+            "teams",
+            "id",
+            emp.teamId
+          );
+          if (teamRow) snapshot.teams.push(rowToTeam(teamRow));
+        }
+      }
+    }
+
+    const prevStatus = snapshot.penaltyRecords[0]?.violationStatus;
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
     const view = runWithDbSnapshot(snapshot, () =>
@@ -599,11 +662,27 @@ export class SupabaseDataRepository implements DataRepository {
     );
 
     const updated = snapshot.penaltyRecords.find((p) => p.id === penaltyId);
-    if (updated) {
-      await updateRowById(client, "penalty_records", updated.id, {
-        violation_status: updated.violationStatus,
-        updated_at: updated.updatedAt,
-      });
+    if (updated && prevStatus !== updated.violationStatus) {
+      const { data: updatedRows, error: updateError } = await client
+        .from("penalty_records")
+        .update({
+          violation_status: updated.violationStatus,
+          updated_at: updated.updatedAt,
+        })
+        .eq("id", updated.id)
+        .eq("is_voided", false)
+        .select("id");
+      if (updateError) {
+        throw formatSupabaseError(
+          "Lỗi cập nhật trạng thái biên bản phạt",
+          updateError
+        );
+      }
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error(
+          "Không thể cập nhật trạng thái biên bản phạt (bản ghi không tồn tại, đã hủy hoặc không thuộc phạm vi quyền)."
+        );
+      }
     }
     const newAudits = snapshot.auditLogs.filter(
       (a) => !beforeAuditIds.has(a.id)
@@ -612,6 +691,85 @@ export class SupabaseDataRepository implements DataRepository {
       await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
     }
     return view;
+  }
+
+  async listPenaltiesForUser(
+    user: SessionUser,
+    filters?: PenaltyListFilterParams
+  ): Promise<PenaltyListResult> {
+    const client = await this.getClient();
+    const penFilters: SelectRowFilter[] = [];
+    if (!filters?.includeVoided) {
+      penFilters.push({ op: "eq", column: "is_voided", value: false });
+    }
+    if (filters?.employeeId) {
+      penFilters.push({
+        op: "eq",
+        column: "employee_id",
+        value: filters.employeeId,
+      });
+    }
+    let fromDate: string | null = null;
+    let toDate: string | null = null;
+    if (filters?.fromDate && filters?.toDate) {
+      fromDate =
+        filters.fromDate <= filters.toDate ? filters.fromDate : filters.toDate;
+      toDate =
+        filters.fromDate <= filters.toDate ? filters.toDate : filters.fromDate;
+    } else if (filters?.month && /^\d{4}-\d{2}$/.test(filters.month)) {
+      const range = getMonthDateRange(filters.month);
+      fromDate = range.fromDate;
+      toDate = range.toDate;
+    } else {
+      fromDate = filters?.fromDate || null;
+      toDate = filters?.toDate || null;
+    }
+    if (fromDate) {
+      penFilters.push({ op: "gte", column: "incident_date", value: fromDate });
+    }
+    if (toDate) {
+      penFilters.push({ op: "lte", column: "incident_date", value: toDate });
+    }
+
+    const [teamRows, empRows, penRows] = await Promise.all([
+      selectAllRows(client, "teams", {
+        orderBy: { column: "code", ascending: true },
+      }),
+      selectAllRows(client, "employees", {
+        orderBy: { column: "employee_code", ascending: true },
+      }),
+      selectAllRows(client, "penalty_records", {
+        filters: penFilters,
+        orderBy: { column: "incident_date", ascending: false },
+        secondaryOrderBy: { column: "created_at", ascending: false },
+      }),
+    ]);
+
+    const supRows =
+      penRows.length > 0
+        ? await selectAllRows(client, "penalty_supplements", {
+            orderBy: { column: "created_at", ascending: true },
+            secondaryOrderBy: { column: "id", ascending: true },
+          })
+        : [];
+
+    const snapshot = createEmptySandboxDatabase();
+    snapshot.teams = teamRows.map(rowToTeam);
+    snapshot.employees = empRows.map(rowToEmployee);
+    const supMap = new Map<string, ReturnType<typeof rowToPenaltySupplement>[]>();
+    for (const sRow of supRows) {
+      const sup = rowToPenaltySupplement(sRow);
+      const list = supMap.get(sup.penaltyId) ?? [];
+      list.push(sup);
+      supMap.set(sup.penaltyId, list);
+    }
+    snapshot.penaltyRecords = penRows.map((row) =>
+      rowToPenaltyRecord(row, supMap)
+    );
+
+    return runWithDbSnapshot(snapshot, () =>
+      listPenaltiesForUser(user, filters)
+    );
   }
 
   async addPenaltySupplementForUser(

@@ -14,6 +14,7 @@ import {
   getRawEmployeesSnapshotForValidation,
   listAuditLogsForUser,
   listEmployeesForUser,
+  listPenaltiesForUser,
   listProfileChangeRequestsForUser,
   listPublicCaddies,
   listUsersForAdmin,
@@ -32,6 +33,8 @@ import type {
   EmployeeDetailResult,
   EmployeeFilterParams,
   OpsStatsFilterParams,
+  PenaltyListFilterParams,
+  PenaltyListResult,
   UpsertEmployeeInput,
   ValidatedExcelEmployeeRow,
 } from "./repository-types";
@@ -147,6 +150,13 @@ export class SandboxDataRepository implements DataRepository {
     violationStatus: PenaltyStatus
   ): Promise<PenaltyRecordView> {
     return updatePenaltyStatusForUser(user, penaltyId, violationStatus);
+  }
+
+  async listPenaltiesForUser(
+    user: SessionUser,
+    filters?: PenaltyListFilterParams
+  ): Promise<PenaltyListResult> {
+    return listPenaltiesForUser(user, filters);
   }
 
   async addPenaltySupplementForUser(

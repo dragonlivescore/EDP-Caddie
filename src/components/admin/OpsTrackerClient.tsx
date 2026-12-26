@@ -25,8 +25,17 @@ import {
   type OfflineOpsItem,
 } from "@/lib/offline/ops-queue";
 import {
+  PENALTY_STATUS_META,
+  normalizePenaltyStatus,
+} from "@/lib/ops/penalty-status";
+import type {
+  PenaltyListResult,
+  PenaltyStatusCounts,
+} from "@/lib/data/repository-types";
+import {
   cn,
   formatDateVi,
+  formatMonthLabelVi,
   getCurrentMonthKey,
   getMonthDateRange,
   getTodayIsoLocal,
@@ -45,7 +54,11 @@ import type {
 import { OpsAttendanceTab } from "./ops/OpsAttendanceTab";
 import { OpsKpiAndCharts } from "./ops/OpsKpiAndCharts";
 import { OpsModals } from "./ops/OpsModals";
-import { OpsPenaltiesTab } from "./ops/OpsPenaltiesTab";
+import {
+  OpsPenaltiesTab,
+  type PenaltyScopeMode,
+  type PenaltyStatusFilter,
+} from "./ops/OpsPenaltiesTab";
 import { OpsSummaryTab } from "./ops/OpsSummaryTab";
 import {
   shiftMonth,
@@ -56,23 +69,40 @@ import {
   type VoidTargetState,
 } from "./ops/types";
 
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  try {
+    const text = await res.text();
+    return text ? (JSON.parse(text) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function OpsTrackerClient({
   initialStats,
+  initialPenaltyList,
   initialMonth,
+  initialTab = "summary",
   currentUserId,
   caddies,
   teams,
   canWrite,
 }: {
   initialStats: OpsStatisticsResult;
+  initialPenaltyList: PenaltyListResult;
   initialMonth: string;
+  initialTab?: ViewTab;
   currentUserId: string;
   caddies: EmployeeViewModel[];
   teams: Team[];
   canWrite: boolean;
 }) {
   const [stats, setStats] = useState<OpsStatisticsResult>(initialStats);
+  const [allPenalties, setAllPenalties] = useState<PenaltyRecordView[]>(
+    initialPenaltyList.items
+  );
   const [loading, setLoading] = useState(false);
+  const [loadingPenalties, setLoadingPenalties] = useState(false);
   const [periodMode, setPeriodMode] = useState<PeriodMode>("month");
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [fromDate, setFromDate] = useState(initialStats.fromDate);
@@ -81,7 +111,7 @@ export function OpsTrackerClient({
   const [search, setSearch] = useState("");
   const [onlyWithActivity, setOnlyWithActivity] = useState(false);
   const [onlyAlerts, setOnlyAlerts] = useState(false);
-  const [viewTab, setViewTab] = useState<ViewTab>("summary");
+  const [viewTab, setViewTab] = useState<ViewTab>(initialTab);
   const [attendanceSubFilter, setAttendanceSubFilter] = useState<
     "all" | "leave" | "shift_swap" | "caddie_change_guest" | "caddie_change_self"
   >("all");
@@ -122,9 +152,18 @@ export function OpsTrackerClient({
   const [partnerSearch, setPartnerSearch] = useState("");
   const [partnerEmpId, setPartnerEmpId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
-  const [penaltyStatusFilter, setPenaltyStatusFilter] = useState<
-    "all" | "pending" | "resolved"
-  >("all");
+  const [quickError, setQuickError] = useState<string | null>(null);
+
+  // Dedicated Penalty List filters & status transition state
+  const [penaltyScopeMode, setPenaltyScopeMode] =
+    useState<PenaltyScopeMode>("all");
+  const [penaltyStatusFilter, setPenaltyStatusFilter] =
+    useState<PenaltyStatusFilter>("all");
+  const [updatingStatusIds, setUpdatingStatusIds] = useState<
+    Record<string, boolean>
+  >({});
+  const penaltyFetchSeqRef = useRef(0);
+  const statsFetchSeqRef = useRef(0);
 
   // Supplement Penalty Modal
   const [suppTarget, setSuppTarget] = useState<PenaltyRecordView | null>(null);
@@ -132,10 +171,12 @@ export function OpsTrackerClient({
   const [suppDays, setSuppDays] = useState("1");
   const [suppCustom, setSuppCustom] = useState("");
   const [suppReason, setSuppReason] = useState("");
+  const [suppError, setSuppError] = useState<string | null>(null);
 
   // Soft Void Modal
   const [voidTarget, setVoidTarget] = useState<VoidTargetState | null>(null);
   const [voidReason, setVoidReason] = useState("");
+  const [voidError, setVoidError] = useState<string | null>(null);
 
   const squadTeams = useMemo(
     () => teams.filter((t) => t.teamType === "caddie_squad"),
@@ -147,8 +188,33 @@ export function OpsTrackerClient({
     [caddies]
   );
 
-  const statsFetchSeqRef = useRef(0);
   const statsAbortRef = useRef<AbortController | null>(null);
+
+  const fetchPenaltyList = useCallback(async (team: string) => {
+    const seq = ++penaltyFetchSeqRef.current;
+    setLoadingPenalties(true);
+    try {
+      const qs = new URLSearchParams();
+      if (team !== "all") qs.set("teamId", team);
+      const res = await fetch(
+        `/api/ops/penalties${qs.toString() ? `?${qs.toString()}` : ""}`
+      );
+      const json = await parseJsonSafe<{
+        data?: PenaltyListResult;
+        error?: string;
+      }>(res);
+      if (seq !== penaltyFetchSeqRef.current) return;
+      if (res.ok && json?.data) {
+        setAllPenalties(json.data.items);
+      } else if (json?.error) {
+        setToast({ type: "err", text: json.error });
+      }
+    } finally {
+      if (seq === penaltyFetchSeqRef.current) {
+        setLoadingPenalties(false);
+      }
+    }
+  }, []);
 
   const fetchStats = useCallback(
     async (opts: {
@@ -175,16 +241,16 @@ export function OpsTrackerClient({
         const res = await fetch(`/api/ops/stats?${qs.toString()}`, {
           signal: controller.signal,
         });
-        const json = (await res.json().catch(() => ({}))) as {
+        const json = await parseJsonSafe<{
           data?: OpsStatisticsResult;
           error?: string;
-        };
+        }>(res);
         if (seq !== statsFetchSeqRef.current) return;
-        if (res.ok && json.data) {
+        if (res.ok && json?.data) {
           setStats(json.data);
           setFromDate(json.data.fromDate);
           setToDate(json.data.toDate);
-        } else if (json.error) {
+        } else if (json?.error) {
           setToast({ type: "err", text: json.error });
         }
       } catch (err) {
@@ -230,13 +296,16 @@ export function OpsTrackerClient({
           type: "ok",
           text: `Đã đồng bộ ${result.synced} bản ghi ngoại tuyến lên hệ thống${result.failed > 0 ? ` (${result.failed} bản ghi bị từ chối)` : ""}.`,
         });
-        await fetchStats({
-          mode: periodMode,
-          month: selectedMonth,
-          from: fromDate,
-          to: toDate,
-          team: teamFilter,
-        });
+        await Promise.all([
+          fetchStats({
+            mode: periodMode,
+            month: selectedMonth,
+            from: fromDate,
+            to: toDate,
+            team: teamFilter,
+          }),
+          fetchPenaltyList(teamFilter),
+        ]);
       } else if (result.failed > 0) {
         setToast({
           type: "err",
@@ -246,7 +315,16 @@ export function OpsTrackerClient({
     } finally {
       setSyncingOffline(false);
     }
-  }, [currentUserId, fetchStats, periodMode, selectedMonth, fromDate, toDate, teamFilter]);
+  }, [
+    currentUserId,
+    fetchPenaltyList,
+    fetchStats,
+    periodMode,
+    selectedMonth,
+    fromDate,
+    toDate,
+    teamFilter,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -275,14 +353,25 @@ export function OpsTrackerClient({
   }, [currentUserId, handleSyncOfflineQueue]);
 
   const refreshCurrent = useCallback(() => {
-    void fetchStats({
-      mode: periodMode,
-      month: selectedMonth,
-      from: fromDate,
-      to: toDate,
-      team: teamFilter,
-    });
-  }, [fetchStats, periodMode, selectedMonth, fromDate, toDate, teamFilter]);
+    void Promise.all([
+      fetchStats({
+        mode: periodMode,
+        month: selectedMonth,
+        from: fromDate,
+        to: toDate,
+        team: teamFilter,
+      }),
+      fetchPenaltyList(teamFilter),
+    ]);
+  }, [
+    fetchPenaltyList,
+    fetchStats,
+    periodMode,
+    selectedMonth,
+    fromDate,
+    toDate,
+    teamFilter,
+  ]);
 
   function handleMonthChange(nextMonth: string) {
     setPeriodMode("month");
@@ -333,17 +422,21 @@ export function OpsTrackerClient({
 
   function handleTeamChange(nextTeam: string) {
     setTeamFilter(nextTeam);
-    void fetchStats({
-      mode: periodMode,
-      month: selectedMonth,
-      from: fromDate,
-      to: toDate,
-      team: nextTeam,
-    });
+    void Promise.all([
+      fetchStats({
+        mode: periodMode,
+        month: selectedMonth,
+        from: fromDate,
+        to: toDate,
+        team: nextTeam,
+      }),
+      fetchPenaltyList(nextTeam),
+    ]);
   }
 
   function openQuickModal(type: QuickActionType, preselectEmpId?: string) {
     setQuickType(type);
+    setQuickError(null);
     setCaddieChangeCase("caddie_change_guest");
     setActionDate(getTodayIsoLocal());
     setViolationContent("");
@@ -409,10 +502,44 @@ export function OpsTrackerClient({
 
   async function handleQuickSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setQuickError(null);
     if (!selectedEmpId) {
-      setToast({ type: "err", text: "Vui lòng chọn Mã số CD trước." });
+      const msg = "Vui lòng chọn Mã số CD trước.";
+      setQuickError(msg);
+      setToast({ type: "err", text: msg });
       return;
     }
+
+    const trimmedViolation = violationContent.trim();
+    const trimmedCustomHandling = customHandling.trim();
+    const normalizedDaysStr = penaltyDays.trim().replace(",", ".");
+    const parsedPenaltyDays =
+      penaltyMode === "custom"
+        ? Number(normalizedDaysStr || 0)
+        : Number(normalizedDaysStr);
+
+    if (quickType === "penalty") {
+      if (trimmedViolation.length < 3) {
+        setQuickError("Vui lòng nhập nội dung lỗi vi phạm (tối thiểu 3 ký tự).");
+        return;
+      }
+      if (penaltyMode === "custom" && trimmedCustomHandling.length < 3) {
+        setQuickError(
+          "Vui lòng nhập hình thức xử lý phạt thủ công (tối thiểu 3 ký tự)."
+        );
+        return;
+      }
+      if (
+        (penaltyMode === "days" && normalizedDaysStr === "") ||
+        !Number.isFinite(parsedPenaltyDays) ||
+        parsedPenaltyDays < 0 ||
+        parsedPenaltyDays > 365
+      ) {
+        setQuickError("Số ngày bị phạt không hợp lệ (từ 0 đến 365 ngày).");
+        return;
+      }
+    }
+
     setSubmitting(true);
     setToast(null);
     const clientRequestId = createClientRequestId();
@@ -432,15 +559,13 @@ export function OpsTrackerClient({
                 payload: {
                   employeeId: selectedEmpId,
                   incidentDate: actionDate,
-                  violationContent,
+                  violationContent: trimmedViolation,
                   penaltyMode,
-                  penaltyDays:
-                    penaltyMode === "custom"
-                      ? Number(penaltyDays || 0)
-                      : Number(penaltyDays),
-                  customHandling: penaltyMode === "custom" ? customHandling : null,
+                  penaltyDays: parsedPenaltyDays,
+                  customHandling:
+                    penaltyMode === "custom" ? trimmedCustomHandling : null,
                   violationStatus,
-                  notes: actionNote || null,
+                  notes: actionNote.trim() || null,
                   clientRequestId,
                 },
               },
@@ -459,7 +584,7 @@ export function OpsTrackerClient({
                   markDate: actionDate,
                   swapPartnerEmployeeId:
                     quickType === "shift_swap" ? partnerEmpId || null : null,
-                  note: actionNote || null,
+                  note: actionNote.trim() || null,
                   clientRequestId,
                 },
               },
@@ -481,63 +606,86 @@ export function OpsTrackerClient({
       }
 
       if (quickType === "penalty") {
-        const res = await fetch("/api/ops/penalties", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            employeeId: selectedEmpId,
-            incidentDate: actionDate,
-            violationContent,
-            penaltyMode,
-            penaltyDays:
-              penaltyMode === "custom"
-                ? Number(penaltyDays || 0)
-                : Number(penaltyDays),
-            customHandling: penaltyMode === "custom" ? customHandling : null,
-            violationStatus,
-            notes: actionNote || null,
-            clientRequestId,
-          }),
-        });
-        if (res.status >= 500) {
+        let res: Response;
+        try {
+          res = await fetch("/api/ops/penalties", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              employeeId: selectedEmpId,
+              incidentDate: actionDate,
+              violationContent: trimmedViolation,
+              penaltyMode,
+              penaltyDays: parsedPenaltyDays,
+              customHandling:
+                penaltyMode === "custom" ? trimmedCustomHandling : null,
+              violationStatus,
+              notes: actionNote.trim() || null,
+              clientRequestId,
+            }),
+          });
+        } catch {
           queueItemAndToast();
           return;
         }
-        const json = (await res.json().catch(() => ({}))) as { error?: string };
+
+        const json = await parseJsonSafe<{
+          data?: PenaltyRecordView;
+          error?: string;
+        }>(res);
         if (!res.ok) {
-          setToast({ type: "err", text: json.error || "Không thể ghi nhận phạt." });
+          const errMsg =
+            json?.error ||
+            `Không thể lưu biên bản phạt (mã lỗi ${res.status}). Vui lòng thử lại.`;
+          setQuickError(errMsg);
+          setToast({ type: "err", text: errMsg });
           return;
+        }
+        if (json?.data) {
+          const created = json.data;
+          setAllPenalties((prev) => [
+            created,
+            ...prev.filter((item) => item.id !== created.id),
+          ]);
         }
         setToast({
           type: "ok",
           text:
             penaltyMode === "custom"
-              ? `Đã ghi nhận phạt cho CD ${selectedEmp?.cdCode ?? ""} (${customHandling}).`
-              : `Đã ghi nhận phạt cho CD ${selectedEmp?.cdCode ?? ""} (${penaltyDays} ngày).`,
+              ? `Đã lưu biên bản phạt cho CD ${selectedEmp?.cdCode ?? ""} (${trimmedCustomHandling}).`
+              : `Đã lưu biên bản phạt cho CD ${selectedEmp?.cdCode ?? ""} (${parsedPenaltyDays} ngày).`,
         });
+        setViewTab("penalties");
       } else {
         const resolvedMarkType =
           quickType === "caddie_change" ? caddieChangeCase : quickType;
-        const res = await fetch("/api/ops/attendance", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            employeeId: selectedEmpId,
-            markType: resolvedMarkType,
-            markDate: actionDate,
-            swapPartnerEmployeeId:
-              quickType === "shift_swap" ? partnerEmpId || null : null,
-            note: actionNote || null,
-            clientRequestId,
-          }),
-        });
-        if (res.status >= 500) {
+        let res: Response;
+        try {
+          res = await fetch("/api/ops/attendance", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              employeeId: selectedEmpId,
+              markType: resolvedMarkType,
+              markDate: actionDate,
+              swapPartnerEmployeeId:
+                quickType === "shift_swap" ? partnerEmpId || null : null,
+              note: actionNote.trim() || null,
+              clientRequestId,
+            }),
+          });
+        } catch {
           queueItemAndToast();
           return;
         }
-        const json = (await res.json().catch(() => ({}))) as { error?: string };
+
+        const json = await parseJsonSafe<{ error?: string }>(res);
         if (!res.ok) {
-          setToast({ type: "err", text: json.error || "Không thể đánh dấu." });
+          const errMsg =
+            json?.error ||
+            `Không thể đánh dấu (mã lỗi ${res.status}). Vui lòng thử lại.`;
+          setQuickError(errMsg);
+          setToast({ type: "err", text: errMsg });
           return;
         }
         setToast({
@@ -554,18 +702,6 @@ export function OpsTrackerClient({
       }
       setQuickOpen(false);
       refreshCurrent();
-    } catch (err) {
-      if (err instanceof TypeError) {
-        queueItemAndToast();
-      } else {
-        setToast({
-          type: "err",
-          text:
-            err instanceof Error
-              ? err.message
-              : "Không thể gửi thao tác vận hành.",
-        });
-      }
     } finally {
       setSubmitting(false);
     }
@@ -575,30 +711,56 @@ export function OpsTrackerClient({
     penaltyId: string,
     nextStatus: PenaltyStatus
   ) {
+    if (updatingStatusIds[penaltyId]) return;
     setToast(null);
+    setUpdatingStatusIds((prev) => ({ ...prev, [penaltyId]: true }));
     try {
       const res = await fetch(`/api/ops/penalties/${penaltyId}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ violationStatus: nextStatus }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = await parseJsonSafe<{
+        data?: PenaltyRecordView;
+        error?: string;
+      }>(res);
       if (!res.ok) {
         setToast({
           type: "err",
-          text: json.error || "Không thể cập nhật trạng thái lỗi vi phạm.",
+          text:
+            json?.error ||
+            `Không thể cập nhật trạng thái biên bản phạt (mã lỗi ${res.status}).`,
         });
         return;
       }
+      const updatedRecord = json?.data;
+      if (updatedRecord) {
+        setAllPenalties((prev) =>
+          prev.map((item) => (item.id === penaltyId ? updatedRecord : item))
+        );
+        setStats((prev) => ({
+          ...prev,
+          penalties: prev.penalties.map((item) =>
+            item.id === penaltyId ? updatedRecord : item
+          ),
+        }));
+      }
+      const statusLabel = PENALTY_STATUS_META[nextStatus].label;
       setToast({
         type: "ok",
-        text: "Đã cập nhật trạng thái lỗi vi phạm.",
+        text: `Đã chuyển trạng thái biên bản phạt sang "${statusLabel}".`,
       });
       refreshCurrent();
     } catch {
       setToast({
         type: "err",
-        text: "Mất kết nối mạng, không thể cập nhật trạng thái lỗi.",
+        text: "Mất kết nối mạng, không thể cập nhật trạng thái biên bản phạt.",
+      });
+    } finally {
+      setUpdatingStatusIds((prev) => {
+        const next = { ...prev };
+        delete next[penaltyId];
+        return next;
       });
     }
   }
@@ -606,6 +768,7 @@ export function OpsTrackerClient({
   async function handleConfirmSupplement(e: React.FormEvent) {
     e.preventDefault();
     if (!suppTarget) return;
+    setSuppError(null);
     setSubmitting(true);
     try {
       const res = await fetch(`/api/ops/penalties/${suppTarget.id}/supplement`, {
@@ -613,14 +776,18 @@ export function OpsTrackerClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           supplementMode: suppMode,
-          additionalPenaltyDays: suppMode === "days" ? Number(suppDays) : Number(suppDays || 0),
-          customHandling: suppMode === "custom" ? suppCustom : null,
-          reason: suppReason,
+          additionalPenaltyDays:
+            suppMode === "days" ? Number(suppDays) : Number(suppDays || 0),
+          customHandling: suppMode === "custom" ? suppCustom.trim() : null,
+          reason: suppReason.trim(),
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = await parseJsonSafe<{ error?: string }>(res);
       if (!res.ok) {
-        setToast({ type: "err", text: json.error || "Không thể bổ sung xử lý." });
+        const errMsg =
+          json?.error || `Không thể bổ sung xử lý (mã lỗi ${res.status}).`;
+        setSuppError(errMsg);
+        setToast({ type: "err", text: errMsg });
         return;
       }
       setSuppTarget(null);
@@ -631,6 +798,8 @@ export function OpsTrackerClient({
         text: "Đã bổ sung xử lý phạt vào phiếu và lưu Nhật ký hệ thống.",
       });
       refreshCurrent();
+    } catch {
+      setSuppError("Mất kết nối mạng, không thể lưu bổ sung xử lý.");
     } finally {
       setSubmitting(false);
     }
@@ -639,6 +808,7 @@ export function OpsTrackerClient({
   async function handleConfirmVoid(e: React.FormEvent) {
     e.preventDefault();
     if (!voidTarget) return;
+    setVoidError(null);
     setSubmitting(true);
     try {
       const res = await fetch("/api/ops/void", {
@@ -647,18 +817,26 @@ export function OpsTrackerClient({
         body: JSON.stringify({
           kind: voidTarget.kind,
           recordId: voidTarget.recordId,
-          reason: voidReason,
+          reason: voidReason.trim(),
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = await parseJsonSafe<{ error?: string }>(res);
       if (!res.ok) {
-        setToast({ type: "err", text: json.error || "Hủy bản ghi thất bại." });
+        const errMsg =
+          json?.error || `Hủy bản ghi thất bại (mã lỗi ${res.status}).`;
+        setVoidError(errMsg);
+        setToast({ type: "err", text: errMsg });
         return;
       }
-      setToast({ type: "ok", text: "Đã hủy bản ghi nhập nhầm và lưu Nhật ký hệ thống." });
+      setToast({
+        type: "ok",
+        text: "Đã hủy bản ghi nhập nhầm và lưu Nhật ký hệ thống.",
+      });
       setVoidTarget(null);
       setVoidReason("");
       refreshCurrent();
+    } catch {
+      setVoidError("Mất kết nối mạng, không thể hủy bản ghi.");
     } finally {
       setSubmitting(false);
     }
@@ -719,36 +897,70 @@ export function OpsTrackerClient({
       });
   }, [stats.byCaddie, search, onlyWithActivity, onlyAlerts, sortKey]);
 
-  const penaltyStatusCounts = useMemo(() => {
-    const active = stats.penalties.filter((p) => !p.isVoided);
-    return {
-      all: stats.penalties.length,
-      pending: active.filter((p) => p.violationStatus !== "resolved").length,
-      resolved: active.filter((p) => p.violationStatus === "resolved").length,
-    };
-  }, [stats.penalties]);
+  const basePenaltiesForList = useMemo(
+    () => (penaltyScopeMode === "all" ? allPenalties : stats.penalties),
+    [penaltyScopeMode, allPenalties, stats.penalties]
+  );
 
-  const filteredPenalties = useMemo(() => {
+  const penaltiesMatchingName = useMemo(() => {
     const raw = search.trim();
     const norm = raw ? normalizeVietnamese(raw) : "";
     const normCd = raw ? normalizeCdCode(raw) : null;
-    return stats.penalties
+    return basePenaltiesForList.filter((p) => {
+      if (p.isVoided) return false;
+      if (!norm) return true;
+      const hay = `${p.employeeCdCode || ""} ${normalizeVietnamese(p.employeeName)} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")} ${normalizeVietnamese(p.notes || "")}`.toLowerCase();
+      return (
+        Boolean(normCd && p.employeeCdCode === normCd) || hay.includes(norm)
+      );
+    });
+  }, [basePenaltiesForList, search]);
+
+  const penaltyStatusCounts = useMemo<PenaltyStatusCounts>(() => {
+    const counts: PenaltyStatusCounts = {
+      all: penaltiesMatchingName.length,
+      pending: 0,
+      resolved: 0,
+      report_submitted: 0,
+      report_missing: 0,
+    };
+    for (const p of penaltiesMatchingName) {
+      const st = normalizePenaltyStatus(p.violationStatus);
+      counts[st] += 1;
+    }
+    return counts;
+  }, [penaltiesMatchingName]);
+
+  const filteredPenalties = useMemo(() => {
+    return penaltiesMatchingName
       .filter((p) => {
-        if (penaltyStatusFilter === "pending") {
-          if (p.isVoided || p.violationStatus === "resolved") return false;
-        } else if (penaltyStatusFilter === "resolved") {
-          if (p.isVoided || p.violationStatus !== "resolved") return false;
-        }
-        if (!norm) return true;
-        const hay = `${p.employeeCdCode || ""} ${normalizeVietnamese(p.employeeName)} ${normalizeVietnamese(p.violationContent)} ${normalizeVietnamese(p.customHandling || "")}`.toLowerCase();
-        return Boolean(normCd && p.employeeCdCode === normCd) || hay.includes(norm);
+        if (penaltyStatusFilter === "all") return true;
+        return normalizePenaltyStatus(p.violationStatus) === penaltyStatusFilter;
       })
       .sort(
         (a, b) =>
           b.incidentDate.localeCompare(a.incidentDate) ||
           b.createdAt.localeCompare(a.createdAt)
       );
-  }, [stats.penalties, search, penaltyStatusFilter]);
+  }, [penaltiesMatchingName, penaltyStatusFilter]);
+
+  const filteredPenaltiesTotalDays = useMemo(
+    () =>
+      Number(
+        filteredPenalties
+          .reduce((sum, p) => sum + p.effectivePenaltyDays, 0)
+          .toFixed(1)
+      ),
+    [filteredPenalties]
+  );
+
+  const activePeriodLabel = useMemo(
+    () =>
+      periodMode === "month"
+        ? formatMonthLabelVi(selectedMonth)
+        : `${formatDateVi(stats.fromDate)} – ${formatDateVi(stats.toDate)}`,
+    [periodMode, selectedMonth, stats.fromDate, stats.toDate]
+  );
 
   const filteredAttendance = useMemo(() => {
     const raw = search.trim();
@@ -1097,6 +1309,7 @@ export function OpsTrackerClient({
         maxTrendValue={maxTrendValue}
         onTeamChange={handleTeamChange}
         onMonthChange={handleMonthChange}
+        onOpenPenaltiesTab={() => setViewTab("penalties")}
       />
 
       {/* MAIN TABS */}
@@ -1124,7 +1337,7 @@ export function OpsTrackerClient({
                 : "text-[#54665f] hover:text-[#13221d]"
             )}
           >
-            Phạt / Vi phạm ({filteredPenalties.length})
+            Danh sách phạt ({filteredPenalties.length})
           </button>
           <button
             type="button"
@@ -1216,53 +1429,35 @@ export function OpsTrackerClient({
       )}
 
       {viewTab === "penalties" && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {(
-              [
-                { key: "all", label: `Tất cả (${penaltyStatusCounts.all})` },
-                {
-                  key: "pending",
-                  label: `Chưa xử lý (${penaltyStatusCounts.pending})`,
-                },
-                {
-                  key: "resolved",
-                  label: `Đã xử lý (${penaltyStatusCounts.resolved})`,
-                },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => setPenaltyStatusFilter(opt.key)}
-                className={cn(
-                  "px-3 py-1.5 rounded-full font-semibold border transition cursor-pointer",
-                  penaltyStatusFilter === opt.key
-                    ? opt.key === "pending"
-                      ? "bg-amber-600 text-white border-amber-600"
-                      : opt.key === "resolved"
-                        ? "bg-emerald-700 text-white border-emerald-700"
-                        : "bg-[#0f4c3a] text-white border-[#0f4c3a]"
-                    : "bg-white border-[#d6ddd5] text-[#54665f] hover:bg-stone-50"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <OpsPenaltiesTab
-            filteredPenalties={filteredPenalties}
-            onUpdateStatus={handleUpdatePenaltyStatus}
-            onSelectSupplement={(p) => {
-              setSuppTarget(p);
-              setSuppMode("days");
-              setSuppDays("1");
-              setSuppCustom("");
-              setSuppReason("");
-            }}
-            onSelectVoid={setVoidTarget}
-          />
-        </div>
+        <OpsPenaltiesTab
+          filteredPenalties={filteredPenalties}
+          statusCounts={penaltyStatusCounts}
+          totalPenaltyDays={filteredPenaltiesTotalDays}
+          loading={loadingPenalties || loading}
+          canWrite={canWrite}
+          scopeMode={penaltyScopeMode}
+          onScopeModeChange={setPenaltyScopeMode}
+          periodLabel={activePeriodLabel}
+          searchQuery={search}
+          onSearchQueryChange={setSearch}
+          statusFilter={penaltyStatusFilter}
+          onStatusFilterChange={setPenaltyStatusFilter}
+          updatingStatusIds={updatingStatusIds}
+          onUpdateStatus={(id, next) => void handleUpdatePenaltyStatus(id, next)}
+          onSelectSupplement={(p) => {
+            setSuppTarget(p);
+            setSuppMode("days");
+            setSuppDays("1");
+            setSuppCustom("");
+            setSuppReason("");
+            setSuppError(null);
+          }}
+          onSelectVoid={(target) => {
+            setVoidTarget(target);
+            setVoidError(null);
+          }}
+          onOpenNewPenalty={() => openQuickModal("penalty")}
+        />
       )}
 
       {viewTab === "attendance" && (
@@ -1274,27 +1469,48 @@ export function OpsTrackerClient({
 
       <OpsModals
         quickOpen={quickOpen}
-        onCloseQuick={() => setQuickOpen(false)}
+        onCloseQuick={() => {
+          setQuickOpen(false);
+          setQuickError(null);
+        }}
         quickType={quickType}
-        setQuickType={setQuickType}
+        setQuickType={(t) => {
+          setQuickType(t);
+          setQuickError(null);
+        }}
         caddieChangeCase={caddieChangeCase}
         setCaddieChangeCase={setCaddieChangeCase}
         quickCdSearch={quickCdSearch}
         setQuickCdSearch={setQuickCdSearch}
         selectedEmpId={selectedEmpId}
-        setSelectedEmpId={setSelectedEmpId}
+        setSelectedEmpId={(id) => {
+          setSelectedEmpId(id);
+          setQuickError(null);
+        }}
         selectedEmp={selectedEmp}
         quickCdMatches={quickCdMatches}
         actionDate={actionDate}
         setActionDate={setActionDate}
         violationContent={violationContent}
-        setViolationContent={setViolationContent}
+        setViolationContent={(v) => {
+          setViolationContent(v);
+          setQuickError(null);
+        }}
         penaltyMode={penaltyMode}
-        setPenaltyMode={setPenaltyMode}
+        setPenaltyMode={(m) => {
+          setPenaltyMode(m);
+          setQuickError(null);
+        }}
         penaltyDays={penaltyDays}
-        setPenaltyDays={setPenaltyDays}
+        setPenaltyDays={(v) => {
+          setPenaltyDays(v);
+          setQuickError(null);
+        }}
         customHandling={customHandling}
-        setCustomHandling={setCustomHandling}
+        setCustomHandling={(v) => {
+          setCustomHandling(v);
+          setQuickError(null);
+        }}
         violationStatus={violationStatus}
         setViolationStatus={setViolationStatus}
         actionNote={actionNote}
@@ -1305,9 +1521,13 @@ export function OpsTrackerClient({
         selectedPartner={selectedPartner}
         partnerMatches={partnerMatches}
         submitting={submitting}
+        quickError={quickError}
         onSubmitQuick={handleQuickSubmit}
         suppTarget={suppTarget}
-        onCloseSupp={() => setSuppTarget(null)}
+        onCloseSupp={() => {
+          setSuppTarget(null);
+          setSuppError(null);
+        }}
         suppMode={suppMode}
         setSuppMode={setSuppMode}
         suppDays={suppDays}
@@ -1316,14 +1536,17 @@ export function OpsTrackerClient({
         setSuppCustom={setSuppCustom}
         suppReason={suppReason}
         setSuppReason={setSuppReason}
+        suppError={suppError}
         onSubmitSupp={handleConfirmSupplement}
         voidTarget={voidTarget}
         onCloseVoid={() => {
           setVoidTarget(null);
           setVoidReason("");
+          setVoidError(null);
         }}
         voidReason={voidReason}
         setVoidReason={setVoidReason}
+        voidError={voidError}
         onSubmitVoid={handleConfirmVoid}
       />
     </div>

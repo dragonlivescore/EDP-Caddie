@@ -6,6 +6,8 @@ import type {
   EmploymentStatus,
   LanguageSkill,
   OpsStatisticsResult,
+  PenaltyRecordView,
+  PenaltyStatus,
   ReportingLine,
 } from "@/types/domain";
 
@@ -56,6 +58,34 @@ export interface OpsStatsFilterParams {
   employeeId?: string;
   search?: string;
   includeVoided?: boolean;
+}
+
+export interface PenaltyListFilterParams {
+  search?: string;
+  status?: PenaltyStatus | "all";
+  teamId?: string;
+  employeeId?: string;
+  month?: string;
+  fromDate?: string;
+  toDate?: string;
+  includeVoided?: boolean;
+}
+
+export interface PenaltyStatusCounts {
+  all: number;
+  pending: number;
+  resolved: number;
+  report_submitted: number;
+  report_missing: number;
+}
+
+export interface PenaltyListResult {
+  items: PenaltyRecordView[];
+  total: number;
+  totalPenaltyDays: number;
+  statusCounts: PenaltyStatusCounts;
+  fromDate: string | null;
+  toDate: string | null;
 }
 
 export interface ValidatedExcelEmployeeRow {
