@@ -1,4 +1,6 @@
 import type {
+  FeeGuestReportData,
+  FeeGuestReportQueryFilters,
   FeePeriodQueryFilters,
   FeeRepository,
   SetFeePeriodStatusInput,
@@ -6,6 +8,7 @@ import type {
   VoidFeeInput,
 } from "./interface";
 import {
+  getDailyGuestReportForUser,
   getFeePeriodOverviewForUser,
   recordFeeExportAudit,
   setFeePeriodStatusForUser,
@@ -27,6 +30,13 @@ export class SandboxFeeRepository implements FeeRepository {
     filters?: FeePeriodQueryFilters
   ): Promise<FeePeriodOverview> {
     return getFeePeriodOverviewForUser(actor, filters);
+  }
+
+  async getDailyGuestReportForUser(
+    actor: SessionUser,
+    filters: FeeGuestReportQueryFilters
+  ): Promise<FeeGuestReportData> {
+    return getDailyGuestReportForUser(actor, filters);
   }
 
   async signFeeForUser(

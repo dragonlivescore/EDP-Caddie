@@ -1,4 +1,6 @@
 import type {
+  FeeGuestReportData,
+  FeeGuestReportQueryFilters,
   FeePeriodQueryFilters,
   FeeRepository,
   SetFeePeriodStatusInput,
@@ -11,10 +13,12 @@ import {
   parseStrictFeePeriodKey,
 } from "./period";
 import {
+  getDailyGuestReportForUser,
   getFeePeriodOverviewForUser,
   recordFeeExportAudit,
   setFeePeriodStatusForUser,
   signFeeForUser,
+  validateGuestReportDateRange,
   voidFeeEntryForUser,
 } from "./repository";
 import {
@@ -126,6 +130,34 @@ export class SupabaseFeeRepository implements FeeRepository {
     });
     return runWithDbSnapshot(snapshot, () =>
       getFeePeriodOverviewForUser(actor, filters)
+    );
+  }
+
+  async getDailyGuestReportForUser(
+    actor: SessionUser,
+    filters: FeeGuestReportQueryFilters
+  ): Promise<FeeGuestReportData> {
+    const validated = validateGuestReportDateRange(
+      filters.startDate,
+      filters.endDate
+    );
+    const client = await this.getClient();
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      employees: true,
+      fees: true,
+      feeFilter: {
+        startDate: validated.startDate,
+        endDate: validated.endDate,
+        excludeVoided: true,
+      },
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      getDailyGuestReportForUser(actor, {
+        ...filters,
+        startDate: validated.startDate,
+        endDate: validated.endDate,
+      })
     );
   }
 

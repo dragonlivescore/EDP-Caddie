@@ -1,0 +1,189 @@
+import ExcelJS from "exceljs";
+import { beforeEach, describe, expect, it } from "vitest";
+import { loadSandboxDb, resetSandboxDatabase } from "@/lib/data/repository";
+import {
+  buildFeeGuestReportWorkbookBytes,
+  getFeeGuestReportFileName,
+} from "@/lib/excel/fee-guest-report-builder";
+import {
+  getDailyGuestReportForUser,
+  signFeeForUser,
+  validateGuestReportDateRange,
+} from "@/lib/fees/repository";
+import type { SessionUser } from "@/types/domain";
+
+const ADMIN_USER: SessionUser = {
+  id: "usr-admin",
+  email: "admin@edpcaddie.vn",
+  fullName: "Admin Hệ thống",
+  roles: ["system_admin"],
+  primaryRole: "system_admin",
+  scopedTeamIds: [],
+  employeeId: null,
+  mode: "sandbox",
+};
+
+const MASTER_USER: SessionUser = {
+  id: "usr-master",
+  email: "master@edpcaddie.vn",
+  fullName: "Nguyễn Hoài Nam (Caddie Master)",
+  roles: ["caddy_master"],
+  primaryRole: "caddy_master",
+  scopedTeamIds: [],
+  employeeId: "emp-master-1",
+  mode: "sandbox",
+};
+
+describe("Daily Guest Report Excel Export (Báo cáo khách hàng hàng ngày)", () => {
+  beforeEach(() => {
+    resetSandboxDatabase(ADMIN_USER);
+  });
+
+  it("validates date ranges and rejects invalid or overly long ranges", () => {
+    expect(validateGuestReportDateRange("2026-12-26", "2026-12-26")).toEqual({
+      startDate: "2026-12-26",
+      endDate: "2026-12-26",
+    });
+    expect(() =>
+      validateGuestReportDateRange("2026-12-27", "2026-12-26")
+    ).toThrow(/lớn hơn/);
+    expect(() =>
+      validateGuestReportDateRange("2026-02-30", "2026-03-01")
+    ).toThrow(/không tồn tại/);
+    expect(() =>
+      validateGuestReportDateRange("2026-01-01", "2026-06-01")
+    ).toThrow(/tối đa 93 ngày/);
+  });
+
+  it("exports single-day workbook matching template columns with guest, BDC, cart, and round tags", async () => {
+    const db = loadSandboxDb();
+    const caddie = db.employees.find(
+      (e) => e.cdCode && e.employmentStatus !== "resigned"
+    )!;
+
+    // Sign 2 rounds on the same day for the same caddie
+    signFeeForUser(MASTER_USER, {
+      employeeId: caddie.id,
+      feeDate: "2026-12-26",
+      feeCategory: "daily",
+      holes: 18,
+      guestName: "Anh Minh",
+      bdcLast4: "0429",
+      cartNumber: "B12",
+      note: "Flight sáng",
+    });
+    signFeeForUser(MASTER_USER, {
+      employeeId: caddie.id,
+      feeDate: "2026-12-26",
+      feeCategory: "booking_night",
+      holes: 18,
+      guestName: "Mr. Kim",
+      bdcLast4: "9988",
+      cartNumber: "A05",
+      note: null,
+    });
+
+    const report = getDailyGuestReportForUser(MASTER_USER, {
+      startDate: "2026-12-26",
+      endDate: "2026-12-26",
+    });
+    expect(report.entries).toHaveLength(2);
+    expect(getFeeGuestReportFileName("2026-12-26", "2026-12-26")).toBe(
+      "Bao_cao_khach_hang_26-12-2026.xlsx"
+    );
+
+    const bytes = await buildFeeGuestReportWorkbookBytes(report);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(bytes) as unknown as ArrayBuffer);
+
+    const sheet = wb.getWorksheet("26-12-2026");
+    expect(sheet).toBeDefined();
+    expect(sheet!.hasMerges).toBe(false);
+
+    // Exact 8 header columns
+    const headerRow = sheet!.getRow(2);
+    expect(headerRow.getCell(1).value).toBe("HỌ TÊN");
+    expect(headerRow.getCell(2).value).toBe("SỐ CD");
+    expect(headerRow.getCell(3).value).toBe("TÊN KHÁCH");
+    expect(headerRow.getCell(4).value).toBe("SỐ ID");
+    expect(headerRow.getCell(5).value).toBe("SỐ XE");
+    expect(headerRow.getCell(6).value).toBe("SỐ HỐ");
+    expect(headerRow.getCell(7).value).toBe(
+      "FT/FEE 2/ FEE ĐÈN 15H30 TRỞ ĐI MỚI KÝ"
+    );
+    expect(headerRow.getCell(8).value).toBe("KÝ TÊN");
+
+    // Find the 2 rows belonging to our caddie
+    const matchedRows: ExcelJS.Row[] = [];
+    sheet!.eachRow((row, rowNumber) => {
+      if (rowNumber >= 3 && row.getCell(1).value === caddie.fullName) {
+        matchedRows.push(row);
+      }
+    });
+    expect(matchedRows).toHaveLength(2);
+
+    // Row 1: Anh Minh
+    expect(matchedRows[0].getCell(3).value).toBe("Anh Minh");
+    expect(matchedRows[0].getCell(4).value).toBe("0429");
+    expect(matchedRows[0].getCell(5).value).toBe("B12");
+    expect(matchedRows[0].getCell(6).value).toBe(18);
+    expect(matchedRows[0].getCell(7).value).toBe("Flight sáng");
+    expect(matchedRows[0].getCell(8).value).toBe(MASTER_USER.fullName);
+
+    // Row 2: Mr. Kim (2nd round + Booking + Fee đèn)
+    expect(matchedRows[1].getCell(3).value).toBe("Mr. Kim");
+    expect(matchedRows[1].getCell(4).value).toBe("9988");
+    expect(matchedRows[1].getCell(5).value).toBe("A05");
+    expect(matchedRows[1].getCell(6).value).toBe(18);
+    expect(matchedRows[1].getCell(7).value).toBe("Fee 2 · Booking · Fee đèn");
+  });
+
+  it("exports multi-day range with NGÀY column and respects date bounds", async () => {
+    const db = loadSandboxDb();
+    const caddie = db.employees.find(
+      (e) => e.cdCode && e.employmentStatus !== "resigned"
+    )!;
+
+    signFeeForUser(MASTER_USER, {
+      employeeId: caddie.id,
+      feeDate: "2026-12-24",
+      feeCategory: "booking",
+      holes: 18,
+      guestName: "Khách 24",
+      bdcLast4: "1111",
+      cartNumber: "01",
+    });
+    signFeeForUser(MASTER_USER, {
+      employeeId: caddie.id,
+      feeDate: "2026-12-26",
+      feeCategory: "night",
+      holes: 9,
+      guestName: "Khách 26",
+      bdcLast4: "2222",
+      cartNumber: "02",
+    });
+
+    const report = getDailyGuestReportForUser(MASTER_USER, {
+      startDate: "2026-12-24",
+      endDate: "2026-12-26",
+    });
+    expect(report.entries).toHaveLength(2);
+    expect(getFeeGuestReportFileName("2026-12-24", "2026-12-26")).toBe(
+      "Bao_cao_khach_hang_24-12-2026_den_26-12-2026.xlsx"
+    );
+
+    const bytes = await buildFeeGuestReportWorkbookBytes(report);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(bytes) as unknown as ArrayBuffer);
+
+    const sheet = wb.getWorksheet("Báo cáo khách hàng");
+    expect(sheet).toBeDefined();
+    expect(sheet!.getRow(2).getCell(1).value).toBe("NGÀY");
+    expect(sheet!.getRow(2).getCell(2).value).toBe("HỌ TÊN");
+    expect(sheet!.getRow(3).getCell(1).value).toBe("24/12/2026");
+    expect(sheet!.getRow(3).getCell(4).value).toBe("Khách 24");
+    expect(sheet!.getRow(4).getCell(1).value).toBe("26/12/2026");
+    expect(sheet!.getRow(4).getCell(4).value).toBe("Khách 26");
+    expect(sheet!.getRow(4).getCell(8).value).toBe("Fee đèn");
+  });
+});

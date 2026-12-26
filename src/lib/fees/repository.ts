@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
 import type {
+  FeeGuestReportData,
+  FeeGuestReportEntryItem,
+  FeeGuestReportQueryFilters,
+  FeeGuestReportRosterItem,
   FeePeriodQueryFilters,
   SetFeePeriodStatusInput,
   SignFeeInput,
@@ -708,6 +712,133 @@ export function recordFeeExportAudit(
       teamId: meta.teamId ?? null,
       rowCount: meta.rowCount,
     },
-    reason: `Xuất file Excel tổng hợp 3 bảng fee kỳ ${meta.periodCode}`,
+    reason: `Xuất file Excel Ký fee (${meta.periodCode})`,
   });
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_GUEST_REPORT_DAYS = 93;
+
+export function validateGuestReportDateRange(
+  startDate: string,
+  endDate: string
+): { startDate: string; endDate: string } {
+  const s = (startDate ?? "").trim();
+  const e = (endDate ?? "").trim();
+  if (!ISO_DATE_RE.test(s) || !ISO_DATE_RE.test(e)) {
+    throw new Error("Khoảng ngày không hợp lệ (định dạng YYYY-MM-DD).");
+  }
+  const sDate = new Date(`${s}T00:00:00Z`);
+  const eDate = new Date(`${e}T00:00:00Z`);
+  if (
+    Number.isNaN(sDate.getTime()) ||
+    Number.isNaN(eDate.getTime()) ||
+    sDate.toISOString().slice(0, 10) !== s ||
+    eDate.toISOString().slice(0, 10) !== e
+  ) {
+    throw new Error("Ngày bắt đầu hoặc ngày kết thúc không tồn tại.");
+  }
+  if (s > e) {
+    throw new Error("Ngày bắt đầu không được lớn hơn ngày kết thúc.");
+  }
+  const spanDays =
+    Math.floor((eDate.getTime() - sDate.getTime()) / 86_400_000) + 1;
+  if (spanDays > MAX_GUEST_REPORT_DAYS) {
+    throw new Error(
+      `Khoảng thời gian xuất tối đa ${MAX_GUEST_REPORT_DAYS} ngày mỗi lần.`
+    );
+  }
+  return { startDate: s, endDate: e };
+}
+
+export function getDailyGuestReportForUser(
+  actor: SessionUser,
+  filters: FeeGuestReportQueryFilters
+): FeeGuestReportData {
+  const { startDate, endDate } = validateGuestReportDateRange(
+    filters.startDate,
+    filters.endDate
+  );
+  const db = loadSandboxDb();
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+
+  const visibleEntries = db.feeEntries
+    .filter((entry) => {
+      if (entry.isVoided) return false;
+      if (entry.feeDate < startDate || entry.feeDate > endDate) return false;
+      const emp = empMap.get(entry.employeeId);
+      if (!emp) return false;
+      if (!canReadFeesForEmployee(actor, emp)) return false;
+      if (filters.teamId && emp.teamId !== filters.teamId) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.feeDate !== b.feeDate) return a.feeDate.localeCompare(b.feeDate);
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+
+  const employeesWithEntries = new Set(visibleEntries.map((e) => e.employeeId));
+  const rosterCandidates: Array<
+    FeeGuestReportRosterItem & { contractType: string }
+  > = [];
+
+  for (const emp of db.employees) {
+    if (!canReadFeesForEmployee(actor, emp)) continue;
+    if (filters.teamId && emp.teamId !== filters.teamId) continue;
+    const hasCd = Boolean(emp.cdCode && emp.cdCode.trim().length > 0);
+    const isActive = emp.employmentStatus !== "resigned";
+    if ((hasCd && isActive) || employeesWithEntries.has(emp.id)) {
+      const team = emp.teamId ? teamMap.get(emp.teamId) ?? null : null;
+      const pos = posMap.get(emp.positionId);
+      rosterCandidates.push({
+        employeeId: emp.id,
+        fullName: emp.fullName,
+        cdCode: emp.cdCode,
+        employeeCode: emp.employeeCode,
+        teamCode: team?.code ?? null,
+        positionCode: pos?.code ?? "CADDIE_C",
+        contractType: emp.contractType,
+      });
+    }
+  }
+
+  rosterCandidates.sort((a, b) => {
+    const teamDiff = teamSortRank(a.teamCode) - teamSortRank(b.teamCode);
+    if (teamDiff !== 0) return teamDiff;
+    const roleDiff =
+      positionContractSortRank(a.positionCode, a.contractType) -
+      positionContractSortRank(b.positionCode, b.contractType);
+    if (roleDiff !== 0) return roleDiff;
+    const cdDiff = sortCdCodeAsc(a.cdCode, b.cdCode);
+    if (cdDiff !== 0) return cdDiff;
+    return a.fullName.localeCompare(b.fullName, "vi");
+  });
+
+  const roster: FeeGuestReportRosterItem[] = rosterCandidates.map(
+    ({ contractType: _contractType, ...rest }) => rest
+  );
+
+  const entries: FeeGuestReportEntryItem[] = visibleEntries.map((entry) => ({
+    id: entry.id,
+    employeeId: entry.employeeId,
+    feeDate: entry.feeDate,
+    feeCategory: entry.feeCategory,
+    holes: entry.holes,
+    feeValue: entry.feeValue,
+    guestName: entry.guestName ?? null,
+    bdcLast4: entry.bdcLast4 ?? null,
+    cartNumber: entry.cartNumber ?? null,
+    note: entry.note,
+    recordedByName: entry.recordedByName,
+    createdAt: entry.createdAt,
+  }));
+
+  return {
+    startDate,
+    endDate,
+    roster,
+    entries,
+  };
 }

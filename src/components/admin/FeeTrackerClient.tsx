@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { FeeExcelExportButton } from "@/components/admin/FeeExcelExportButton";
+import { FeeGuestReportExportButton } from "@/components/admin/FeeGuestReportExportButton";
 import {
   BOOKING_NIGHT_FLAT_FEE_VALUE,
   FEE_CATEGORY_META,
@@ -867,12 +868,22 @@ export function FeeTrackerClient({
 
           <div className="flex flex-wrap items-center gap-2">
             {canExport && (
-              <FeeExcelExportButton
-                periodCode={overview.periodCode}
-                teamId={filterTeamId || undefined}
-                label="Xuất Excel 3 bảng"
-                onStatusChange={setFeedback}
-              />
+              <>
+                <FeeExcelExportButton
+                  periodCode={overview.periodCode}
+                  teamId={filterTeamId || undefined}
+                  label="Xuất Excel 3 bảng"
+                  onStatusChange={setFeedback}
+                />
+                <FeeGuestReportExportButton
+                  todayIso={todayIso}
+                  periodStartDate={overview.startDate}
+                  periodEndDate={overview.endDate}
+                  periodLabel={overview.periodLabel}
+                  teamId={filterTeamId || undefined}
+                  onStatusChange={setFeedback}
+                />
+              </>
             )}
 
             {canManagePeriods && (
