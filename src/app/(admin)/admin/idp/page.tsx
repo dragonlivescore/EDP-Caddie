@@ -72,9 +72,19 @@ export default async function AdminIdpPage({
       ? rawTab
       : "sessions";
 
+  // Chọn đúng Khung 3 nhóm cốt lõi (bỏ Nhóm 4 & không lấy nhầm khung đánh giá tháng)
   const activeFramework =
-    frameworks.find((f) => f.isActive) ?? frameworks[0] ?? null;
+    frameworks.find(
+      (f) =>
+        f.isActive &&
+        f.frameworkScope !== "monthly" &&
+        f.scoringMode !== "group_direct"
+    ) ??
+    frameworks.find((f) => f.isActive) ??
+    frameworks[0] ??
+    null;
   const competencyGroups = (activeFramework?.groups ?? [])
+    .filter((g) => g.isActive !== false && !g.isBonus)
     .slice()
     .sort((a, b) => a.displayOrder - b.displayOrder)
     .map((g) => ({

@@ -103,19 +103,37 @@ export interface AssessmentScopeOptions {
   employeeTeamType?: TeamType | null;
   cycleType?: AssessmentCycleType;
   unlockedMilestones?: TrainingMilestoneCode[];
+  bonusAwarded?: boolean;
+  bonusNote?: string | null;
+  includeInactiveGroups?: boolean;
 }
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function isMonthlyGroupDirectFramework(
+  framework: Pick<CompetencyFramework, "scoringMode" | "frameworkScope">,
+  cycleType?: AssessmentCycleType
+): boolean {
+  return (
+    cycleType === "monthly" ||
+    framework.scoringMode === "group_direct" ||
+    framework.frameworkScope === "monthly"
+  );
+}
+
 export function getApplicableGroups(
   framework: CompetencyFramework,
-  employeeTeamType?: TeamType | null
+  employeeTeamType?: TeamType | null,
+  includeInactiveGroups = false
 ): CompetencyGroup[] {
   return [...framework.groups]
     .sort((a, b) => a.displayOrder - b.displayOrder)
     .filter((g) => {
+      if (!includeInactiveGroups && g.isActive === false) {
+        return false;
+      }
       if (!g.applicableTeamTypes || g.applicableTeamTypes.length === 0) {
         return true;
       }
@@ -136,10 +154,13 @@ export function isCriterionUnlocked(
 
 /**
  * Tính điểm theo từng nhóm và điểm tổng (thang 1.00 - 5.00).
- * - Chỉ tính trên các nhóm áp dụng cho đối tượng (VD: Nhóm E chỉ áp dụng cho Assistant & Trainer).
+ * - Khung Định kỳ / Đào tạo CD Mới: 3 nhóm cốt lõi (A 40% + B 35% + C 25% = 100%).
+ * - Khung Hàng tháng (6 nhóm):
+ *   + 5 nhóm chính (M1 30% + M2 30% + M3 10% + M4 10% + M5 20% = 100%) tính trên thang 5.00.
+ *   + Nhóm 6 Khen thưởng (isBonus = true, 5%): tháng không có khen thưởng KHÔNG tính vào mẫu số;
+ *     tháng CÓ khen thưởng ốp thẳng +5% của 5 sao (+0.25 điểm) vào tổng điểm (chặn trần tối đa 5.00).
  * - Trong kỳ Đánh giá CD Mới, các tiêu chí chưa mở khóa theo tiến độ đào tạo không tính vào mẫu số.
  * - Tiêu chí chọn N/A hoặc bỏ trống bị loại khỏi mẫu số (tuyệt đối không quy thành 0).
- * - Điểm tổng chia chuẩn hóa trên tổng trọng số các nhóm áp dụng (Method 1: A 40 + B 35 + C 25 = 100; thêm E 20 = 120).
  */
 export function calculateAssessmentScores(
   framework: CompetencyFramework,
@@ -154,7 +175,11 @@ export function calculateAssessmentScores(
     responseMap.set(r.criteriaId, r);
   }
 
-  const applicableGroups = getApplicableGroups(framework, opts?.employeeTeamType);
+  const applicableGroups = getApplicableGroups(
+    framework,
+    opts?.employeeTeamType,
+    opts?.includeInactiveGroups
+  );
 
   let answeredCount = 0;
   let naCount = 0;
@@ -162,6 +187,8 @@ export function calculateAssessmentScores(
 
   let totalWeightedScoreSum = 0;
   let totalActiveGroupWeight = 0;
+  let bonusPoints = 0;
+  let bonusAwarded = false;
 
   const groupResults = applicableGroups.map((group) => {
     const sortedCriteria = [...group.criteria]
@@ -169,6 +196,30 @@ export function calculateAssessmentScores(
       .filter((c) =>
         isCriterionUnlocked(c, opts?.cycleType, opts?.unlockedMilestones)
       );
+
+    if (group.isBonus) {
+      const bonusCrit = sortedCriteria[0];
+      const bonusResp = bonusCrit ? responseMap.get(bonusCrit.id) : undefined;
+      const awarded =
+        typeof opts?.bonusAwarded === "boolean"
+          ? opts.bonusAwarded
+          : Boolean(bonusResp && !bonusResp.isNa && bonusResp.score !== null && bonusResp.score > 0);
+      if (awarded) {
+        bonusAwarded = true;
+        bonusPoints = round2(bonusPoints + (group.weightPercent / 100) * 5);
+      }
+      return {
+        groupId: group.id,
+        groupCode: group.code,
+        groupName: group.name,
+        weightPercent: group.weightPercent,
+        isBonus: true,
+        score: awarded ? 5 : null,
+        scoredCriteriaCount: awarded ? 1 : 0,
+        naCriteriaCount: awarded ? 0 : 1,
+        totalCriteriaCount: sortedCriteria.length,
+      };
+    }
 
     let groupWeightedSum = 0;
     let groupActiveWeight = 0;
@@ -209,6 +260,7 @@ export function calculateAssessmentScores(
       groupCode: group.code,
       groupName: group.name,
       weightPercent: group.weightPercent,
+      isBonus: false,
       score: groupScore,
       scoredCriteriaCount,
       naCriteriaCount: groupNaCount,
@@ -216,13 +268,23 @@ export function calculateAssessmentScores(
     };
   });
 
-  const totalScore =
+  const baseScore =
     totalActiveGroupWeight > 0
       ? round2(totalWeightedScoreSum / totalActiveGroupWeight)
       : null;
 
+  const totalScore =
+    baseScore !== null ? round2(Math.min(5, baseScore + bonusPoints)) : null;
+
+  const percentOfFive =
+    totalScore !== null ? round2((totalScore / 5) * 100) : null;
+
   return {
     totalScore,
+    baseScore,
+    bonusPoints,
+    bonusAwarded,
+    percentOfFive,
     groups: groupResults,
     answeredCount,
     naCount,
@@ -232,8 +294,13 @@ export function calculateAssessmentScores(
 
 /**
  * Kiểm tra điều kiện nộp phiếu đánh giá theo quy chế:
- * - Chỉ kiểm tra các nhóm áp dụng và các tiêu chí đã mở khóa theo đào tạo.
- * - Điểm mức 1, 2 và 5 bắt buộc có nhận xét >= 20 ký tự VÀ ít nhất 1 minh chứng đính kèm.
+ * - Đánh giá Tháng (group_direct):
+ *   + Bắt buộc chọn mức 1–5 cho đủ 5 nhóm chính (M1–M5).
+ *   + Nhận xét chung là tùy chọn (KHÔNG bắt buộc nhận xét >= 20 ký tự hay minh chứng cho mức 1, 2, 5).
+ *   + Nếu bật Khen thưởng (+5%): BẮT BUỘC nhập ghi chú lý do khen thưởng.
+ * - Đánh giá Định kỳ / CD Mới:
+ *   + Chỉ kiểm tra các nhóm áp dụng và tiêu chí đã mở khóa theo đào tạo.
+ *   + Điểm mức 1, 2 và 5 bắt buộc có nhận xét >= 20 ký tự VÀ ít nhất 1 minh chứng đính kèm.
  */
 export function validateEvaluationSubmission(
   framework: CompetencyFramework,
@@ -256,10 +323,36 @@ export function validateEvaluationSubmission(
     );
   }
 
+  const isMonthly = isMonthlyGroupDirectFramework(framework, opts?.cycleType);
   const errors: ValidationIssue[] = [];
-  const applicableGroups = getApplicableGroups(framework, opts?.employeeTeamType);
+  const applicableGroups = getApplicableGroups(
+    framework,
+    opts?.employeeTeamType,
+    opts?.includeInactiveGroups
+  );
 
   for (const group of applicableGroups) {
+    if (group.isBonus) {
+      const bonusCrit = group.criteria[0];
+      const bonusResp = bonusCrit ? responseMap.get(bonusCrit.id) : undefined;
+      const awarded =
+        typeof opts?.bonusAwarded === "boolean"
+          ? opts.bonusAwarded
+          : Boolean(bonusResp && !bonusResp.isNa && bonusResp.score !== null && bonusResp.score > 0);
+      if (awarded) {
+        const noteText = (opts?.bonusNote ?? bonusResp?.comment ?? "").trim();
+        if (noteText.length < 3) {
+          errors.push({
+            criteriaId: bonusCrit?.id ?? group.id,
+            code: group.code,
+            message:
+              "Khi bật Khen thưởng (+5%), bắt buộc nhập ghi chú lý do khen thưởng (tối thiểu 3 ký tự).",
+          });
+        }
+      }
+      continue;
+    }
+
     const sortedCriteria = [...group.criteria]
       .sort((a, b) => a.displayOrder - b.displayOrder)
       .filter((c) =>
@@ -276,8 +369,10 @@ export function validateEvaluationSubmission(
         if (crit.isRequired) {
           errors.push({
             criteriaId: crit.id,
-            code: crit.code,
-            message: `Tiêu chí ${crit.code} (${crit.name}) chưa được chấm điểm.`,
+            code: isMonthly ? group.code : crit.code,
+            message: isMonthly
+              ? `Nhóm "${group.name}" chưa được chấm điểm (chọn bậc 1–5).`
+              : `Tiêu chí ${crit.code} (${crit.name}) chưa được chấm điểm.`,
           });
         }
         continue;
@@ -287,8 +382,10 @@ export function validateEvaluationSubmission(
         if (!crit.allowNa) {
           errors.push({
             criteriaId: crit.id,
-            code: crit.code,
-            message: `Tiêu chí ${crit.code} không cho phép chọn N/A.`,
+            code: isMonthly ? group.code : crit.code,
+            message: isMonthly
+              ? `Nhóm "${group.name}" không cho phép chọn N/A.`
+              : `Tiêu chí ${crit.code} không cho phép chọn N/A.`,
           });
         }
         continue;
@@ -297,13 +394,14 @@ export function validateEvaluationSubmission(
       if (resp.score === null || resp.score < 1 || resp.score > 5) {
         errors.push({
           criteriaId: crit.id,
-          code: crit.code,
-          message: `Tiêu chí ${crit.code} có mức điểm không hợp lệ.`,
+          code: isMonthly ? group.code : crit.code,
+          message: `Nhóm/tiêu chí ${crit.name} có mức điểm không hợp lệ.`,
         });
         continue;
       }
 
-      if (resp.score === 1 || resp.score === 2 || resp.score === 5) {
+      // Đánh giá tháng: ghi chú tùy chọn, bỏ bắt buộc nhận xét >= 20 ký tự & minh chứng
+      if (!isMonthly && (resp.score === 1 || resp.score === 2 || resp.score === 5)) {
         const commentLen = resp.comment.trim().length;
         if (commentLen < MANDATORY_COMMENT_MIN_LENGTH) {
           errors.push({
@@ -411,7 +509,14 @@ export const COMPETENCY_GROUP_DISPLAY: Record<
   A: { shortCode: "N1", groupLabel: "Nhóm 1", name: "Chuyên môn, nghiệp vụ" },
   B: { shortCode: "N2", groupLabel: "Nhóm 2", name: "Dịch vụ khách hàng" },
   C: { shortCode: "N3", groupLabel: "Nhóm 3", name: "Ý thức, kỷ luật" },
+  // Legacy mapping giữ lại để hiển thị dữ liệu lịch sử cũ nếu có
   E: { shortCode: "N4", groupLabel: "Nhóm 4", name: "Hỗ trợ & Đào tạo" },
+  M1: { shortCode: "M1", groupLabel: "Nhóm 1", name: "Ý thức, thái độ làm việc" },
+  M2: { shortCode: "M2", groupLabel: "Nhóm 2", name: "Nghiệp vụ chuyên môn" },
+  M3: { shortCode: "M3", groupLabel: "Nhóm 3", name: "Kỹ năng giao tiếp" },
+  M4: { shortCode: "M4", groupLabel: "Nhóm 4", name: "Ngoại ngữ" },
+  M5: { shortCode: "M5", groupLabel: "Nhóm 5", name: "Kỷ luật" },
+  M6: { shortCode: "M6", groupLabel: "Khen thưởng", name: "Khen thưởng (+5%)" },
 };
 
 export function formatCompetencyGroupShortCode(code: string | null | undefined): string {

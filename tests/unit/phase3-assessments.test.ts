@@ -107,7 +107,7 @@ const CD_01_USER: SessionUser = {
 };
 
 describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Master = GOM & Đánh giá CD Mới", () => {
-  it("calculates weighted scores (Method 1: A 40%, B 35%, C 25%; +E 20% for Support/Trainer), excludes N/A, and maps quarter stars", () => {
+  it("calculates weighted scores (3 core groups: A 40%, B 35%, C 25%; Group 4 removed), excludes N/A, and maps quarter stars", () => {
     const fw = createDefaultFrameworkV1();
     expect(getApplicableGroups(fw, "caddie_squad").map((g) => g.code)).toEqual([
       "A",
@@ -118,12 +118,11 @@ describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Ma
       "A",
       "B",
       "C",
-      "E",
     ]);
 
     const allCriteria = fw.groups.flatMap((g) => g.criteria);
 
-    // Group A = 40%, mark A1 = 5, A2 = N/A, rest of A = 3 (6 items); Groups B/C/E = 4
+    // Group A = 40%, mark A1 = 5, A2 = N/A, rest of A = 3 (6 items); Groups B/C = 4
     const responses = allCriteria.map((c) => {
       if (c.code === "A1") {
         return { criteriaId: c.id, score: 5 as const, isNa: false, comment: "" };
@@ -137,7 +136,7 @@ describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Ma
       return { criteriaId: c.id, score: 4 as const, isNa: false, comment: "" };
     });
 
-    // Regular CD: Nhóm E tự động ẩn -> tổng trọng số 100% (A 40 + B 35 + C 25)
+    // Toàn bộ CD & Assistant/Trainer dùng chung 3 nhóm cốt lõi = 100% (A 40 + B 35 + C 25)
     const cdSummary = calculateAssessmentScores(fw, responses, {
       employeeTeamType: "caddie_squad",
     });
@@ -150,13 +149,11 @@ describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Ma
     // Total = 3.29 * 0.40 + 4.00 * 0.60 = 1.316 + 2.4 = 3.72
     expect(cdSummary.totalScore).toBe(3.72);
 
-    // Assistant/Trainer: bao gồm Nhóm E (+20%), chia chuẩn hóa trên 120%
     const asSummary = calculateAssessmentScores(fw, responses, {
       employeeTeamType: "assistant_squad",
     });
-    expect(asSummary.groups).toHaveLength(4);
-    // (3.29 * 40 + 4 * 35 + 4 * 25 + 4 * 20) / 120 = 451.6 / 120 = 3.76
-    expect(asSummary.totalScore).toBe(3.76);
+    expect(asSummary.groups).toHaveLength(3);
+    expect(asSummary.totalScore).toBe(3.72);
 
     // 4-step star mapping
     expect(scoreToQuarterStars(4.12)).toBe(4);
@@ -207,10 +204,11 @@ describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Ma
     resetSandboxDatabase(ADMIN_USER);
 
     const fws = listFrameworksForUser(CD_01_USER);
-    expect(fws[0].groups).toHaveLength(4);
+    const periodicFw = fws.find((f) => f.frameworkScope !== "monthly")!;
+    expect(periodicFw.groups).toHaveLength(3);
     expect(
-      fws[0].groups.reduce((acc, g) => acc + g.criteria.length, 0)
-    ).toBe(31);
+      periodicFw.groups.reduce((acc, g) => acc + g.criteria.length, 0)
+    ).toBe(24);
 
     const cycles = listCyclesForUser(MASTER_USER);
     const periodicCycle = cycles.find((c) => c.cycleType === "periodic")!;
@@ -375,9 +373,8 @@ describe("v3.1 Phase 3 — Khung năng lực A/B/C/E, 4 nấc sao, Quyền CD Ma
     );
     expect(publishedCycle.status).toBe("published");
 
-    // Kiểm tra đồng bộ điểm & lịch sử công tác bất biến
+    // Kiểm tra đồng bộ điểm cuối trên phiếu & lịch sử công tác bất biến (kỳ định kỳ không ghi đè sao tháng trên hồ sơ)
     const empDetailAfterPublish = getEmployeeDetailForUser(MASTER_USER, "emp-cd-01")!;
-    expect(empDetailAfterPublish.employee.edpTotalScore).toBe(3.85);
     expect(
       empDetailAfterPublish.history.some(
         (h) => h.eventType === "assessment_completed" && h.title.includes(newCycle.name)

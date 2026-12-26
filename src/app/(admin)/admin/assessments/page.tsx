@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, Clock } from "lucide-react";
 import { requirePermissionSession } from "@/lib/auth/session";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
+import { getCurrentMonthlyPeriodKey } from "@/lib/assessments/monthly-period";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { getDataRepository } from "@/lib/data/provider";
 import {
@@ -43,6 +44,24 @@ export default async function AdminAssessmentsPage() {
   }
   const assessmentRepo = getAssessmentRepository();
   const dataRepo = getDataRepository();
+  const currentMonthlyPeriodKey = getCurrentMonthlyPeriodKey();
+
+  // Tự động khởi tạo kỳ đánh giá hàng tháng hiện tại (26 tháng trước → 25 tháng sau) cho quản lý
+  const isEmployeeOnly =
+    session.roles.length > 0 &&
+    session.roles.every((r) => r === "caddy_employee");
+  let initialMonthlyCycle = null;
+  if (!isEmployeeOnly) {
+    try {
+      initialMonthlyCycle = await assessmentRepo.ensureMonthlyCycleForUser(
+        session,
+        currentMonthlyPeriodKey
+      );
+    } catch {
+      // Fallback sang danh sách kỳ sẵn có nếu không tạo được tự động
+    }
+  }
+
   const [cycles, frameworks, { teams }, myAssessments] = await Promise.all([
     assessmentRepo.listCyclesForUser(session),
     assessmentRepo.listFrameworksForUser(session),
@@ -51,7 +70,11 @@ export default async function AdminAssessmentsPage() {
       ? assessmentRepo.listMyAssessmentsForUser(session)
       : Promise.resolve([]),
   ]);
-  const selectedCycleId = cycles[0]?.id || "";
+  const selectedCycleId =
+    initialMonthlyCycle?.id ||
+    cycles.find((c) => c.cycleType === "monthly")?.id ||
+    cycles[0]?.id ||
+    "";
   const canCalibrate = canCalibrateAssessments(session);
   const [assignments, calibration] = selectedCycleId
     ? await Promise.all([
@@ -69,10 +92,10 @@ export default async function AdminAssessmentsPage() {
           Quản trị Đánh giá Năng lực
         </p>
         <h1 className="text-xl sm:text-2xl font-bold text-[#13221d] mt-0.5">
-          Khung năng lực &amp; Kỳ Đánh giá 11 bước
+          Đánh giá Hàng tháng (26 → 25) &amp; Đánh giá Định kỳ / CD Mới
         </h1>
         <p className="text-xs sm:text-sm text-[#54665f] mt-1">
-          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Tự động liên kết dữ liệu Phạt &amp; Nghỉ/Đổi ca vào nhóm Ý thức &amp; Kỷ luật.
+          Vai trò: <strong>{ROLE_META[session.primaryRole].label}</strong> · Đánh giá tháng tự động (6 nhóm) quyết định số sao hồ sơ Caddie; đối chiếu trực tiếp Phạt, Nghỉ, Đổi ca, Đổi CD.
         </p>
       </div>
 
@@ -83,6 +106,7 @@ export default async function AdminAssessmentsPage() {
       <AssessmentsHubClient
         initialCycles={cycles}
         initialSelectedCycleId={selectedCycleId}
+        initialMonthlyPeriodKey={initialMonthlyCycle?.periodKey || currentMonthlyPeriodKey}
         initialAssignments={assignments}
         initialCalibration={calibration}
         initialFrameworks={frameworks}

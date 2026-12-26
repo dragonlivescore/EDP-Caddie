@@ -5,6 +5,7 @@ import { getAssessmentRepository } from "@/lib/assessments/provider";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { LogoutButton } from "@/components/layout/LogoutButton";
 import { AssessmentEvaluateClient } from "@/components/admin/AssessmentEvaluateClient";
+import { MonthlyEvaluateClient } from "@/components/admin/assessments/MonthlyEvaluateClient";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,9 @@ export default async function MyProfileAssessmentPage({
             </Link>
             <div className="min-w-0">
               <p className="text-sm font-bold text-[#13221d] truncate">
-                Phiếu Tự Đánh giá &amp; Kết quả EDP
+                {detail.cycle.cycleType === "monthly"
+                  ? "Kết quả Đánh giá Năng lực Tháng"
+                  : "Phiếu Tự Đánh giá & Kết quả EDP"}
               </p>
               <p className="text-[11px] text-[#54665f] truncate">
                 Dragon Golf Links · {detail.cycle.name}
@@ -55,11 +58,18 @@ export default async function MyProfileAssessmentPage({
       </header>
 
       <main className="px-3.5 sm:px-6 py-5 sm:py-6 pb-20">
-        <AssessmentEvaluateClient
-          initialDetail={detail}
-          backHref="/my-profile"
-          defaultMode="self"
-        />
+        {detail.cycle.cycleType === "monthly" ? (
+          <MonthlyEvaluateClient
+            initialDetail={detail}
+            backHref="/my-profile"
+          />
+        ) : (
+          <AssessmentEvaluateClient
+            initialDetail={detail}
+            backHref="/my-profile"
+            defaultMode="self"
+          />
+        )}
       </main>
     </div>
   );

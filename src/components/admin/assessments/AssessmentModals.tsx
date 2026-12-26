@@ -22,7 +22,7 @@ export interface EditCycleFormState {
   id: string;
   code: string;
   name: string;
-  periodType: "quarterly" | "semi_annual" | "annual";
+  periodType: "monthly" | "quarterly" | "semi_annual" | "annual";
   startDate: string;
   endDate: string;
   selfReviewDeadline: string;
@@ -251,11 +251,17 @@ export function AssessmentModals({
                   }
                   className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
                 >
-                  {frameworks.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.versionLabel} — {f.name}
-                    </option>
-                  ))}
+                  {frameworks
+                    .filter(
+                      (f) =>
+                        f.frameworkScope !== "monthly" &&
+                        f.scoringMode !== "group_direct"
+                    )
+                    .map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.versionLabel} — {f.name}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>
@@ -313,6 +319,7 @@ export function AssessmentModals({
                         ? {
                             ...p,
                             periodType: e.target.value as
+                              | "monthly"
                               | "quarterly"
                               | "semi_annual"
                               | "annual",
@@ -322,6 +329,7 @@ export function AssessmentModals({
                   }
                   className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
                 >
+                  <option value="monthly">Hằng Tháng (26 → 25)</option>
                   <option value="semi_annual">6 Tháng</option>
                   <option value="quarterly">Hằng Quý</option>
                   <option value="annual">Hằng Năm</option>

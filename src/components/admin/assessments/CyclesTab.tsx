@@ -25,7 +25,7 @@ import {
   ASSIGNMENT_STATUS_META,
   CYCLE_STATUS_META,
   getActiveStepIndex,
-  WORKFLOW_11_STEPS,
+  getWorkflowStepsForCycle,
 } from "./constants";
 
 export function CyclesTab({
@@ -81,7 +81,11 @@ export function CyclesTab({
   onOpenDeleteCycle: () => void;
   onAutoAssignCycle: () => void;
 }) {
-  const activeStepIdx = getActiveStepIndex(currentCycle.status);
+  const activeStepIdx = getActiveStepIndex(
+    currentCycle.status,
+    currentCycle.cycleType
+  );
+  const workflowSteps = getWorkflowStepsForCycle(currentCycle.cycleType);
   const canEditThisCycle =
     currentCycle.status !== "locked" &&
     (permissions.canManageCycles ||
@@ -340,7 +344,7 @@ export function CyclesTab({
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer disabled:opacity-50"
                   >
                     <Lock className="w-3.5 h-3.5" />
-                    Khóa kỳ (Bước 11)
+                    Khóa kỳ
                   </button>
                 </>
               )}
@@ -357,10 +361,10 @@ export function CyclesTab({
           </div>
         </div>
 
-        {/* 11-Step Horizontal Strip */}
+        {/* Streamlined Progress Strip */}
         <div className="overflow-x-auto pb-1">
           <div className="flex items-center gap-1.5 min-w-max">
-            {WORKFLOW_11_STEPS.map((label, idx) => {
+            {workflowSteps.map((label, idx) => {
               const done = idx < activeStepIdx;
               const active = idx === activeStepIdx;
               return (

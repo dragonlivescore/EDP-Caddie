@@ -15,8 +15,34 @@ import type {
 } from "@/types/domain";
 import type { ResponseInputItem } from "./scoring";
 
+export interface MonthlyBatchEvaluationItem {
+  assignmentId: string;
+  /** Map mã nhóm (M1..M5) hoặc criteriaId -> điểm 1..5 */
+  groupScores: Record<string, 1 | 2 | 3 | 4 | 5 | null>;
+  bonusAwarded: boolean;
+  bonusNote?: string | null;
+  generalComment?: string | null;
+}
+
 export interface AssessmentRepository {
   readonly mode: "sandbox" | "supabase";
+
+  ensureMonthlyCycleForUser(
+    actor: SessionUser,
+    periodKey?: string | null
+  ): Promise<AssessmentCycleView>;
+
+  batchSaveMonthlyEvaluationsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      items: MonthlyBatchEvaluationItem[];
+      submit: boolean;
+    }
+  ): Promise<{
+    savedCount: number;
+    assignments: AssessmentAssignmentListItem[];
+  }>;
 
   listFrameworksForUser(actor: SessionUser): Promise<CompetencyFramework[]>;
 
@@ -142,6 +168,9 @@ export interface AssessmentRepository {
         description?: string | null;
         referenceUrl?: string | null;
       }>;
+      bonusAwarded?: boolean;
+      bonusNote?: string | null;
+      generalComment?: string | null;
       submit: boolean;
     }
   ): Promise<AssessmentAssignmentDetail>;

@@ -1,11 +1,16 @@
-import type { AssessmentRepository } from "./interface";
+import type {
+  AssessmentRepository,
+  MonthlyBatchEvaluationItem,
+} from "./interface";
 import {
   acknowledgeOrAppealAssignmentForUser,
+  batchSaveMonthlyEvaluationsForUser,
   bulkAssignEmployeesToCycleForUser,
   calibrateAssignmentForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
   deleteCycleForUser,
+  ensureMonthlyCycleForUser,
   getActiveCycleDashboardSnippet,
   getAssignmentDetailForUser,
   getCalibrationOverviewForUser,
@@ -66,7 +71,10 @@ import {
 } from "@/lib/idp/supabase-mappers";
 import type { SupabaseClientFactory } from "@/lib/data/supabase-repository";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+} from "@/lib/supabase/server";
 import type {
   AssessmentAssignmentDetail,
   AssessmentAssignmentListItem,
@@ -229,6 +237,8 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         name: cloned.name,
         version_label: cloned.versionLabel,
         description: cloned.description,
+        scoring_mode: cloned.scoringMode ?? "criteria_average",
+        framework_scope: cloned.frameworkScope ?? "periodic",
         is_active: cloned.isActive,
         is_locked: cloned.isLocked,
         created_by: cloned.createdBy,
@@ -251,6 +261,8 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         weight_percent: g.weightPercent,
         display_order: g.displayOrder,
         ops_reference_enabled: g.opsReferenceEnabled,
+        is_bonus: Boolean(g.isBonus),
+        is_active: g.isActive !== false,
         applicable_team_types: g.applicableTeamTypes ?? [],
         created_at: cloned.createdAt,
         updated_at: cloned.updatedAt,
@@ -297,6 +309,149 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     const client = await this.getClient();
     const snapshot = await this.loadSnapshot(client);
     return runWithDbSnapshot(snapshot, () => listCyclesForUser(actor));
+  }
+
+  async ensureMonthlyCycleForUser(
+    actor: SessionUser,
+    periodKey?: string | null
+  ): Promise<AssessmentCycleView> {
+    const client = await this.getClient();
+    const adminClient = this.customClientFactory
+      ? null
+      : ((createSupabaseAdminClient() as unknown as SupabaseLikeClient | null) ??
+          null);
+    const readClient = adminClient ?? client;
+    const snapshot = await this.loadSnapshot(readClient);
+
+    const beforeCycleIds = new Set(snapshot.assessmentCycles.map((c) => c.id));
+    const beforeAsgIds = new Set(
+      snapshot.assessmentAssignments.map((a) => a.id)
+    );
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const view = runWithDbSnapshot(snapshot, () =>
+      ensureMonthlyCycleForUser(actor, periodKey)
+    );
+
+    const newCycles = snapshot.assessmentCycles.filter(
+      (c) => !beforeCycleIds.has(c.id)
+    );
+    if (newCycles.length === 0) {
+      return view;
+    }
+
+    const writeClient = adminClient ?? client;
+    const newAssignments = snapshot.assessmentAssignments.filter(
+      (a) => !beforeAsgIds.has(a.id)
+    );
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+
+    try {
+      await insertRows(
+        writeClient,
+        "assessment_cycles",
+        newCycles.map(assessmentCycleToRow)
+      );
+    } catch (cycleErr) {
+      const msg = cycleErr instanceof Error ? cycleErr.message : String(cycleErr);
+      if (msg.includes("23505") || msg.toLowerCase().includes("duplicate")) {
+        // Race condition: kỳ tháng vừa được tạo đồng thời bởi phiên khác
+        const refreshed = await this.loadSnapshot(readClient);
+        return runWithDbSnapshot(refreshed, () =>
+          ensureMonthlyCycleForUser(actor, periodKey)
+        );
+      }
+      throw cycleErr;
+    }
+
+    try {
+      await insertRows(
+        writeClient,
+        "assessment_assignments",
+        newAssignments.map(assessmentAssignmentToRow)
+      );
+    } catch (asgErr) {
+      for (const c of newCycles) {
+        await writeClient.from("assessment_cycles").delete().eq("id", c.id);
+      }
+      throw asgErr;
+    }
+    for (const c of newCycles) {
+      await updateRowById(writeClient, "competency_frameworks", c.frameworkId, {
+        is_locked: true,
+        updated_at: c.updatedAt,
+      });
+    }
+    await insertRows(writeClient, "audit_logs", newAudits.map(auditLogToRow));
+    return view;
+  }
+
+  async batchSaveMonthlyEvaluationsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      items: MonthlyBatchEvaluationItem[];
+      submit: boolean;
+    }
+  ): Promise<{
+    savedCount: number;
+    assignments: AssessmentAssignmentListItem[];
+  }> {
+    const client = await this.getClient();
+    const snapshot = await this.loadSnapshot(client);
+
+    const prevRespById = new Map(
+      snapshot.assessmentResponses.map((r) => [r.id, JSON.stringify(r)])
+    );
+    const prevAsgById = new Map(
+      snapshot.assessmentAssignments.map((a) => [a.id, JSON.stringify(a)])
+    );
+    const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      batchSaveMonthlyEvaluationsForUser(actor, cycleId, input)
+    );
+
+    const targetIds = new Set(input.items.map((i) => i.assignmentId));
+    const changedResponses = snapshot.assessmentResponses.filter(
+      (r) =>
+        targetIds.has(r.assignmentId) &&
+        (!prevRespById.has(r.id) || prevRespById.get(r.id) !== JSON.stringify(r))
+    );
+    await upsertRows(
+      client,
+      "assessment_responses",
+      changedResponses.map(assessmentResponseToRow),
+      "assignment_id,criteria_id,responder_type"
+    );
+
+    for (const asg of snapshot.assessmentAssignments) {
+      if (!targetIds.has(asg.id)) continue;
+      if (prevAsgById.get(asg.id) !== JSON.stringify(asg)) {
+        await updateRowById(client, "assessment_assignments", asg.id, {
+          status: asg.status,
+          manager_total_score: asg.managerTotalScore,
+          calibrated_total_score: asg.calibratedTotalScore,
+          final_total_score: asg.finalTotalScore,
+          bonus_awarded: Boolean(asg.bonusAwarded),
+          bonus_note: asg.bonusNote ?? null,
+          general_comment: asg.generalComment ?? null,
+          group_scores_json: asg.groupScoresJson,
+          ops_snapshot_json: asg.opsSnapshotJson,
+          manager_submitted_at: asg.managerSubmittedAt,
+          revision_note: asg.revisionNote ?? null,
+          updated_at: asg.updatedAt,
+        });
+      }
+    }
+
+    const newAudits = snapshot.auditLogs.filter(
+      (a) => !beforeAuditIds.has(a.id)
+    );
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+    return result;
   }
 
   async createCycleForUser(
@@ -836,6 +991,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         description?: string | null;
         referenceUrl?: string | null;
       }>;
+      bonusAwarded?: boolean;
+      bonusNote?: string | null;
+      generalComment?: string | null;
       submit: boolean;
     }
   ): Promise<AssessmentAssignmentDetail> {
@@ -889,9 +1047,12 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
         manager_submitted_at: asg.managerSubmittedAt,
         updated_at: asg.updatedAt,
       };
-      // Trigger 0020 khóa cột revision_note với tự đánh giá (self): chỉ cập nhật revision_note từ luồng manager/trainer
+      // Trigger 0020 & 0028 khóa cột revision_note, bonus_awarded, bonus_note, general_comment với tự đánh giá (self)
       if (input.responderType !== "self") {
         updatePayload.revision_note = asg.revisionNote ?? null;
+        updatePayload.bonus_awarded = Boolean(asg.bonusAwarded);
+        updatePayload.bonus_note = asg.bonusNote ?? null;
+        updatePayload.general_comment = asg.generalComment ?? null;
       }
       await updateRowById(client, "assessment_assignments", asg.id, updatePayload);
     }

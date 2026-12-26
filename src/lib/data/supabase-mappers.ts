@@ -571,6 +571,8 @@ export function rowsToCompetencyFrameworks(params: {
       weightPercent: num(row.weight_percent, 0),
       displayOrder: num(row.display_order, 1),
       opsReferenceEnabled: bool(row.ops_reference_enabled, false),
+      isBonus: bool(row.is_bonus, false),
+      isActive: bool(row.is_active, true),
       applicableTeamTypes: teamTypes.length > 0 ? teamTypes : null,
       criteria: criteriaByGroup.get(id) ?? [],
     });
@@ -588,6 +590,12 @@ export function rowsToCompetencyFrameworks(params: {
       name: str(row.name),
       versionLabel: str(row.version_label, "v1.0"),
       description: str(row.description),
+      scoringMode: str(row.scoring_mode, "criteria_average") as
+        | "criteria_average"
+        | "group_direct",
+      frameworkScope: str(row.framework_scope, "periodic") as
+        | "monthly"
+        | "periodic",
       isActive: bool(row.is_active, true),
       isLocked: bool(row.is_locked, false),
       createdBy: nullableStr(row.created_by),
@@ -605,6 +613,7 @@ export function rowToAssessmentCycle(row: SqlRow): AssessmentCycle {
     name: str(row.name),
     cycleType: str(row.cycle_type, "periodic") as AssessmentCycleType,
     periodType: str(row.period_type, "semi_annual") as AssessmentPeriodType,
+    periodKey: nullableStr(row.period_key),
     startDate: str(row.start_date),
     endDate: str(row.end_date),
     selfReviewDeadline: nullableStr(row.self_review_deadline),
@@ -631,6 +640,7 @@ export function assessmentCycleToRow(cycle: AssessmentCycle): SqlRow {
     name: cycle.name,
     cycle_type: cycle.cycleType,
     period_type: cycle.periodType,
+    period_key: cycle.periodKey ?? null,
     start_date: cycle.startDate,
     end_date: cycle.endDate,
     self_review_deadline: cycle.selfReviewDeadline,
@@ -665,6 +675,9 @@ export function rowToAssessmentAssignment(row: SqlRow): AssessmentAssignment {
     managerTotalScore: nullableNum(row.manager_total_score),
     calibratedTotalScore: nullableNum(row.calibrated_total_score),
     finalTotalScore: nullableNum(row.final_total_score),
+    bonusAwarded: bool(row.bonus_awarded, false),
+    bonusNote: nullableStr(row.bonus_note),
+    generalComment: nullableStr(row.general_comment),
     groupScoresJson: Array.isArray(row.group_scores_json)
       ? (row.group_scores_json as GroupScoreBreakdown[])
       : [],
@@ -696,6 +709,9 @@ export function assessmentAssignmentToRow(asg: AssessmentAssignment): SqlRow {
     manager_total_score: asg.managerTotalScore,
     calibrated_total_score: asg.calibratedTotalScore,
     final_total_score: asg.finalTotalScore,
+    bonus_awarded: Boolean(asg.bonusAwarded),
+    bonus_note: asg.bonusNote ?? null,
+    general_comment: asg.generalComment ?? null,
     group_scores_json: asg.groupScoresJson,
     ops_snapshot_json: asg.opsSnapshotJson,
     unlocked_milestones: asg.unlockedMilestones,

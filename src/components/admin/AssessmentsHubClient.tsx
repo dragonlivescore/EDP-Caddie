@@ -3,11 +3,13 @@
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  CalendarDays,
   ClipboardCheck,
   Plus,
   Scale,
   SlidersHorizontal,
 } from "lucide-react";
+import { getCurrentMonthlyPeriodKey } from "@/lib/assessments/monthly-period";
 import { scoreToQuarterStars } from "@/lib/assessments/scoring";
 import { cn } from "@/lib/utils";
 import type {
@@ -27,10 +29,12 @@ import { CalibrationTab } from "./assessments/CalibrationTab";
 import { CYCLE_STATUS_META } from "./assessments/constants";
 import { CyclesTab } from "./assessments/CyclesTab";
 import { FrameworkTab } from "./assessments/FrameworkTab";
+import { MonthlyAssessmentTab } from "./assessments/MonthlyAssessmentTab";
 
 export function AssessmentsHubClient({
   initialCycles,
   initialSelectedCycleId,
+  initialMonthlyPeriodKey,
   initialAssignments,
   initialCalibration,
   initialFrameworks,
@@ -39,6 +43,7 @@ export function AssessmentsHubClient({
 }: {
   initialCycles: AssessmentCycleView[];
   initialSelectedCycleId: string;
+  initialMonthlyPeriodKey?: string;
   initialAssignments: AssessmentAssignmentListItem[];
   initialCalibration: CalibrationOverview | null;
   initialFrameworks: CompetencyFramework[];
@@ -55,10 +60,13 @@ export function AssessmentsHubClient({
 }) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
-    "cycles" | "calibration" | "frameworks"
-  >("cycles");
+    "monthly" | "cycles" | "calibration" | "frameworks"
+  >("monthly");
 
   const [cycles, setCycles] = useState<AssessmentCycleView[]>(initialCycles);
+  const [monthlyPeriodKey, setMonthlyPeriodKey] = useState<string>(
+    initialMonthlyPeriodKey || getCurrentMonthlyPeriodKey()
+  );
   const [selectedCycleId, setSelectedCycleId] = useState<string>(
     initialSelectedCycleId
   );
@@ -98,6 +106,9 @@ export function AssessmentsHubClient({
     selfReviewDeadline: "2027-06-15",
     managerReviewDeadline: "2027-06-24",
     frameworkId:
+      initialFrameworks.find(
+        (f) => f.isActive && f.frameworkScope !== "monthly" && f.scoringMode !== "group_direct"
+      )?.id ||
       initialFrameworks.find((f) => f.isActive)?.id ||
       initialFrameworks[0]?.id ||
       "",
@@ -155,10 +166,36 @@ export function AssessmentsHubClient({
   });
   const [cloneVersionLabel, setCloneVersionLabel] = useState("");
 
-  const currentCycle = useMemo(
-    () => cycles.find((c) => c.id === selectedCycleId) || cycles[0] || null,
-    [cycles, selectedCycleId]
+  const periodicCycles = useMemo(
+    () => cycles.filter((c) => c.cycleType !== "monthly"),
+    [cycles]
   );
+
+  const currentMonthlyCycle = useMemo(
+    () =>
+      cycles.find(
+        (c) =>
+          c.cycleType === "monthly" &&
+          (c.periodKey === monthlyPeriodKey || c.id === selectedCycleId)
+      ) ||
+      cycles.find((c) => c.cycleType === "monthly") ||
+      null,
+    [cycles, monthlyPeriodKey, selectedCycleId]
+  );
+
+  const currentCycle = useMemo(() => {
+    if (activeTab === "monthly") {
+      return currentMonthlyCycle;
+    }
+    if (activeTab === "cycles") {
+      return (
+        periodicCycles.find((c) => c.id === selectedCycleId) ||
+        periodicCycles[0] ||
+        null
+      );
+    }
+    return cycles.find((c) => c.id === selectedCycleId) || cycles[0] || null;
+  }, [activeTab, currentMonthlyCycle, periodicCycles, cycles, selectedCycleId]);
 
   const cycleFetchSeqRef = useRef(0);
 
@@ -202,6 +239,83 @@ export function AssessmentsHubClient({
     setSelectedCycleId(cycleId);
     setBannerMsg(null);
     await refreshCycleData(cycleId);
+  }
+
+  async function handleSelectMonthlyPeriod(nextPeriodKey: string) {
+    const seq = ++cycleFetchSeqRef.current;
+    setBannerMsg(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/assessments/cycles/monthly/ensure", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ periodKey: nextPeriodKey }),
+      });
+      if (seq !== cycleFetchSeqRef.current) return;
+      const json = (await res.json()) as {
+        data?: {
+          cycle: AssessmentCycleView;
+          assignments: AssessmentAssignmentListItem[];
+        };
+        error?: string;
+      };
+      if (seq !== cycleFetchSeqRef.current) return;
+      if (!res.ok || !json.data) {
+        setBannerMsg({
+          type: "err",
+          text: json.error || "Không thể mở kỳ đánh giá tháng.",
+        });
+        return;
+      }
+      const { cycle: monthlyCycle, assignments: monthlyAssignments } = json.data;
+      setMonthlyPeriodKey(nextPeriodKey);
+      setCycles((prev) => {
+        const exists = prev.some((c) => c.id === monthlyCycle.id);
+        return exists
+          ? prev.map((c) => (c.id === monthlyCycle.id ? monthlyCycle : c))
+          : [monthlyCycle, ...prev];
+      });
+      setSelectedCycleId(monthlyCycle.id);
+      setAssignments(monthlyAssignments);
+      if (permissions.canCalibrate) {
+        const calRes = await fetch(
+          `/api/assessments/cycles/${monthlyCycle.id}/calibration`
+        );
+        if (seq !== cycleFetchSeqRef.current) return;
+        if (calRes.ok) {
+          const calJson = (await calRes.json()) as { data: CalibrationOverview };
+          if (seq !== cycleFetchSeqRef.current) return;
+          setCalibration(calJson.data);
+        }
+      }
+    } finally {
+      if (seq === cycleFetchSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }
+
+  function handleSwitchMainTab(
+    tab: "monthly" | "cycles" | "calibration" | "frameworks"
+  ) {
+    setActiveTab(tab);
+    setBannerMsg(null);
+    if (tab === "monthly") {
+      if (currentMonthlyCycle) {
+        if (selectedCycleId !== currentMonthlyCycle.id) {
+          void handleSelectCycle(currentMonthlyCycle.id);
+        }
+      } else {
+        void handleSelectMonthlyPeriod(monthlyPeriodKey);
+      }
+    } else if (tab === "cycles") {
+      const target =
+        periodicCycles.find((c) => c.id === selectedCycleId) ||
+        periodicCycles[0];
+      if (target && target.id !== selectedCycleId) {
+        void handleSelectCycle(target.id);
+      }
+    }
   }
 
   async function handleCreateCycle(e: React.FormEvent) {
@@ -550,9 +664,14 @@ export function AssessmentsHubClient({
         });
         return;
       }
+      const clonedScope = json.data.frameworkScope ?? "periodic";
       setFrameworks((prev) => [
         json.data!,
-        ...prev.map((f) => ({ ...f, isActive: false })),
+        ...prev.map((f) =>
+          (f.frameworkScope ?? "periodic") === clonedScope
+            ? { ...f, isActive: false }
+            : f
+        ),
       ]);
       setSelectedFwId(json.data.id);
       const nextMap: Record<string, number> = {};
@@ -608,7 +727,10 @@ export function AssessmentsHubClient({
     if (!editingFramework) return 100;
     return editingFramework.groups
       .filter(
-        (g) => !g.applicableTeamTypes || g.applicableTeamTypes.length === 0
+        (g) =>
+          !g.isBonus &&
+          g.isActive !== false &&
+          (!g.applicableTeamTypes || g.applicableTeamTypes.length === 0)
       )
       .reduce(
         (acc, g) => acc + Number(weightDraft[g.id] ?? g.weightPercent),
@@ -623,7 +745,20 @@ export function AssessmentsHubClient({
         <div className="inline-flex p-1 rounded-xl bg-white border border-[#d6ddd5] shadow-2xs w-full sm:w-auto overflow-x-auto">
           <button
             type="button"
-            onClick={() => setActiveTab("cycles")}
+            onClick={() => handleSwitchMainTab("monthly")}
+            className={cn(
+              "flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer",
+              activeTab === "monthly"
+                ? "bg-[#0f4c3a] text-[#f6e2b3]"
+                : "text-[#54665f] hover:text-[#13221d]"
+            )}
+          >
+            <CalendarDays className="w-4 h-4" />
+            Đánh giá Hàng tháng
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchMainTab("cycles")}
             className={cn(
               "flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer",
               activeTab === "cycles"
@@ -632,12 +767,12 @@ export function AssessmentsHubClient({
             )}
           >
             <ClipboardCheck className="w-4 h-4" />
-            Kỳ Đánh giá (11 Bước)
+            Kỳ / Năm &amp; CD Mới
           </button>
           {permissions.canCalibrate && (
             <button
               type="button"
-              onClick={() => setActiveTab("calibration")}
+              onClick={() => handleSwitchMainTab("calibration")}
               className={cn(
                 "flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer",
                 activeTab === "calibration"
@@ -651,7 +786,7 @@ export function AssessmentsHubClient({
           )}
           <button
             type="button"
-            onClick={() => setActiveTab("frameworks")}
+            onClick={() => handleSwitchMainTab("frameworks")}
             className={cn(
               "flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer",
               activeTab === "frameworks"
@@ -673,7 +808,7 @@ export function AssessmentsHubClient({
             >
               <Plus className="w-4 h-4" />
               {permissions.canManageCycles
-                ? "Tạo Kỳ Đánh giá mới"
+                ? "Tạo Kỳ / Năm / CD Mới"
                 : "Tạo Kỳ Đánh giá CD Mới"}
             </button>
           )}
@@ -699,9 +834,44 @@ export function AssessmentsHubClient({
         </div>
       )}
 
+      {activeTab === "monthly" && (
+        <MonthlyAssessmentTab
+          cycle={currentMonthlyCycle}
+          periodKey={monthlyPeriodKey}
+          teams={teams}
+          allAssignments={assignments}
+          filteredAssignments={filteredAssignments}
+          loading={loading}
+          search={search}
+          setSearch={setSearch}
+          teamFilter={teamFilter}
+          setTeamFilter={setTeamFilter}
+          statusFilter={statusFilter}
+          setStatusFilter={setStatusFilter}
+          sortBy={sortBy}
+          setSortBy={setSortBy}
+          permissions={{
+            canManageCycles: permissions.canManageCycles,
+            canApproveFinal: permissions.canApproveFinal,
+            canUnlock: permissions.canUnlock,
+            canViewTotalScore: permissions.canViewTotalScore,
+          }}
+          onSelectPeriodKey={(nextKey) => void handleSelectMonthlyPeriod(nextKey)}
+          onTransitionStatus={(s, note) => void handleTransitionStatus(s, note)}
+          onOpenUnlockModal={() => setShowUnlockModal(true)}
+          onAutoAssignCycle={() => void handleAutoAssignCycle()}
+          onBatchSaved={(updated) => {
+            setAssignments(updated);
+            if (currentMonthlyCycle) {
+              void refreshCycleData(currentMonthlyCycle.id);
+            }
+          }}
+        />
+      )}
+
       {activeTab === "cycles" && currentCycle ? (
         <CyclesTab
-          cycles={cycles}
+          cycles={periodicCycles}
           currentCycle={currentCycle}
           teams={teams}
           filteredAssignments={filteredAssignments}

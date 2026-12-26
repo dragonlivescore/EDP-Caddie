@@ -1,11 +1,16 @@
-import type { AssessmentRepository } from "./interface";
+import type {
+  AssessmentRepository,
+  MonthlyBatchEvaluationItem,
+} from "./interface";
 import {
   acknowledgeOrAppealAssignmentForUser,
+  batchSaveMonthlyEvaluationsForUser,
   bulkAssignEmployeesToCycleForUser,
   calibrateAssignmentForUser,
   cloneFrameworkVersionForUser,
   createCycleForUser,
   deleteCycleForUser,
+  ensureMonthlyCycleForUser,
   getActiveCycleDashboardSnippet,
   getAssignmentDetailForUser,
   getCalibrationOverviewForUser,
@@ -41,6 +46,27 @@ import type {
 
 export class SandboxAssessmentRepository implements AssessmentRepository {
   readonly mode = "sandbox" as const;
+
+  async ensureMonthlyCycleForUser(
+    actor: SessionUser,
+    periodKey?: string | null
+  ): Promise<AssessmentCycleView> {
+    return ensureMonthlyCycleForUser(actor, periodKey);
+  }
+
+  async batchSaveMonthlyEvaluationsForUser(
+    actor: SessionUser,
+    cycleId: string,
+    input: {
+      items: MonthlyBatchEvaluationItem[];
+      submit: boolean;
+    }
+  ): Promise<{
+    savedCount: number;
+    assignments: AssessmentAssignmentListItem[];
+  }> {
+    return batchSaveMonthlyEvaluationsForUser(actor, cycleId, input);
+  }
 
   async listFrameworksForUser(
     actor: SessionUser
@@ -192,6 +218,9 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
         description?: string | null;
         referenceUrl?: string | null;
       }>;
+      bonusAwarded?: boolean;
+      bonusNote?: string | null;
+      generalComment?: string | null;
       submit: boolean;
     }
   ): Promise<AssessmentAssignmentDetail> {

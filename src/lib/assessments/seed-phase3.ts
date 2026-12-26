@@ -60,11 +60,11 @@ function crit(
 }
 
 /**
- * Khung Năng lực v2.0:
- * - Nhóm A: Chuyên môn, nghiệp vụ (40%) — 8 tiêu chí (gộp thời tiết & sơ cứu)
- * - Nhóm B: Dịch vụ khách hàng (35%) — 9 tiêu chí (gộp xử lý tình huống bất ngờ + chuyển D1 cảnh báo bóng & D2 an toàn xe điện sang)
- * - Nhóm C: Ý thức, kỷ luật (25%) — 7 tiêu chí (đối chiếu Phạt; Nghỉ/Đổi ca là tiêu chí phụ; chuyển D7 bảo vệ tài sản/vệ sinh sân sang)
- * - Nhóm E: Năng lực hỗ trợ, đào tạo & phát triển (20% bổ sung, chuẩn hóa chia trung bình trên tổng trọng số áp dụng) — CHỈ hiện cho Team Hỗ trợ & Team Trainer
+ * Khung Năng lực Chi tiết (Đào tạo CD Mới & Đánh giá Kỳ/Năm):
+ * Giữ 3 nhóm cốt lõi = 100% (đã bỏ Nhóm 4 đào tạo):
+ * - Nhóm 1 (A): Chuyên môn, nghiệp vụ (40%) — 8 tiêu chí
+ * - Nhóm 2 (B): Dịch vụ khách hàng (35%) — 9 tiêu chí
+ * - Nhóm 3 (C): Ý thức, kỷ luật (25%) — 7 tiêu chí
  */
 export function createDefaultFrameworkV1(): CompetencyFramework {
   const now = "2026-07-01T00:00:00.000Z";
@@ -73,10 +73,12 @@ export function createDefaultFrameworkV1(): CompetencyFramework {
   return {
     id: fwId,
     code: "CD_FRAMEWORK_V2",
-    name: "Khung Năng lực Dragon Golf Links",
+    name: "Khung Năng lực Dragon Golf Links (Kỳ / Năm & CD Mới)",
     versionLabel: "v2.0",
     description:
-      "Nhóm 1 (Chuyên môn, nghiệp vụ 40%), Nhóm 2 (Dịch vụ khách hàng 35%), Nhóm 3 (Ý thức, kỷ luật 25%). Nhóm 4 (20%) áp dụng bổ sung cho Đội Assistant & Đội Trainer.",
+      "Khung 3 nhóm cốt lõi dùng cho Đào tạo CD Mới và Đánh giá Định kỳ (6 tháng / 1 năm): Nhóm 1 (Chuyên môn, nghiệp vụ 40%), Nhóm 2 (Dịch vụ khách hàng 35%), Nhóm 3 (Ý thức, kỷ luật 25%).",
+    scoringMode: "criteria_average",
+    frameworkScope: "periodic",
     isActive: true,
     isLocked: false,
     createdBy: "usr-master",
@@ -509,130 +511,254 @@ export function createDefaultFrameworkV1(): CompetencyFramework {
           ),
         ],
       },
+    ],
+  };
+}
+
+/**
+ * Khung Đánh giá Năng lực Hàng tháng (6 Nhóm chấm trực tiếp 5 bậc):
+ * - M1: Ý thức, thái độ làm việc (30%)
+ * - M2: Nghiệp vụ chuyên môn (30%)
+ * - M3: Kỹ năng giao tiếp (10%)
+ * - M4: Ngoại ngữ (10%)
+ * - M5: Kỷ luật (20%) — đối chiếu Phạt / Nghỉ / Đổi ca / Đổi CD trong tháng
+ * - M6: Khen thưởng (+5% ốp thẳng vào tổng điểm khi có khen thưởng; không tính khi không có)
+ */
+export function createMonthlyFrameworkV1(): CompetencyFramework {
+  const now = "2026-12-01T00:00:00.000Z";
+  const fwId = "fw-cd-monthly-v1";
+
+  return {
+    id: fwId,
+    code: "CD_MONTHLY_V1",
+    name: "Khung Đánh giá Năng lực Hàng tháng (6 Nhóm)",
+    versionLabel: "Tháng v1.0",
+    description:
+      "Đánh giá hàng tháng theo 5 nhóm cốt lõi = 100% (Ý thức thái độ 30%, Nghiệp vụ chuyên môn 30%, Kỹ năng giao tiếp 10%, Ngoại ngữ 10%, Kỷ luật 20%) + Khen thưởng (+5% ốp thẳng khi có khen thưởng trong tháng).",
+    scoringMode: "group_direct",
+    frameworkScope: "monthly",
+    isActive: true,
+    isLocked: false,
+    createdBy: "usr-master",
+    createdAt: now,
+    updatedAt: now,
+    groups: [
       {
-        id: "grp-e",
+        id: "grp-m1",
         frameworkId: fwId,
-        code: "E",
-        name: "Năng lực hỗ trợ, đào tạo & phát triển",
+        code: "M1",
+        name: "Ý thức, thái độ làm việc",
         description:
-          "Chỉ áp dụng đánh giá cho thành viên Đội Hỗ trợ (Assistant) và Đội Đào tạo (Trainer); tự động ẩn với CD thường.",
-        weightPercent: 20,
+          "Tinh thần trách nhiệm, chủ động phục vụ, phối hợp đồng nghiệp, tác phong và thái độ với công việc hàng ngày.",
+        weightPercent: 30,
+        displayOrder: 1,
+        opsReferenceEnabled: false,
+        isBonus: false,
+        isActive: true,
+        applicableTeamTypes: null,
+        criteria: [
+          {
+            id: "crit-m1-direct",
+            groupId: "grp-m1",
+            code: "M1_DIRECT",
+            name: "Ý thức, thái độ làm việc",
+            description: "Chấm trực tiếp theo khung 5 bậc cho toàn nhóm Ý thức, thái độ làm việc.",
+            weightInGroup: 1,
+            displayOrder: 1,
+            isRequired: true,
+            allowNa: false,
+            evaluatedByTrainer: false,
+            trainingMilestone: null,
+            behaviorIndicators: makeBehaviors(
+              "Thụ động, thiếu tinh thần trách nhiệm, hay né tránh việc hoặc phản ứng tiêu cực khi nhận phân công.",
+              "Hoàn thành mức tối thiểu nhưng còn cần nhắc nhở về thái độ phục vụ và phối hợp tập thể.",
+              "Thái độ đúng mực, hoàn thành đầy đủ ca làm việc và phối hợp tốt với Tổ trưởng/đồng nghiệp.",
+              "Chủ động, nhiệt tình trong công việc, sẵn sàng hỗ trợ đồng nghiệp và giữ năng lượng tích cực.",
+              "Gương mẫu toàn diện về ý thức trách nhiệm, tinh thần cống hiến và là điểm sáng của Tổ."
+            ),
+          },
+        ],
+      },
+      {
+        id: "grp-m2",
+        frameworkId: fwId,
+        code: "M2",
+        name: "Nghiệp vụ chuyên môn",
+        description:
+          "Kiến thức golf, đọc sân/khoảng cách/green, bảo quản gậy, chăm sóc mặt cỏ, vận hành xe điện & an toàn sân.",
+        weightPercent: 30,
+        displayOrder: 2,
+        opsReferenceEnabled: false,
+        isBonus: false,
+        isActive: true,
+        applicableTeamTypes: null,
+        criteria: [
+          {
+            id: "crit-m2-direct",
+            groupId: "grp-m2",
+            code: "M2_DIRECT",
+            name: "Nghiệp vụ chuyên môn",
+            description: "Chấm trực tiếp theo khung 5 bậc cho toàn nhóm Nghiệp vụ chuyên môn.",
+            weightInGroup: 1,
+            displayOrder: 1,
+            isRequired: true,
+            allowNa: false,
+            evaluatedByTrainer: true,
+            trainingMilestone: null,
+            behaviorIndicators: makeBehaviors(
+              "Còn nhầm lẫn nghiệp vụ cơ bản (gậy, khoảng cách, luật, xe điện), để xảy ra sai sót khi phục vụ.",
+              "Nắm nghiệp vụ cơ bản nhưng đọc sân/green còn hạn chế hoặc thao tác phục vụ chưa ổn định.",
+              "Thực hiện chuẩn xác quy trình phục vụ 18 hố, bảo quản gậy tốt và đảm bảo an toàn trên sân.",
+              "Nghiệp vụ vững vàng, tư vấn khoảng cách/line putt tốt, giữ pace of play mượt mà.",
+              "Nghiệp vụ đẳng cấp chuyên nghiệp, phục vụ xuất sắc khách VIP/giải đấu lớn và không có sai sót."
+            ),
+          },
+        ],
+      },
+      {
+        id: "grp-m3",
+        frameworkId: fwId,
+        code: "M3",
+        name: "Kỹ năng giao tiếp",
+        description:
+          "Chào hỏi, ứng xử lịch sự, khéo léo với golfer, xử lý tình huống phát sinh và giao tiếp nội bộ.",
+        weightPercent: 10,
+        displayOrder: 3,
+        opsReferenceEnabled: false,
+        isBonus: false,
+        isActive: true,
+        applicableTeamTypes: null,
+        criteria: [
+          {
+            id: "crit-m3-direct",
+            groupId: "grp-m3",
+            code: "M3_DIRECT",
+            name: "Kỹ năng giao tiếp",
+            description: "Chấm trực tiếp theo khung 5 bậc cho toàn nhóm Kỹ năng giao tiếp.",
+            weightInGroup: 1,
+            displayOrder: 1,
+            isRequired: true,
+            allowNa: false,
+            evaluatedByTrainer: false,
+            trainingMilestone: null,
+            behaviorIndicators: makeBehaviors(
+              "Giao tiếp thiếu lịch sự, dễ mất bình tĩnh hoặc gây khó chịu cho khách hàng/đồng nghiệp.",
+              "Giao tiếp còn rụt rè, thiếu chủ động hoặc đôi lúc xử lý tình huống chưa khéo léo.",
+              "Chào hỏi niềm nở, xưng hô lịch sự, lắng nghe và phản hồi rõ ràng đúng chuẩn mực.",
+              "Giao tiếp tự nhiên, tinh tế, tạo không khí thoải mái cho golfer suốt vòng chơi.",
+              "Phong thái giao tiếp chuẩn 5 sao, khéo léo xử lý tình huống khó và được khách đánh giá rất cao."
+            ),
+          },
+        ],
+      },
+      {
+        id: "grp-m4",
+        frameworkId: fwId,
+        code: "M4",
+        name: "Ngoại ngữ",
+        description:
+          "Khả năng giao tiếp tiếng Anh / Hàn / Trung chuyên ngành golf phục vụ khách quốc tế.",
+        weightPercent: 10,
         displayOrder: 4,
         opsReferenceEnabled: false,
-        applicableTeamTypes: ["assistant_squad", "trainer_squad"],
+        isBonus: false,
+        isActive: true,
+        applicableTeamTypes: null,
         criteria: [
-          crit(
-            "grp-e",
-            "E1",
-            "Điều phối vận hành & hỗ trợ Tổ trưởng / Trainer",
-            "Khả năng sắp xếp ca, điều phối thực địa hoặc tổ chức lớp đào tạo bài bản, kịp thời.",
-            1,
-            false,
-            null,
-            makeBehaviors(
-              "Điều phối hoặc tổ chức công việc lúng túng, để xảy ra chồng chéo ca/lớp.",
-              "Hoàn thành theo chỉ đạo nhưng còn chậm xử lý khi lịch khách thay đổi gấp.",
-              "Điều phối ổn định, hỗ trợ kịp thời cho Tổ trưởng, Starter và đội ngũ CD.",
-              "Chủ động dự báo khung giờ cao điểm/nhu cầu đào tạo để sắp xếp tối ưu.",
-              "Năng lực điều phối & tổ chức xuất sắc, là điểm tựa vững chắc cho toàn bộ phận."
-            )
-          ),
-          crit(
-            "grp-e",
-            "E2",
-            "Công tâm, minh bạch trong đánh dấu & kiểm tra",
-            "Ghi nhận chính xác Phạt/Nghỉ/Đổi ca hoặc chấm điểm chuyên môn, đào tạo CD mới khách quan.",
-            2,
-            false,
-            null,
-            makeBehaviors(
-              "Ghi nhận thiếu chính xác, bỏ sót hoặc có dấu hiệu thiên vị cá nhân.",
-              "Đôi lúc cập nhật chậm hoặc thiếu ghi chú rõ ràng khi ghi nhận/kiểm tra.",
-              "Thực hiện công tâm, đúng quy chế, số liệu rõ ràng và kịp thời.",
-              "Kiểm tra chéo kỹ lưỡng, đảm bảo tính công bằng và nhất quán giữa 4 Tổ.",
-              "Chuẩn mực công tâm tuyệt đối, tạo uy tín cao với cả quản lý và ~200 CD."
-            )
-          ),
-          crit(
-            "grp-e",
-            "E3",
-            "Kèm cặp, hướng dẫn CD mới & truyền đạt kiến thức",
-            "Kiên nhẫn hướng dẫn thực hành, giải đáp thắc mắc và theo sát tiến bộ của CD tập sự.",
-            3,
-            false,
-            null,
-            makeBehaviors(
-              "Truyền đạt thiếu kiên nhẫn, bỏ mặc CD mới tự xoay xở trên sân.",
-              "Có hướng dẫn nhưng phương pháp chưa rõ ràng hoặc thiếu theo dõi sau đào tạo.",
-              "Hướng dẫn đầy đủ quy trình chuẩn giúp CD mới nắm việc đúng lộ trình.",
-              "Kèm cặp sát sao từng điểm yếu, giúp CD thử việc tiến bộ rõ rệt qua từng chặng.",
-              "Phương pháp sư phạm & kèm cặp xuất sắc, đào tạo ra nhiều CD vững nghề nhanh chóng."
-            )
-          ),
-          crit(
-            "grp-e",
-            "E4",
-            "Tự học & cập nhật chuẩn nghiệp vụ nâng cao",
-            "Chủ động cập nhật luật golf mới, giáo trình, ngoại ngữ và kỹ năng quản lý vận hành.",
-            4,
-            false,
-            null,
-            makeBehaviors(
-              "Thụ động, không cập nhật kiến thức hay tài liệu hướng dẫn mới.",
-              "Chỉ cập nhật khi có yêu cầu bắt buộc từ CD Master.",
-              "Chủ động ôn luyện và áp dụng đúng các chuẩn mực nghiệp vụ mới.",
-              "Tích cực tìm tòi phương pháp phục vụ & đào tạo tiên tiến từ các sân golf chuẩn quốc tế.",
-              "Tấm gương tự học bền bỉ, nâng tầm chất lượng chuyên môn cho cả đội ngũ."
-            )
-          ),
-          crit(
-            "grp-e",
-            "E5",
-            "Tinh thần cải tiến quy trình & giải quyết vấn đề",
-            "Đề xuất cải tiến thực tế cho quy trình nhà CD, xếp túi, đào tạo hoặc vận hành.",
-            5,
-            false,
-            null,
-            makeBehaviors(
-              "Làm việc theo lối mòn, ngại thay đổi dù phát hiện bất cập lặp lại.",
-              "Chấp nhận thay đổi nhưng ít chủ động đề xuất giải pháp khắc phục.",
-              "Góp ý xây dựng và xử lý gọn các vấn đề phát sinh trong ca/khóa học.",
-              "Đề xuất nhiều sáng kiến nhỏ hiệu quả giúp giảm sai sót của CD trên sân.",
-              "Tư duy cải tiến nổi bật, trực tiếp góp phần nâng cao chất lượng vận hành toàn bộ phận."
-            )
-          ),
-          crit(
-            "grp-e",
-            "E6",
-            "Khả năng chịu áp lực cao & xử lý giải đấu lớn",
-            "Giữ phong độ ổn định trong ngày đông khách, giải đấu lớn hoặc thiếu nhân sự.",
-            6,
-            false,
-            null,
-            makeBehaviors(
-              "Dễ rối hoặc mất bình tĩnh khi sân quá tải/nhiều đoàn khách cùng tee-off.",
-              "Đáp ứng được cường độ trung bình nhưng cần hỗ trợ nhiều vào ngày giải đấu.",
-              "Giữ bình tĩnh và hoàn thành tốt nhiệm vụ điều phối/đào tạo khi sân đông.",
-              "Xử lý mượt mà các tình huống quá tải, phối hợp linh hoạt giữa các Tổ.",
-              "Bản lĩnh điều hành/đào tạo vững vàng trong mọi giải đấu quy mô lớn."
-            )
-          ),
-          crit(
-            "grp-e",
-            "E7",
-            "Tố chất quản lý & định hướng phát triển lên Tổ trưởng / CD Master",
-            "Khả năng dẫn dắt đội ngũ, giữ kỷ luật tập thể và sẵn sàng cho vai trò quản lý cao hơn.",
-            7,
-            false,
-            null,
-            makeBehaviors(
-              "Chưa thể hiện khả năng dẫn dắt nhóm hoặc né tránh trách nhiệm tập thể.",
-              "Làm tốt phần việc cá nhân nhưng chưa bao quát được hoạt động chung.",
-              "Có ý thức phối hợp tập thể tốt và truyền đạt thông tin rõ ràng cho đồng nghiệp.",
-              "Thể hiện rõ năng lực tổ chức, giữ kỷ luật và thuyết phục được đội ngũ CD.",
-              "Tố chất lãnh đạo nổi bật, sẵn sàng phát triển lên vị trí Tổ trưởng / quản lý kế cận."
-            )
-          ),
+          {
+            id: "crit-m4-direct",
+            groupId: "grp-m4",
+            code: "M4_DIRECT",
+            name: "Ngoại ngữ",
+            description: "Chấm trực tiếp theo khung 5 bậc cho toàn nhóm Ngoại ngữ.",
+            weightInGroup: 1,
+            displayOrder: 1,
+            isRequired: true,
+            allowNa: false,
+            evaluatedByTrainer: false,
+            trainingMilestone: null,
+            behaviorIndicators: makeBehaviors(
+              "Chưa sử dụng được các câu chào và từ vựng golf đơn giản với khách quốc tế.",
+              "Biết một số từ đơn lẻ nhưng còn lúng túng khi thông báo khoảng cách/hướng dẫn trên sân.",
+              "Giao tiếp được các mẫu câu cơ bản về gậy, khoảng cách, hướng green và an toàn.",
+              "Giao tiếp tự tin suốt vòng golf bằng ít nhất 1 ngoại ngữ (Anh/Hàn/Trung).",
+              "Thành thạo ngoại ngữ chuyên ngành golf, thường xuyên phục vụ tốt các đoàn khách VIP quốc tế."
+            ),
+          },
+        ],
+      },
+      {
+        id: "grp-m5",
+        frameworkId: fwId,
+        code: "M5",
+        name: "Kỷ luật",
+        description:
+          "Chấp hành giờ giấc, đồng phục, nội quy, SOP; đối chiếu trực tiếp thống kê Phạt, Nghỉ, Đổi ca, Đổi CD trong tháng.",
+        weightPercent: 20,
+        displayOrder: 5,
+        opsReferenceEnabled: true,
+        isBonus: false,
+        isActive: true,
+        applicableTeamTypes: null,
+        criteria: [
+          {
+            id: "crit-m5-direct",
+            groupId: "grp-m5",
+            code: "M5_DIRECT",
+            name: "Kỷ luật",
+            description:
+              "Chấm trực tiếp theo khung 5 bậc cho toàn nhóm Kỷ luật (đối chiếu dữ liệu Phạt/Nghỉ/Đổi ca/Đổi CD).",
+            weightInGroup: 1,
+            displayOrder: 1,
+            isRequired: true,
+            allowNa: false,
+            evaluatedByTrainer: false,
+            trainingMilestone: null,
+            behaviorIndicators: makeBehaviors(
+              "Vi phạm kỷ luật nhiều lần/nghiêm trọng trong tháng, bị lập phiếu phạt hoặc bị khách đổi do lỗi thái độ/kỷ luật.",
+              "Có phát sinh vi phạm nội quy, đi trễ hoặc tần suất nghỉ/đổi ca ảnh hưởng vận hành.",
+              "Tuân thủ tốt nội quy, đồng phục, giờ giấc; không phát sinh vi phạm kỷ luật nghiêm trọng.",
+              "Chấp hành nghiêm túc mọi quy định, không bị phạt, chuyên cần ổn định suốt tháng.",
+              "Kỷ luật tuyệt đối (0 vi phạm), chuyên cần mẫu mực và hỗ trợ tích cực cho điều phối ca."
+            ),
+          },
+        ],
+      },
+      {
+        id: "grp-m6",
+        frameworkId: fwId,
+        code: "M6",
+        name: "Khen thưởng",
+        description:
+          "Điểm cộng tháng (+5% = +0.25 sao ốp thẳng vào tổng điểm khi có khen thưởng; không tính khi tháng không có khen thưởng).",
+        weightPercent: 5,
+        displayOrder: 6,
+        opsReferenceEnabled: false,
+        isBonus: true,
+        isActive: true,
+        applicableTeamTypes: null,
+        criteria: [
+          {
+            id: "crit-m6-bonus",
+            groupId: "grp-m6",
+            code: "M6_BONUS",
+            name: "Khen thưởng trong tháng (+5%)",
+            description:
+              "Bật Có khi nhân sự có thành tích/khen thưởng trong tháng (bắt buộc nhập ghi chú lý do khen thưởng).",
+            weightInGroup: 1,
+            displayOrder: 1,
+            isRequired: false,
+            allowNa: true,
+            evaluatedByTrainer: false,
+            trainingMilestone: null,
+            behaviorIndicators: makeBehaviors(
+              "Không áp dụng thang 1–5; sử dụng công tắc Có/Không khen thưởng (+5%).",
+              "Không áp dụng thang 1–5; sử dụng công tắc Có/Không khen thưởng (+5%).",
+              "Không áp dụng thang 1–5; sử dụng công tắc Có/Không khen thưởng (+5%).",
+              "Không áp dụng thang 1–5; sử dụng công tắc Có/Không khen thưởng (+5%).",
+              "Ốp thẳng +5% (+0.25 sao) vào tổng điểm tháng (trần tối đa 5.00 sao), bắt buộc nhập ghi chú khen thưởng."
+            ),
+          },
         ],
       },
     ],
@@ -655,6 +781,7 @@ export function createInitialPhase3Data(params: {
   cycleUnlockLogs: CycleUnlockLog[];
 } {
   const framework = createDefaultFrameworkV1();
+  const monthlyFramework = createMonthlyFrameworkV1();
   const periodicCycleId = "cycle-2026-h2";
   const onboardingCycleId = "cycle-new-cd-2026";
   const now = "2026-12-06T03:00:00.000Z";
@@ -665,6 +792,7 @@ export function createInitialPhase3Data(params: {
     name: "Kỳ Đánh giá Năng lực 6 Tháng Cuối Năm 2026 (H2/2026)",
     cycleType: "periodic",
     periodType: "semi_annual",
+    periodKey: null,
     startDate: "2026-07-01",
     endDate: "2026-12-31",
     selfReviewDeadline: "2026-12-15",
@@ -687,6 +815,7 @@ export function createInitialPhase3Data(params: {
     name: "Đánh giá CD Mới (Thử việc · Mở khóa theo Đào tạo)",
     cycleType: "new_caddie_onboarding",
     periodType: "quarterly",
+    periodKey: null,
     startDate: "2026-10-01",
     endDate: "2026-12-31",
     selfReviewDeadline: null,
@@ -971,6 +1100,9 @@ export function createInitialPhase3Data(params: {
       managerTotalScore,
       calibratedTotalScore: null,
       finalTotalScore: null,
+      bonusAwarded: false,
+      bonusNote: null,
+      generalComment: null,
       groupScoresJson,
       opsSnapshotJson: null,
       unlockedMilestones: unlockedAll,
@@ -1071,6 +1203,9 @@ export function createInitialPhase3Data(params: {
       managerTotalScore,
       calibratedTotalScore: null,
       finalTotalScore: null,
+      bonusAwarded: false,
+      bonusNote: null,
+      generalComment: null,
       groupScoresJson,
       opsSnapshotJson: null,
       unlockedMilestones: unlocked,
@@ -1085,7 +1220,7 @@ export function createInitialPhase3Data(params: {
   });
 
   return {
-    competencyFrameworks: [framework],
+    competencyFrameworks: [monthlyFramework, framework],
     assessmentCycles: [periodicCycle, onboardingCycle],
     assessmentAssignments,
     assessmentResponses,

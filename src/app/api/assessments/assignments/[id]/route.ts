@@ -40,6 +40,9 @@ const SaveEvaluationSchema = z.object({
       })
     )
     .optional(),
+  bonusAwarded: z.boolean().optional(),
+  bonusNote: z.string().max(500).nullable().optional(),
+  generalComment: z.string().max(1500).nullable().optional(),
 });
 
 export async function GET(

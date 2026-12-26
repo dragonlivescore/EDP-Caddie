@@ -567,7 +567,10 @@ export interface MilestoneUnlockEvent {
   note: string | null;
 }
 
-export type AssessmentCycleType = "periodic" | "new_caddie_onboarding";
+export type AssessmentCycleType = "monthly" | "periodic" | "new_caddie_onboarding";
+
+export type FrameworkScoringMode = "criteria_average" | "group_direct";
+export type FrameworkScope = "monthly" | "periodic";
 
 export interface CompetencyCriterion {
   id: string;
@@ -593,7 +596,11 @@ export interface CompetencyGroup {
   weightPercent: number;
   displayOrder: number;
   opsReferenceEnabled: boolean;
-  /** Nếu rỗng/null -> áp dụng cho tất cả; nếu có giá trị -> chỉ áp dụng cho teamType tương ứng (VD: assistant_squad, trainer_squad) */
+  /** Nhóm điểm cộng (VD: Khen thưởng +5% ốp thẳng vào tổng điểm, không chia mẫu số 100%) */
+  isBonus?: boolean;
+  /** Nhóm còn hiệu lực áp dụng (false = ẩn khỏi khung mới nhưng bảo toàn lịch sử cũ) */
+  isActive?: boolean;
+  /** Nếu rỗng/null -> áp dụng cho tất cả; nếu có giá trị -> chỉ áp dụng cho teamType tương ứng */
   applicableTeamTypes?: TeamType[] | null;
   criteria: CompetencyCriterion[];
 }
@@ -604,6 +611,8 @@ export interface CompetencyFramework {
   name: string;
   versionLabel: string;
   description: string;
+  scoringMode?: FrameworkScoringMode;
+  frameworkScope?: FrameworkScope;
   isActive: boolean;
   isLocked: boolean;
   createdBy: string | null;
@@ -612,7 +621,7 @@ export interface CompetencyFramework {
   groups: CompetencyGroup[];
 }
 
-export type AssessmentPeriodType = "quarterly" | "semi_annual" | "annual";
+export type AssessmentPeriodType = "monthly" | "quarterly" | "semi_annual" | "annual";
 
 export type AssessmentCycleStatus =
   | "draft"
@@ -651,6 +660,8 @@ export interface AssessmentCycle {
   name: string;
   cycleType: AssessmentCycleType;
   periodType: AssessmentPeriodType;
+  /** Khóa kỳ tháng YYYY-MM (VD: 2026-12 tương ứng 26/11/2026 – 25/12/2026) */
+  periodKey?: string | null;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
   selfReviewDeadline: string | null;
@@ -672,6 +683,7 @@ export interface GroupScoreBreakdown {
   groupCode: string;
   groupName: string;
   weightPercent: number;
+  isBonus?: boolean;
   selfScore: number | null;
   managerScore: number | null;
   trainerScore: number | null;
@@ -682,11 +694,16 @@ export interface GroupScoreBreakdown {
 
 export interface ScoringSummary {
   totalScore: number | null;
+  baseScore?: number | null;
+  bonusPoints?: number;
+  bonusAwarded?: boolean;
+  percentOfFive?: number | null;
   groups: Array<{
     groupId: string;
     groupCode: string;
     groupName: string;
     weightPercent: number;
+    isBonus?: boolean;
     score: number | null;
     scoredCriteriaCount: number;
     naCriteriaCount: number;
@@ -695,6 +712,14 @@ export interface ScoringSummary {
   answeredCount: number;
   naCount: number;
   totalCriteriaCount: number;
+}
+
+export interface OpsReferenceAttendanceItem {
+  id: string;
+  markType: AttendanceMarkType;
+  markDate: string;
+  reason: string | null;
+  swapWithEmployeeName: string | null;
 }
 
 export interface OpsReferenceSnapshot {
@@ -720,6 +745,7 @@ export interface OpsReferenceSnapshot {
     customHandling: string | null;
     supplementsCount: number;
   }>;
+  recentAttendanceMarks?: OpsReferenceAttendanceItem[];
 }
 
 export interface AssessmentAssignment {
@@ -734,6 +760,9 @@ export interface AssessmentAssignment {
   managerTotalScore: number | null;
   calibratedTotalScore: number | null;
   finalTotalScore: number | null;
+  bonusAwarded?: boolean;
+  bonusNote?: string | null;
+  generalComment?: string | null;
   groupScoresJson: GroupScoreBreakdown[];
   opsSnapshotJson: OpsReferenceSnapshot | null;
   unlockedMilestones: TrainingMilestoneCode[];
@@ -870,7 +899,17 @@ export interface AssessmentAssignmentListItem {
     totalPenaltyDays: number;
     leaveCount: number;
     shiftSwapCount: number;
+    swapSupportCount?: number;
+    guestRequestedChangeCount?: number;
+    selfRequestedChangeCount?: number;
+    caddieChangeCount?: number;
+    hasAlert?: boolean;
   };
+  bonusAwarded?: boolean;
+  bonusNote?: string | null;
+  generalComment?: string | null;
+  groupScores?: GroupScoreBreakdown[];
+  canEditManager?: boolean;
   revisionNote: string | null;
   pendingAppealCount: number;
   selfSubmittedAt: string | null;

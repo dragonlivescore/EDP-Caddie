@@ -46,6 +46,13 @@ export function FrameworkTab({
   onCloneFramework: () => void;
   onSaveFrameworkWeights: () => void;
 }) {
+  const visibleGroups = editingFramework.groups.filter(
+    (g) => g.isActive !== false
+  );
+  const isMonthlyFw =
+    editingFramework.frameworkScope === "monthly" ||
+    editingFramework.scoringMode === "group_direct";
+
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-[#e3e8e2] p-4 sm:p-5 space-y-4">
@@ -59,10 +66,23 @@ export function FrameworkTab({
               >
                 {frameworks.map((f) => (
                   <option key={f.id} value={f.id}>
+                    {f.frameworkScope === "monthly" ? "[Tháng] " : "[Kỳ/Năm & CD Mới] "}
                     {f.versionLabel} — {f.name}
                   </option>
                 ))}
               </select>
+              <span
+                className={cn(
+                  "text-[11px] font-bold px-2.5 py-1 rounded-full border",
+                  isMonthlyFw
+                    ? "bg-emerald-50 text-emerald-900 border-emerald-200"
+                    : "bg-sky-50 text-sky-900 border-sky-200"
+                )}
+              >
+                {isMonthlyFw
+                  ? "6 nhóm · Chấm trực tiếp 5 bậc"
+                  : "3 nhóm cốt lõi · Đào tạo CD Mới & Kỳ/Năm"}
+              </span>
               {editingFramework.isLocked ? (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
                   <Lock className="w-3 h-3" /> Đã khóa (đang dùng trong kỳ)
@@ -101,24 +121,43 @@ export function FrameworkTab({
         </div>
 
         {/* Group Weights */}
-        <div className="grid sm:grid-cols-5 gap-2.5">
-          {editingFramework.groups.map((g) => (
+        <div
+          className={cn(
+            "grid gap-2.5",
+            visibleGroups.length >= 6
+              ? "sm:grid-cols-3 lg:grid-cols-6"
+              : "sm:grid-cols-3"
+          )}
+        >
+          {visibleGroups.map((g) => (
             <div
               key={g.id}
-              className="rounded-xl bg-[#f7f8f5] border border-[#e3e8e2] p-3 space-y-1.5"
+              className={cn(
+                "rounded-xl border p-3 space-y-1.5",
+                g.isBonus
+                  ? "bg-amber-50/70 border-amber-200"
+                  : "bg-[#f7f8f5] border-[#e3e8e2]"
+              )}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-[#0f4c3a]">
                   {formatCompetencyGroupLabel(g.code)}
                 </span>
                 <span className="text-[10px] font-mono text-[#54665f]">
-                  {g.criteria.length} tiêu chí
+                  {g.isBonus
+                    ? "Điểm cộng"
+                    : isMonthlyFw
+                      ? "5 bậc trực tiếp"
+                      : `${g.criteria.length} tiêu chí`}
                 </span>
               </div>
               <p className="text-xs font-semibold text-[#13221d] line-clamp-1">
                 {g.name}
               </p>
               <div className="flex items-center gap-1.5">
+                {g.isBonus && (
+                  <span className="text-xs font-bold text-amber-800">+</span>
+                )}
                 <input
                   type="number"
                   min={0}
@@ -149,7 +188,9 @@ export function FrameworkTab({
                   : "text-red-700"
               )}
             >
-              Tổng trọng số nhóm cốt lõi (Nhóm 1 + 2 + 3): {sumEditingWeights}% (bắt buộc = 100% · Nhóm 4 +20% cho Hỗ trợ &amp; Trainer)
+              {isMonthlyFw
+                ? `Tổng trọng số 5 nhóm chính: ${sumEditingWeights}% (bắt buộc = 100% · Khen thưởng +5% ốp thẳng khi có khen thưởng)`
+                : `Tổng trọng số 3 nhóm cốt lõi (Nhóm 1 + 2 + 3): ${sumEditingWeights}% (bắt buộc = 100%)`}
             </p>
             <button
               type="button"
@@ -165,7 +206,7 @@ export function FrameworkTab({
 
       {/* Criteria & 5 Behavioral Anchors */}
       <div className="space-y-3">
-        {editingFramework.groups.map((g) => {
+        {visibleGroups.map((g) => {
           const isOpen = Boolean(expandedGroupIds[g.id]);
           return (
             <div

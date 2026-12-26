@@ -1,6 +1,7 @@
 import type {
   AssessmentAssignmentListItem,
   AssessmentCycleStatus,
+  AssessmentCycleType,
 } from "@/types/domain";
 
 export const CYCLE_STATUS_META: Record<
@@ -8,44 +9,44 @@ export const CYCLE_STATUS_META: Record<
   { label: string; badgeClass: string; stepSummary: string }
 > = {
   draft: {
-    label: "Bản nháp (Bước 1)",
+    label: "Bản nháp",
     badgeClass: "bg-stone-100 text-stone-700 border-stone-200",
-    stepSummary: "Bước 1–2: Chuẩn bị khung & gán tuyến",
+    stepSummary: "Chuẩn bị khung năng lực & danh sách nhân sự",
   },
   open: {
-    label: "Đã mở kỳ (Bước 2)",
+    label: "Đã mở kỳ",
     badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
-    stepSummary: "Bước 2–3: Gán tuyến đánh giá & mở tự đánh giá",
+    stepSummary: "Đã mở kỳ & gán tuyến đánh giá",
   },
   self_review: {
-    label: "Tự đánh giá (Bước 3)",
+    label: "Tự đánh giá",
     badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
-    stepSummary: "Bước 3: Nhân viên CD hoàn thành tự đánh giá",
+    stepSummary: "Nhân viên CD thực hiện tự đánh giá",
   },
   manager_review: {
-    label: "Quản lý chấm (Bước 4–6)",
+    label: "Đang chấm điểm",
     badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    stepSummary: "Bước 4–6: Tổ trưởng/Trainer/GOM chấm & CD Master rà soát",
+    stepSummary: "Quản lý trực tiếp chấm điểm theo khung năng lực",
   },
   calibration: {
-    label: "Hiệu chỉnh (Bước 7)",
+    label: "Rà soát & Hiệu chỉnh",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
-    stepSummary: "Bước 7: Hiệu chỉnh mặt bằng điểm giữa các Tổ",
+    stepSummary: "CD Master / GOM rà soát mặt bằng điểm giữa các Tổ",
   },
   pending_gom_approval: {
-    label: "Chờ GOM phê duyệt (Bước 8)",
+    label: "Chờ phê duyệt công bố",
     badgeClass: "bg-[#fbf4e4] text-[#8a6315] border-[#e7cf96]",
-    stepSummary: "Bước 8: Chờ GOM phê duyệt chốt & công bố kết quả",
+    stepSummary: "Chờ CD Master / GOM phê duyệt chốt & công bố",
   },
   published: {
-    label: "Đã công bố (Bước 9–10)",
+    label: "Đã công bố",
     badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
-    stepSummary: "Bước 9–10: CD xác nhận kết quả & cập nhật IDP",
+    stepSummary: "Đã công bố kết quả chính thức",
   },
   locked: {
-    label: "Đã khóa kỳ (Bước 11)",
+    label: "Đã khóa kỳ",
     badgeClass: "bg-slate-900 text-white border-slate-900",
-    stepSummary: "Bước 11: Lưu lịch sử bất biến (chỉ GOM được mở khóa)",
+    stepSummary: "Lưu lịch sử bất biến (chỉ CD Master / GOM mở khóa)",
   },
 };
 
@@ -54,7 +55,7 @@ export const ASSIGNMENT_STATUS_META: Record<
   { label: string; badgeClass: string }
 > = {
   not_started: {
-    label: "Chưa bắt đầu",
+    label: "Chưa chấm",
     badgeClass: "bg-stone-100 text-stone-700 border-stone-200",
   },
   self_in_progress: {
@@ -66,11 +67,11 @@ export const ASSIGNMENT_STATUS_META: Record<
     badgeClass: "bg-sky-100 text-sky-900 border-sky-200",
   },
   manager_in_progress: {
-    label: "Quản lý đang chấm",
-    badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    label: "Đang lưu nháp",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
   },
   manager_submitted: {
-    label: "Quản lý đã chấm",
+    label: "Đã chấm xong",
     badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-200",
   },
   revision_requested: {
@@ -95,37 +96,55 @@ export const ASSIGNMENT_STATUS_META: Record<
   },
 };
 
-export const WORKFLOW_11_STEPS = [
-  "1. Tạo kỳ",
-  "2. Gán tuyến",
-  "3. Tự đánh giá",
-  "4. Quản lý chấm",
-  "5. Minh chứng 1/2/5",
-  "6. Rà soát",
-  "7. Calibration",
-  "8. GOM Chốt",
-  "9. CD Xác nhận",
-  "10. Gắn IDP",
-  "11. Khóa kỳ",
+export const WORKFLOW_MONTHLY_3_STEPS = [
+  "1. Quản lý chấm điểm",
+  "2. Công bố & Cập nhật sao",
+  "3. Khóa kỳ tháng",
 ];
 
-export function getActiveStepIndex(status: AssessmentCycleStatus): number {
+export const WORKFLOW_PERIODIC_5_STEPS = [
+  "1. Mở kỳ & Tự đánh giá",
+  "2. Quản lý chấm điểm",
+  "3. Rà soát & Hiệu chỉnh",
+  "4. Phê duyệt & Công bố",
+  "5. Khóa kỳ",
+];
+
+export const WORKFLOW_ONBOARDING_3_STEPS = [
+  "1. Đánh giá theo chặng đào tạo",
+  "2. Công bố kết quả",
+  "3. Khóa kỳ",
+];
+
+export function getWorkflowStepsForCycle(cycleType: AssessmentCycleType): string[] {
+  if (cycleType === "monthly") return WORKFLOW_MONTHLY_3_STEPS;
+  if (cycleType === "new_caddie_onboarding") return WORKFLOW_ONBOARDING_3_STEPS;
+  return WORKFLOW_PERIODIC_5_STEPS;
+}
+
+export function getActiveStepIndex(
+  status: AssessmentCycleStatus,
+  cycleType: AssessmentCycleType = "periodic"
+): number {
+  if (cycleType === "monthly" || cycleType === "new_caddie_onboarding") {
+    if (status === "locked") return 2;
+    if (status === "published") return 1;
+    return 0;
+  }
+
   switch (status) {
     case "draft":
-      return 0;
     case "open":
-      return 1;
     case "self_review":
-      return 2;
+      return 0;
     case "manager_review":
-      return 5;
+      return 1;
     case "calibration":
-      return 6;
     case "pending_gom_approval":
-      return 7;
+      return 2;
     case "published":
-      return 9;
+      return 3;
     case "locked":
-      return 10;
+      return 4;
   }
 }

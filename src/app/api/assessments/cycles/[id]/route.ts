@@ -21,7 +21,7 @@ const UpdateCycleStatusSchema = z.object({
 const UpdateCycleDetailsSchema = z.object({
   code: z.string().trim().min(2, "Mã kỳ tối thiểu 2 ký tự").max(60).optional(),
   name: z.string().trim().min(3, "Tên kỳ tối thiểu 3 ký tự").max(200).optional(),
-  periodType: z.enum(["quarterly", "semi_annual", "annual"]).optional(),
+  periodType: z.enum(["monthly", "quarterly", "semi_annual", "annual"]).optional(),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu không hợp lệ").optional(),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc không hợp lệ").optional(),
   selfReviewDeadline: z

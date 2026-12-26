@@ -85,14 +85,6 @@ const QUICK_PRESETS: Array<{
     audiences: ["CD Hạng B", "CD Hạng A"],
     delivery: "blended",
   },
-  {
-    id: "support_trainer",
-    label: "Nâng cao Đội Hỗ trợ & Đào tạo",
-    suggestedTitle: "Nâng cao năng lực điều phối, kèm cặp & đào tạo",
-    codes: ["E1", "E2", "E3", "E4", "E5", "E6", "E7"],
-    audiences: ["Đội Hỗ trợ (Assistant)", "Đội Đào tạo (Trainer)", "Tổ trưởng"],
-    delivery: "blended",
-  },
 ];
 
 function groupAccent(code: string): {
@@ -156,10 +148,10 @@ export function CreateTrainingCourseModal({
     []
   );
   const [manualGroupOverride, setManualGroupOverride] = useState<
-    "A" | "B" | "C" | "E" | ""
+    "A" | "B" | "C" | ""
   >("");
   const [criteriaQuery, setCriteriaQuery] = useState("");
-  const [customGroup, setCustomGroup] = useState<"A" | "B" | "C" | "E">("A");
+  const [customGroup, setCustomGroup] = useState<"A" | "B" | "C">("A");
   const [customLabel, setCustomLabel] = useState("");
   const [customSeq, setCustomSeq] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -183,16 +175,16 @@ export function CreateTrainingCourseModal({
 
   const coveredGroups = useMemo(
     () =>
-      ["A", "B", "C", "E"].filter((g) => (groupCounts[g] ?? 0) > 0) as Array<
-        "A" | "B" | "C" | "E"
+      ["A", "B", "C"].filter((g) => (groupCounts[g] ?? 0) > 0) as Array<
+        "A" | "B" | "C"
       >,
     [groupCounts]
   );
 
-  const autoPrimaryGroup = useMemo<"A" | "B" | "C" | "E">(() => {
-    let best: "A" | "B" | "C" | "E" = "A";
+  const autoPrimaryGroup = useMemo<"A" | "B" | "C">(() => {
+    let best: "A" | "B" | "C" = "A";
     let bestCount = -1;
-    for (const g of ["A", "B", "C", "E"] as const) {
+    for (const g of ["A", "B", "C"] as const) {
       const c = groupCounts[g] ?? 0;
       if (c > bestCount) {
         bestCount = c;
@@ -409,7 +401,7 @@ export function CreateTrainingCourseModal({
               Tạo khóa đào tạo theo Khung Đánh giá Năng lực
             </h2>
             <p className="text-xs text-[#54665f] mt-0.5">
-              Chọn nhanh các nội dung dạng tickbox gắn trực tiếp với tiêu chí đánh giá Nhóm 1–4.
+              Chọn nhanh các nội dung dạng tickbox gắn trực tiếp với tiêu chí đánh giá Nhóm 1–3.
             </p>
           </div>
           <button
@@ -738,14 +730,13 @@ export function CreateTrainingCourseModal({
                 <select
                   value={customGroup}
                   onChange={(e) =>
-                    setCustomGroup(e.target.value as "A" | "B" | "C" | "E")
+                    setCustomGroup(e.target.value as "A" | "B" | "C")
                   }
                   className="px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-xs sm:w-52"
                 >
                   <option value="A">Nhóm 1 — Chuyên môn sân</option>
                   <option value="B">Nhóm 2 — Dịch vụ &amp; Ngoại ngữ</option>
                   <option value="C">Nhóm 3 — Ý thức &amp; Kỷ luật</option>
-                  <option value="E">Nhóm 4 — Hỗ trợ &amp; Đào tạo</option>
                 </select>
                 <input
                   value={customLabel}
@@ -820,7 +811,7 @@ export function CreateTrainingCourseModal({
                 value={effectivePrimaryGroup}
                 onChange={(e) =>
                   setManualGroupOverride(
-                    e.target.value as "A" | "B" | "C" | "E"
+                    e.target.value as "A" | "B" | "C"
                   )
                 }
                 className="px-2 py-1 rounded-lg border border-[#d6ddd5] bg-white text-[#13221d] font-semibold"
@@ -828,7 +819,6 @@ export function CreateTrainingCourseModal({
                 <option value="A">Nhóm 1 (Chuyên môn)</option>
                 <option value="B">Nhóm 2 (Dịch vụ)</option>
                 <option value="C">Nhóm 3 (Kỷ luật)</option>
-                <option value="E">Nhóm 4 (Hỗ trợ/Đào tạo)</option>
               </select>
             </label>
           </div>
