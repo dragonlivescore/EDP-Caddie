@@ -194,7 +194,7 @@ export function FeeGuestReportExportButton({
                     Xuất Báo cáo khách hàng hàng ngày
                   </h3>
                   <p className="text-[11px] text-[#536d64] mt-0.5">
-                    Mẫu chuẩn gồm: Họ tên, Số CD, Tên khách, Số ID (BDC), Số xe, Số hố, Phân loại &amp; Ký tên.
+                    Mẫu chuẩn gồm: Họ tên, Số CD, Tên khách, Số ID (BDC), Số xe, Số hố, Ghi chú &amp; Ký tên.
                   </p>
                 </div>
               </div>

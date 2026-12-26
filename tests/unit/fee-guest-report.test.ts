@@ -108,9 +108,7 @@ describe("Daily Guest Report Excel Export (Báo cáo khách hàng hàng ngày)",
     expect(headerRow.getCell(4).value).toBe("SỐ ID");
     expect(headerRow.getCell(5).value).toBe("SỐ XE");
     expect(headerRow.getCell(6).value).toBe("SỐ HỐ");
-    expect(headerRow.getCell(7).value).toBe(
-      "FT/FEE 2/ FEE ĐÈN 15H30 TRỞ ĐI MỚI KÝ"
-    );
+    expect(headerRow.getCell(7).value).toBe("GHI CHÚ");
     expect(headerRow.getCell(8).value).toBe("KÝ TÊN");
 
     // Find the 2 rows belonging to our caddie
@@ -128,7 +126,7 @@ describe("Daily Guest Report Excel Export (Báo cáo khách hàng hàng ngày)",
     expect(matchedRows[0].getCell(5).value).toBe("B12");
     expect(matchedRows[0].getCell(6).value).toBe(18);
     expect(matchedRows[0].getCell(7).value).toBe("Flight sáng");
-    expect(matchedRows[0].getCell(8).value).toBe(MASTER_USER.fullName);
+    expect(matchedRows[0].getCell(8).value).toBe("");
 
     // Row 2: Mr. Kim (2nd round + Booking + Fee đèn)
     expect(matchedRows[1].getCell(3).value).toBe("Mr. Kim");
@@ -136,6 +134,7 @@ describe("Daily Guest Report Excel Export (Báo cáo khách hàng hàng ngày)",
     expect(matchedRows[1].getCell(5).value).toBe("A05");
     expect(matchedRows[1].getCell(6).value).toBe(18);
     expect(matchedRows[1].getCell(7).value).toBe("Fee 2 · Booking · Fee đèn");
+    expect(matchedRows[1].getCell(8).value).toBe("");
   });
 
   it("exports multi-day range with NGÀY column and respects date bounds", async () => {
@@ -180,10 +179,14 @@ describe("Daily Guest Report Excel Export (Báo cáo khách hàng hàng ngày)",
     expect(sheet).toBeDefined();
     expect(sheet!.getRow(2).getCell(1).value).toBe("NGÀY");
     expect(sheet!.getRow(2).getCell(2).value).toBe("HỌ TÊN");
+    expect(sheet!.getRow(2).getCell(8).value).toBe("GHI CHÚ");
+    expect(sheet!.getRow(2).getCell(9).value).toBe("KÝ TÊN");
     expect(sheet!.getRow(3).getCell(1).value).toBe("24/12/2026");
     expect(sheet!.getRow(3).getCell(4).value).toBe("Khách 24");
+    expect(sheet!.getRow(3).getCell(9).value).toBe("");
     expect(sheet!.getRow(4).getCell(1).value).toBe("26/12/2026");
     expect(sheet!.getRow(4).getCell(4).value).toBe("Khách 26");
     expect(sheet!.getRow(4).getCell(8).value).toBe("Fee đèn");
+    expect(sheet!.getRow(4).getCell(9).value).toBe("");
   });
 });

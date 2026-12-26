@@ -103,7 +103,7 @@ export function getFeeGuestReportFileName(
 /**
  * Xuất Excel theo mẫu "BÁO CÁO KHÁCH HÀNG HÀNG NGÀY":
  * - Nếu chọn 1 ngày (startDate === endDate): giữ nguyên cấu trúc 8 cột chuẩn
- *   (HỌ TÊN | SỐ CD | TÊN KHÁCH | SỐ ID | SỐ XE | SỐ HỐ | FT/FEE 2/ FEE ĐÈN 15H30 TRỞ ĐI MỚI KÝ | KÝ TÊN),
+ *   (HỌ TÊN | SỐ CD | TÊN KHÁCH | SỐ ID | SỐ XE | SỐ HỐ | GHI CHÚ | KÝ TÊN),
  *   đủ danh sách CD đang hoạt động (tô vàng Tổ trưởng như file mẫu), KHÔNG merge cell dữ liệu
  *   để lọc/sort theo SỐ CD mượt mà trên Excel.
  * - Nếu chọn khoảng nhiều ngày (startDate < endDate): thêm cột NGÀY ở đầu và liệt kê
@@ -157,7 +157,7 @@ export async function buildFeeGuestReportWorkbookBytes(
         "SỐ ID",
         "SỐ XE",
         "SỐ HỐ",
-        "FT/FEE 2/ FEE ĐÈN 15H30 TRỞ ĐI MỚI KÝ",
+        "GHI CHÚ",
         "KÝ TÊN",
       ]
     : [
@@ -168,7 +168,7 @@ export async function buildFeeGuestReportWorkbookBytes(
         "SỐ ID",
         "SỐ XE",
         "SỐ HỐ",
-        "FT/FEE 2/ FEE ĐÈN 15H30 TRỞ ĐI MỚI KÝ",
+        "GHI CHÚ",
         "KÝ TÊN",
       ];
 
@@ -274,9 +274,7 @@ export async function buildFeeGuestReportWorkbookBytes(
           wrapText: true,
         };
 
-        row.getCell(8).value = entry
-          ? sanitizeSpreadsheetCell(entry.recordedByName)
-          : "";
+        row.getCell(8).value = "";
         row.getCell(8).alignment = { horizontal: "left", vertical: "middle" };
 
         for (let c = 1; c <= 8; c += 1) {
@@ -351,7 +349,7 @@ export async function buildFeeGuestReportWorkbookBytes(
         wrapText: true,
       };
 
-      row.getCell(9).value = sanitizeSpreadsheetCell(entry.recordedByName);
+      row.getCell(9).value = "";
       row.getCell(9).alignment = { horizontal: "left", vertical: "middle" };
 
       for (let c = 1; c <= 9; c += 1) {
