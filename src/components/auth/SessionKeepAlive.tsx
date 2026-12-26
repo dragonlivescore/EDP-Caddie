@@ -126,7 +126,7 @@ export function SessionKeepAlive() {
         expiresAtRef.current = expiresAtMs;
       }
       let delayMs = fallbackDelayMs ?? MAX_TIMER_DELAY_MS;
-      if (expiresAtMs !== null) {
+      if (fallbackDelayMs === undefined && expiresAtMs !== null) {
         const untilRefresh = expiresAtMs - REFRESH_BUFFER_MS - Date.now();
         delayMs = Math.min(
           MAX_TIMER_DELAY_MS,
@@ -151,8 +151,10 @@ export function SessionKeepAlive() {
           cache: "no-store",
           credentials: "same-origin",
         });
+        if (cancelled) return true;
         if (checkRes.ok) {
           const checkBody = (await checkRes.json()) as RefreshResponseBody;
+          if (cancelled) return true;
           const nextExp =
             typeof checkBody.expiresAtMs === "number" &&
             Number.isFinite(checkBody.expiresAtMs)
@@ -202,10 +204,41 @@ export function SessionKeepAlive() {
       if (cancelled) return;
 
       if (res.status === 409) {
-        // Another tab/request just rotated the token — re-check cookie before logging out.
+        // Another tab/request just rotated the token — wait & re-check cookie,
+        // and allow one retry POST in case a slow 4G connection has not committed it yet.
         const recovered = await recheckCookieAfterRace(prevExpiresAt);
+        if (cancelled) return;
         if (!recovered) {
-          redirectToLogin("expired");
+          const retryRes = await fetch("/api/auth/refresh", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            cache: "no-store",
+            credentials: "same-origin",
+          });
+          if (cancelled) return;
+          if (retryRes.ok) {
+            const retryBody = (await retryRes.json()) as RefreshResponseBody;
+            if (cancelled) return;
+            const retryExp =
+              typeof retryBody.expiresAtMs === "number" &&
+              Number.isFinite(retryBody.expiresAtMs)
+                ? retryBody.expiresAtMs
+                : null;
+            if (retryExp !== null) {
+              writeSharedState(
+                { expiresAtMs: retryExp, refreshedAtMs: Date.now() },
+                channel
+              );
+            }
+            scheduleFromExpiry(retryExp);
+            return;
+          }
+          if (retryRes.status === 401 || retryRes.status === 403) {
+            redirectToLogin(retryRes.status === 403 ? "locked" : "expired");
+            return;
+          }
+          scheduleFromExpiry(expiresAtRef.current, RETRY_DELAY_MS);
         }
         return;
       }
@@ -339,9 +372,17 @@ export function SessionKeepAlive() {
       };
     }
 
+    const handlePageShow = (event: PageTransitionEvent) => {
+      // iOS Safari & Android Chrome PWA restore pages from bfcache without re-running mount effects.
+      if (event.persisted) {
+        checkOnWake();
+      }
+    };
+
     document.addEventListener("visibilitychange", checkOnWake);
     window.addEventListener("focus", checkOnWake);
     window.addEventListener("online", checkOnWake);
+    window.addEventListener("pageshow", handlePageShow);
 
     void bootstrap();
 
@@ -351,6 +392,7 @@ export function SessionKeepAlive() {
       document.removeEventListener("visibilitychange", checkOnWake);
       window.removeEventListener("focus", checkOnWake);
       window.removeEventListener("online", checkOnWake);
+      window.removeEventListener("pageshow", handlePageShow);
       channel?.close();
     };
   }, []);
