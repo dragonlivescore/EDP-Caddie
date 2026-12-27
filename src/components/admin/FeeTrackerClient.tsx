@@ -1601,7 +1601,7 @@ export function FeeTrackerClient({
                           : "text-[#536d64]"
                     }`}
                   >
-                    {isToday ? "H.nay" : dayCaddies > 0 ? `${dayCaddies} CD` : "0"}
+                    {dayCaddies > 0 ? `${dayCaddies} CD` : "0"}
                   </span>
                 </button>
               );
