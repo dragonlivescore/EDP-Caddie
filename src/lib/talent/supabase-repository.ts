@@ -149,8 +149,10 @@ export class SupabaseTalentRepository implements TalentRepository {
     const client = await this.getClient();
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
+      skipDepartments: true,
       employees: true,
-      assessments: true,
+      assessmentsLight: true,
+      assessmentsEmployeeId: employeeId,
     });
     return runWithDbSnapshot(snapshot, () =>
       getAssessmentDeltaForEmployee(actor, employeeId)
@@ -164,10 +166,17 @@ export class SupabaseTalentRepository implements TalentRepository {
     const client = await this.getClient();
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
+      skipDepartments: true,
       employees: true,
       ops: true,
-      assessments: true,
-      idp: true,
+      opsFilter: {
+        employeeId,
+        skipAttendance: true,
+      },
+      assessmentsLight: true,
+      assessmentsEmployeeId: employeeId,
+      idpCoursesOnly: true,
+      idpEmployeeId: employeeId,
     });
     return runWithDbSnapshot(snapshot, () =>
       getCareerPathForUser(actor, employeeId)
@@ -181,8 +190,9 @@ export class SupabaseTalentRepository implements TalentRepository {
     const client = await this.getClient();
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
+      skipDepartments: true,
       employees: true,
-      assessments: true,
+      assessmentsLight: true,
       talent: true,
     });
     return runWithDbSnapshot(snapshot, () =>
@@ -219,8 +229,9 @@ export class SupabaseTalentRepository implements TalentRepository {
     const client = await this.getClient();
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
+      skipDepartments: true,
       employees: true,
-      assessments: true,
+      assessmentsLight: true,
       talent: true,
     });
     return runWithDbSnapshot(snapshot, () =>
@@ -280,8 +291,9 @@ export class SupabaseTalentRepository implements TalentRepository {
     const client = await this.getClient();
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
+      skipDepartments: true,
       employees: true,
-      assessments: true,
+      assessmentsLight: true,
       talent: true,
     });
     return runWithDbSnapshot(snapshot, () =>

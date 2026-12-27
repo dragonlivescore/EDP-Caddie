@@ -31,24 +31,16 @@ export default async function AdminAssessmentEvaluatePage({
     let nextAssignmentLabel: string | null = null;
     if (detail.permissions.canEditManager) {
       try {
-        const siblings = await repo.listAssignmentsForCycle(
-          session,
-          detail.cycle.id
-        );
-        const editableSiblings = siblings.filter((s) => s.canEditManager);
-        const currentIdx = editableSiblings.findIndex((s) => s.id === id);
-        const afterCurrent =
-          currentIdx >= 0 ? editableSiblings.slice(currentIdx + 1) : editableSiblings;
-        const nextUnscored =
-          afterCurrent.find((s) => s.status !== "manager_submitted") ??
-          editableSiblings.find(
-            (s) => s.id !== id && s.status !== "manager_submitted"
-          ) ??
-          afterCurrent[0] ??
-          null;
-        if (nextUnscored && nextUnscored.id !== id) {
-          nextAssignmentId = nextUnscored.id;
-          nextAssignmentLabel = `${nextUnscored.cdCode ? `CD ${nextUnscored.cdCode} — ` : ""}${nextUnscored.employeeName}`;
+        const nextEditable =
+          await repo.findNextEditableMonthlyAssignmentForUser(
+            session,
+            detail.cycle.id,
+            id,
+            detail.cycle
+          );
+        if (nextEditable) {
+          nextAssignmentId = nextEditable.id;
+          nextAssignmentLabel = nextEditable.label;
         }
       } catch {
         // Không chặn trang nếu không tìm được phiếu kế tiếp

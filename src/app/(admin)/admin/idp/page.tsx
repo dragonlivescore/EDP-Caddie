@@ -1,10 +1,8 @@
 import Link from "next/link";
 import { ArrowLeft, Clock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
+import { loadAdminIdpPageBootstrap } from "@/lib/bootstrap/page-bootstrap";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
-import { getAssessmentRepository } from "@/lib/assessments/provider";
-import { getDataRepository } from "@/lib/data/provider";
-import { getIdpRepository } from "@/lib/idp/provider";
 import {
   canApproveIdp,
   canManageCourses,
@@ -42,29 +40,16 @@ export default async function AdminIdpPage({
       </div>
     );
   }
-  const idpRepo = getIdpRepository();
-  const dataRepo = getDataRepository();
-  const assessmentRepo = getAssessmentRepository();
-
-  const [
+  const {
     idpHub,
     coursesData,
     trainingSessions,
     onboarding,
     employees,
-    { teams },
+    teams,
     cycles,
     frameworks,
-  ] = await Promise.all([
-    idpRepo.listIdpHubForUser(session),
-    idpRepo.listCoursesAndEnrollmentsForUser(session),
-    idpRepo.listTrainingSessionsForUser(session),
-    idpRepo.listOnboardingChecklistsForUser(session),
-    dataRepo.listEmployeesForUser(session, { onlyCaddies: true }),
-    dataRepo.getOrgMetadata(),
-    assessmentRepo.listCyclesForUser(session),
-    assessmentRepo.listFrameworksForUser(session),
-  ]);
+  } = await loadAdminIdpPageBootstrap(session);
 
   const rawTab = params.tab;
   const initialTab: "sessions" | "courses" | "idp" | "onboarding" =

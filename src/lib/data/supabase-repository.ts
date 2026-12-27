@@ -1461,13 +1461,37 @@ export class SupabaseDataRepository implements DataRepository {
     }
   ): Promise<ProfileChangeRequestView> {
     const client = await this.getClient();
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      privateDetails: hasPermission(user, "employee_pii:read"),
-      users: true,
-      profileChangeRequests: true,
-    });
+    const adminClient = this.customClientFactory
+      ? null
+      : ((createSupabaseAdminClient() as unknown as SupabaseLikeClient | null) ??
+          null);
+    const shouldLoadUsers = Boolean(this.customClientFactory || adminClient);
+
+    // Luôn tải PII chính chủ (RLS `pii_select_strict` đã cho phép `employee_id = app.current_employee_id()`)
+    // để bảo toàn `previous_fields` và cho phép xóa trắng trường PII hiện có.
+    const [snapshot, adminUsersSnapshot] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        skipDepartments: true,
+        employees: true,
+        privateDetails:
+          Boolean(user.employeeId) || hasPermission(user, "employee_pii:read"),
+        privateDetailsEmployeeId: user.employeeId ?? undefined,
+        users: Boolean(this.customClientFactory),
+        profileChangeRequests: true,
+        profileChangeRequestsEmployeeId: user.employeeId ?? undefined,
+      }),
+      !this.customClientFactory && adminClient && shouldLoadUsers
+        ? loadSnapshotFromSupabase(adminClient, {
+            employees: true,
+            users: true,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (adminUsersSnapshot) {
+      snapshot.users = adminUsersSnapshot.users;
+    }
 
     const beforeReqIds = new Set(
       snapshot.profileChangeRequests.map((r) => r.id)
@@ -1495,11 +1519,42 @@ export class SupabaseDataRepository implements DataRepository {
       newReqs.map(profileChangeRequestToRow)
     );
     await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
-    await insertRows(
-      client,
-      "notifications",
-      newNotifs.map(notificationToRow)
-    );
+
+    // Trên Supabase Live: trigger `trg_notify_new_profile_change_request` (0032, SECURITY DEFINER)
+    // tự động đẩy thông báo cho GOM / CD Master / Tổ trưởng tổ chính mà không bị RLS của CD chặn.
+    // Nếu có `adminClient` (phòng trường hợp môi trường chưa chạy 0032) hoặc mock test client:
+    // upsert theo `(user_id, dedupe_key)` để đảm bảo có thông báo và tuyệt đối không trùng lặp.
+    if (newNotifs.length > 0) {
+      if (this.customClientFactory) {
+        try {
+          await upsertRows(
+            client,
+            "notifications",
+            newNotifs.map(notificationToRow),
+            "user_id,dedupe_key"
+          );
+        } catch (err) {
+          console.warn(
+            "[notifications] profile-change-request custom client upsert skipped:",
+            err
+          );
+        }
+      } else if (adminClient) {
+        try {
+          await adminClient
+            .from("notifications")
+            .upsert(newNotifs.map(notificationToRow), {
+              onConflict: "user_id,dedupe_key",
+              ignoreDuplicates: true,
+            });
+        } catch (err) {
+          console.warn(
+            "[notifications] profile-change-request admin upsert skipped:",
+            err
+          );
+        }
+      }
+    }
     return created;
   }
 

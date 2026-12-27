@@ -69,7 +69,7 @@ export async function revokeSupabaseSession(
   supabaseUrl: string,
   anonKey: string,
   accessToken: string,
-  scope: "local" | "global" = "local"
+  scope: "local" | "global" | "others" = "local"
 ): Promise<void> {
   if (!supabaseUrl || !anonKey || !accessToken) return;
   try {
@@ -199,4 +199,54 @@ export function clearSupabaseAuthCookies(
     }
   }
   return response;
+}
+
+export function isRefreshRaceError(
+  err: { code?: string; message?: string } | null
+): boolean {
+  if (!err) return false;
+  const code = (err.code || "").toLowerCase();
+  const msg = (err.message || "").toLowerCase();
+  return code === "refresh_token_already_used" || msg.includes("already used");
+}
+
+export function isPermanentSessionGoneError(
+  err: { status?: number; code?: string; message?: string } | null
+): boolean {
+  if (!err) return false;
+  const code = (err.code || "").toLowerCase();
+  const msg = (err.message || "").toLowerCase();
+  return (
+    code === "session_not_found" ||
+    code === "session_expired" ||
+    code === "bad_jwt" ||
+    msg.includes("session not found") ||
+    msg.includes("session expired")
+  );
+}
+
+export function isPermanentAuthError(
+  err: { status?: number; code?: string; message?: string } | null
+): boolean {
+  if (!err) return false;
+  if (err.status === 400 || err.status === 401 || err.status === 403) {
+    return true;
+  }
+  const code = (err.code || "").toLowerCase();
+  if (
+    code === "refresh_token_not_found" ||
+    code === "session_not_found" ||
+    code === "session_expired" ||
+    code === "bad_jwt" ||
+    code === "invalid_credentials"
+  ) {
+    return true;
+  }
+  const msg = (err.message || "").toLowerCase();
+  return (
+    msg.includes("refresh token not found") ||
+    msg.includes("invalid refresh token") ||
+    msg.includes("session not found") ||
+    msg.includes("jwt expired")
+  );
 }

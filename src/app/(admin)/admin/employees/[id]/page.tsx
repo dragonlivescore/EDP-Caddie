@@ -1,18 +1,13 @@
 import Link from "next/link";
 import { ArrowLeft, Download, FileText, Lock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
-import { getDataRepository } from "@/lib/data/provider";
-import { getIdpRepository } from "@/lib/idp/provider";
-import { getTalentRepository } from "@/lib/talent/provider";
-import { isEdpModulesEnabled } from "@/lib/feature-flags";
+import { loadAdminEmployeeDetailPageBootstrap } from "@/lib/bootstrap/page-bootstrap";
 import { CareerPathCard } from "@/components/portal/CareerPathCard";
 import {
   canEditPii,
   canManageTrainingSessions,
-  canReadOpsForEmployee,
   hasPermission,
 } from "@/lib/rbac/permissions";
-import { getCurrentMonthKey } from "@/lib/utils";
 import { EmployeeDetailClient } from "@/components/admin/EmployeeDetailClient";
 
 export const dynamic = "force-dynamic";
@@ -26,11 +21,16 @@ export default async function AdminEmployeeDetailPage({
 }) {
   const session = await requireAdminSession();
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const repo = getDataRepository();
-  const [detail, { teams, positions }] = await Promise.all([
-    repo.getEmployeeDetailForUser(session, id),
-    repo.getOrgMetadata(),
-  ]);
+  const {
+    detail,
+    teams,
+    positions,
+    initialOpsStats,
+    careerPath,
+    trainingData,
+    edpEnabled,
+    currentMonth,
+  } = await loadAdminEmployeeDetailPageBootstrap(session, id);
 
   if (!detail) {
     return (
@@ -52,27 +52,6 @@ export default async function AdminEmployeeDetailPage({
       </div>
     );
   }
-
-  const edpEnabled = isEdpModulesEnabled();
-  const currentMonth = getCurrentMonthKey();
-  const talentRepo = getTalentRepository();
-  const idpRepo = getIdpRepository();
-  const [initialOpsStats, careerPath, trainingData] = await Promise.all([
-    canReadOpsForEmployee(session, detail.employee)
-      ? repo.getOpsStatisticsForUser(session, {
-          month: currentMonth,
-          employeeId: detail.employee.id,
-        })
-      : Promise.resolve(null),
-    edpEnabled
-      ? talentRepo.getCareerPathForUser(session, detail.employee.id)
-      : Promise.resolve(null),
-    edpEnabled
-      ? idpRepo.listTrainingSessionsForUser(session, {
-          employeeId: detail.employee.id,
-        })
-      : Promise.resolve(null),
-  ]);
 
   const rawTab = query.tab;
   const initialTab =

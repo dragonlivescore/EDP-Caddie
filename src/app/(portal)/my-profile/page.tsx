@@ -10,18 +10,12 @@ import {
   UserCheck,
 } from "lucide-react";
 import { requireActivePasswordSession } from "@/lib/auth/session";
-import { getDataRepository } from "@/lib/data/provider";
-import { getFeeRepository } from "@/lib/fees/provider";
-import { getAnnouncementRepository } from "@/lib/announcements/provider";
+import { loadMyProfilePageBootstrap } from "@/lib/bootstrap/page-bootstrap";
 import {
   SELF_SIGN_LOOKBACK_DAYS,
   addDaysIso,
   getTodayIsoVietnam,
 } from "@/lib/fees/period";
-import { getAssessmentRepository } from "@/lib/assessments/provider";
-import { getIdpRepository } from "@/lib/idp/provider";
-import { getTalentRepository } from "@/lib/talent/provider";
-import { isEdpModulesEnabled } from "@/lib/feature-flags";
 import { MyIdpPanel } from "@/components/portal/MyIdpPanel";
 import { MyFeeSigningPanel } from "@/components/portal/MyFeeSigningPanel";
 import { BulletinBanner } from "@/components/portal/BulletinBanner";
@@ -44,7 +38,6 @@ import {
   formatDateVi,
   formatExperienceLabel,
   getCurrentFeePeriod,
-  getCurrentMonthKey,
   getInitials,
   getVietnamGreeting,
 } from "@/lib/utils";
@@ -65,21 +58,11 @@ export default async function MyProfilePage({
 }) {
   const session = await requireActivePasswordSession();
   const params = await searchParams;
-  const dataRepo = getDataRepository();
-  const detail = session.employeeId
-    ? await dataRepo.getEmployeeDetailForUser(session, session.employeeId)
-    : null;
-  const edpEnabled = isEdpModulesEnabled();
   const feePeriod = getCurrentFeePeriod();
   const todayIso = getTodayIsoVietnam();
   const minSelfFeeDate = addDaysIso(todayIso, -SELF_SIGN_LOOKBACK_DAYS);
-  const currentMonth = getCurrentMonthKey();
-  const idpRepo = getIdpRepository();
-  const talentRepo = getTalentRepository();
-  const feeRepo = getFeeRepository();
-  const activeAnnouncementsPromise =
-    getAnnouncementRepository().listActiveAnnouncements();
-  const [
+  const {
+    detail,
     personalOpsStats,
     personalFeeOverview,
     myAssessments,
@@ -90,47 +73,11 @@ export default async function MyProfilePage({
     careerPath,
     profileRequests,
     activeAnnouncements,
-  ] = detail
-    ? await Promise.all([
-        dataRepo.getOpsStatisticsForUser(session, {
-          month: currentMonth,
-          employeeId: detail.employee.id,
-        }),
-        feeRepo.getFeePeriodOverviewForUser(session, {
-          employeeId: detail.employee.id,
-        }),
-        edpEnabled
-          ? getAssessmentRepository().listMyAssessmentsForUser(session)
-          : Promise.resolve([]),
-        edpEnabled
-          ? idpRepo.listIdpHubForUser(session, {
-              employeeId: detail.employee.id,
-            })
-          : Promise.resolve(null),
-        edpEnabled
-          ? idpRepo.listCoursesAndEnrollmentsForUser(session, {
-              employeeId: detail.employee.id,
-            })
-          : Promise.resolve(null),
-        edpEnabled
-          ? idpRepo.listTrainingSessionsForUser(session, {
-              employeeId: detail.employee.id,
-            })
-          : Promise.resolve(null),
-        edpEnabled
-          ? idpRepo.listOnboardingChecklistsForUser(session, {
-              employeeId: detail.employee.id,
-            })
-          : Promise.resolve([]),
-        edpEnabled
-          ? talentRepo.getCareerPathForUser(session, detail.employee.id)
-          : Promise.resolve(null),
-        dataRepo.listProfileChangeRequestsForUser(session, {
-          employeeId: detail.employee.id,
-        }),
-        activeAnnouncementsPromise,
-      ])
-    : [null, null, [], null, null, null, [], null, [], await activeAnnouncementsPromise];
+    edpEnabled,
+    currentMonth,
+  } = await loadMyProfilePageBootstrap(session, {
+    feePeriodCode: feePeriod.periodKey,
+  });
 
   const actionableAssessments = edpEnabled
     ? getActionableSelfAssessments(myAssessments)

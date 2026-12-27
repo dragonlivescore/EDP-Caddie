@@ -1,7 +1,6 @@
 import { requirePermissionSession } from "@/lib/auth/session";
-import { getDataRepository } from "@/lib/data/provider";
+import { loadAdminOpsPageBootstrap } from "@/lib/bootstrap/page-bootstrap";
 import { hasPermission, ROLE_META } from "@/lib/rbac/permissions";
-import { getCurrentMonthKey } from "@/lib/utils";
 import { OpsTrackerClient } from "@/components/admin/OpsTrackerClient";
 import type { ViewTab } from "@/components/admin/ops/types";
 
@@ -13,7 +12,6 @@ export default async function AdminOpsPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   const session = await requirePermissionSession("ops_records:read");
-  const currentMonth = getCurrentMonthKey();
   const resolvedSearchParams = await searchParams;
   const rawTab = resolvedSearchParams?.tab;
   const initialTab: ViewTab =
@@ -21,14 +19,8 @@ export default async function AdminOpsPage({
       ? rawTab
       : "summary";
 
-  const repo = getDataRepository();
-  const [initialStats, initialPenaltyList, caddies, { teams }] =
-    await Promise.all([
-      repo.getOpsStatisticsForUser(session, { month: currentMonth }),
-      repo.listPenaltiesForUser(session),
-      repo.listEmployeesForUser(session, { onlyCaddies: true }),
-      repo.getOrgMetadata(),
-    ]);
+  const { initialStats, initialPenaltyList, caddies, teams, currentMonth } =
+    await loadAdminOpsPageBootstrap(session);
   const canWrite = hasPermission(session, "ops_records:write");
 
   return (

@@ -62,7 +62,7 @@ export default async function AdminDashboardPage({
   const todayLabel = formatDateVi(getTodayIsoVietnam());
   const greeting = getVietnamGreeting();
 
-  const canReviewProfileRequests = hasPermission(session, "employee_pii:write");
+  const canReviewProfileRequests = hasPermission(session, "employees:write");
   const canManageBulletin = canManageAnnouncements(session);
   const isSelfFeeOnly = getPermissionScope(session, "fee_records:read") === "self";
 

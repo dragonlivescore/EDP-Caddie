@@ -2,10 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft, Clock } from "lucide-react";
 import { requireAdminSession } from "@/lib/auth/session";
+import { loadAdminTalentPageBootstrap } from "@/lib/bootstrap/page-bootstrap";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
-import { getDataRepository } from "@/lib/data/provider";
 import { canViewTalent9Box, ROLE_META } from "@/lib/rbac/permissions";
-import { getTalentRepository } from "@/lib/talent/provider";
 import { TalentNineBoxClient } from "@/components/admin/TalentNineBoxClient";
 
 export const dynamic = "force-dynamic";
@@ -36,13 +35,8 @@ export default async function AdminTalentPage() {
     redirect("/admin?denied=talent");
   }
 
-  const talentRepo = getTalentRepository();
-  const dataRepo = getDataRepository();
-  const [nineBox, succession, { teams }] = await Promise.all([
-    talentRepo.getNineBoxOverviewForUser(session),
-    talentRepo.getSuccessionOverviewForUser(session),
-    dataRepo.getOrgMetadata(),
-  ]);
+  const { nineBox, succession, teams } =
+    await loadAdminTalentPageBootstrap(session);
 
   return (
     <div className="max-w-7xl mx-auto space-y-4 sm:space-y-5">

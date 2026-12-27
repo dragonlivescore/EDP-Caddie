@@ -17,6 +17,7 @@ import {
   createCycleForUser,
   deleteCycleForUser,
   ensureMonthlyCycleForUser,
+  findNextEditableMonthlyAssignmentForUser,
   getActiveCycleDashboardSnippet,
   getAssignmentDetailForUser,
   getCalibrationOverviewForUser,
@@ -353,6 +354,18 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
     }
   ): Promise<AssessmentAssignmentListItem[]> {
     return listAssignmentsForCycle(actor, cycleId, filters);
+  }
+
+  async findNextEditableMonthlyAssignmentForUser(
+    actor: SessionUser,
+    cycleId: string,
+    currentAssignmentId: string
+  ): Promise<{ id: string; label: string } | null> {
+    return findNextEditableMonthlyAssignmentForUser(
+      actor,
+      cycleId,
+      currentAssignmentId
+    );
   }
 
   async getAssignmentDetailForUser(

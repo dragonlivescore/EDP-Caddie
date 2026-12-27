@@ -16,6 +16,7 @@ import {
   createCycleForUser,
   deleteCycleForUser,
   ensureMonthlyCycleForUser,
+  findNextEditableMonthlyAssignmentForUser,
   getActiveCycleDashboardSnippet,
   getAssignmentDetailForUser,
   getCalibrationOverviewForUser,
@@ -33,7 +34,10 @@ import {
   updateFrameworkForUser,
 } from "./repository";
 import type { ResponseInputItem } from "./scoring";
-import { runWithDbSnapshot } from "@/lib/data/repository";
+import {
+  createEmptySandboxDatabase,
+  runWithDbSnapshot,
+} from "@/lib/data/repository";
 import type { SandboxDatabase } from "@/lib/data/seed-200";
 import {
   assessmentAppealToRow,
@@ -53,6 +57,7 @@ import {
   rowToAssessmentEvidence,
   rowToAssessmentResponse,
   rowToCalibrationRecord,
+  rowToEmployee,
   rowsToCompetencyFrameworks,
   type SqlRow,
 } from "@/lib/data/supabase-mappers";
@@ -1240,6 +1245,54 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     );
   }
 
+  async findNextEditableMonthlyAssignmentForUser(
+    actor: SessionUser,
+    cycleId: string,
+    currentAssignmentId: string,
+    preloadedCycle?: AssessmentCycle
+  ): Promise<{ id: string; label: string } | null> {
+    const client = await this.getClient();
+    const [cycleRes, asgRows, empRows] = await Promise.all([
+      preloadedCycle
+        ? Promise.resolve({ data: null, error: null })
+        : client
+            .from("assessment_cycles")
+            .select("*")
+            .eq("id", cycleId)
+            .maybeSingle(),
+      selectAllRows(client, "assessment_assignments", {
+        select:
+          "id, cycle_id, employee_id, evaluator_employee_id, trainer_employee_id, evaluator_role_type, status",
+        filters: [{ op: "eq", column: "cycle_id", value: cycleId }],
+        orderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "employees", {
+        orderBy: { column: "employee_code", ascending: true },
+      }),
+    ]);
+
+    if (cycleRes.error) {
+      throw formatSupabaseError("Lỗi đọc kỳ đánh giá", cycleRes.error);
+    }
+    const cycle =
+      preloadedCycle ??
+      (cycleRes.data ? rowToAssessmentCycle(cycleRes.data as SqlRow) : null);
+    if (!cycle) return null;
+
+    const snapshot = createEmptySandboxDatabase();
+    snapshot.assessmentCycles = [cycle];
+    snapshot.assessmentAssignments = asgRows.map(rowToAssessmentAssignment);
+    snapshot.employees = empRows.map(rowToEmployee);
+
+    return runWithDbSnapshot(snapshot, () =>
+      findNextEditableMonthlyAssignmentForUser(
+        actor,
+        cycleId,
+        currentAssignmentId
+      )
+    );
+  }
+
   async getAssignmentDetailForUser(
     actor: SessionUser,
     assignmentId: string
@@ -1271,6 +1324,8 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     }
     const cycle = rowToAssessmentCycle(cycleRow as SqlRow);
 
+    const isMonthlyCycle = cycle.cycleType === "monthly";
+
     const [
       snapshot,
       fwRows,
@@ -1288,6 +1343,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     ] = await Promise.all([
       loadSnapshotFromSupabase(client, {
         org: true,
+        skipDepartments: true,
         employees: true,
         ops: true,
         opsFilter: {
@@ -1323,24 +1379,34 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       selectAllRows(client, "users", {
         select: "id, full_name",
       }),
-      selectAllRows(client, "training_courses", {
-        orderBy: { column: "code", ascending: true },
-      }),
-      selectAllRows(client, "course_enrollments", {
-        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-      }),
-      selectAllRows(client, "onboarding_checklists", {
-        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-      }),
-      selectAllRows(client, "training_session_reports", {
-        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-        orderBy: { column: "updated_at", ascending: false },
-        secondaryOrderBy: { column: "id", ascending: true },
-      }),
-      selectAllRows(client, "idp_goals", {
-        filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-        orderBy: { column: "due_date", ascending: true },
-      }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "training_courses", {
+            orderBy: { column: "code", ascending: true },
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "course_enrollments", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "onboarding_checklists", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "training_session_reports", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+            orderBy: { column: "updated_at", ascending: false },
+            secondaryOrderBy: { column: "id", ascending: true },
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "idp_goals", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+            orderBy: { column: "due_date", ascending: true },
+          }),
     ]);
 
     const groupIds = grpRows

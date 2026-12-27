@@ -225,7 +225,7 @@ export function syncDynamicNotificationsInDb(
       }
     }
 
-    if (user.employeeId) {
+    if (user.employeeId && cycle.cycleType !== "monthly") {
       const myPending = cycleAssignments.find(
         (a) =>
           a.employeeId === user.employeeId &&

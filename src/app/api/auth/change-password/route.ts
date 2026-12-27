@@ -9,6 +9,14 @@ import {
 } from "@/lib/auth/login-rate-limit";
 import { validatePasswordStrength } from "@/lib/auth/password-policy";
 import { getSessionUser } from "@/lib/auth/session";
+import {
+  applyCookiesToResponse,
+  buildSessionPendingCookies,
+  parseCookieHeader,
+  resolveSupabaseStorageKey,
+  revokeSupabaseSession,
+  type PendingCookie,
+} from "@/lib/auth/supabase-cookies";
 import { getDataRepository } from "@/lib/data/provider";
 import { changeSandboxUserPassword } from "@/lib/data/repository";
 import { ROLE_META } from "@/lib/rbac/permissions";
@@ -17,6 +25,10 @@ import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
 } from "@/lib/supabase/server";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, private",
+};
 
 const ChangePasswordSchema = z
   .object({
@@ -101,13 +113,16 @@ export async function POST(request: Request) {
       }
 
       const { url, anonKey } = getSupabaseEnv();
+      const isProd = process.env.NODE_ENV === "production";
+      const existingCookies = parseCookieHeader(request.headers.get("cookie"));
       const ephemeralClient = createClient(url, anonKey, {
         auth: { autoRefreshToken: false, persistSession: false },
       });
-      const { error: verifyErr } = await ephemeralClient.auth.signInWithPassword({
-        email: authEmail,
-        password: currentPassword,
-      });
+      const { data: verifyData, error: verifyErr } =
+        await ephemeralClient.auth.signInWithPassword({
+          email: authEmail,
+          password: currentPassword,
+        });
       if (verifyErr) {
         const msgLower = verifyErr.message.toLowerCase();
         const isBadCredentials =
@@ -117,21 +132,24 @@ export async function POST(request: Request) {
           recordLoginFailure({ clientIp, identifier: rateIdentifier });
           return NextResponse.json(
             { error: "Mật khẩu hiện tại không chính xác." },
-            { status: 400 }
+            { status: 400, headers: NO_STORE_HEADERS }
           );
         }
         return NextResponse.json(
           { error: "Không thể xác minh mật khẩu hiện tại lúc này. Vui lòng thử lại." },
-          { status: 503 }
+          { status: 503, headers: NO_STORE_HEADERS }
         );
       }
 
-      // CHỈ thu hồi phiên phụ cục bộ (scope: "local"); tuyệt đối không gọi signOut() global
-      // vì global signOut sẽ thu hồi luôn phiên cookie hiện tại của người dùng.
-      try {
-        await ephemeralClient.auth.signOut({ scope: "local" });
-      } catch {
-        // Bỏ qua lỗi dọn dẹp phiên phụ
+      // CHỈ thu hồi phiên xác minh phụ cục bộ (scope: "local"); tuyệt đối không gọi global
+      // vì global logout sẽ thu hồi luôn phiên cookie hiện tại của người dùng.
+      if (verifyData.session?.access_token) {
+        await revokeSupabaseSession(
+          url,
+          anonKey,
+          verifyData.session.access_token,
+          "local"
+        );
       }
 
       clearLoginFailureOnSuccess({ clientIp, identifier: rateIdentifier });
@@ -143,7 +161,7 @@ export async function POST(request: Request) {
             error:
               "Máy chủ chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để đồng bộ trạng thái đổi mật khẩu. Vui lòng liên hệ System Admin.",
           },
-          { status: 500 }
+          { status: 500, headers: NO_STORE_HEADERS }
         );
       }
 
@@ -154,18 +172,36 @@ export async function POST(request: Request) {
       if (adminUpdateErr) {
         return NextResponse.json(
           { error: `Không thể đổi mật khẩu: ${adminUpdateErr.message}` },
-          { status: 400 }
+          { status: 400, headers: NO_STORE_HEADERS }
         );
       }
 
-      // Làm mới cookie phiên hiện tại với mật khẩu mới và thu hồi các phiên đang mở trên thiết bị khác
+      // Đăng nhập lại bằng client stateless để nén cookie phiên 1 mảnh trực tiếp lên NextResponse
+      // (tránh tách .0/.1 trên iOS Safari & tránh phụ thuộc cookieStore.set() trên Cloudflare Workers)
+      // đồng thời thu hồi các phiên cũ trên thiết bị khác (scope: "others").
+      let pendingCookies: PendingCookie[] | null = null;
       try {
-        const { error: signInErr } = await supabase.auth.signInWithPassword({
-          email: authEmail,
-          password: newPassword,
+        const freshAuthClient = createClient(url, anonKey, {
+          auth: { autoRefreshToken: false, persistSession: false },
         });
-        if (!signInErr) {
-          await supabase.auth.signOut({ scope: "others" });
+        const { data: signInData, error: signInErr } =
+          await freshAuthClient.auth.signInWithPassword({
+            email: authEmail,
+            password: newPassword,
+          });
+        if (!signInErr && signInData.session) {
+          await revokeSupabaseSession(
+            url,
+            anonKey,
+            signInData.session.access_token,
+            "others"
+          );
+          const storageKey = resolveSupabaseStorageKey(existingCookies, url);
+          pendingCookies = buildSessionPendingCookies(
+            existingCookies,
+            storageKey,
+            signInData.session
+          );
         }
       } catch (refreshErr) {
         console.warn("[auth/change-password] Session refresh/revocation after password change failed:", refreshErr);
@@ -182,12 +218,15 @@ export async function POST(request: Request) {
         .eq("id", session.id);
 
       if (clearErr) {
-        return NextResponse.json(
+        const errRes = NextResponse.json(
           {
             error: `Mật khẩu Auth đã cập nhật nhưng lỗi đồng bộ trạng thái tài khoản: ${clearErr.message}. Vui lòng liên hệ System Admin.`,
           },
-          { status: 500 }
+          { status: 500, headers: NO_STORE_HEADERS }
         );
+        return pendingCookies
+          ? applyCookiesToResponse(errRes, pendingCookies, isProd)
+          : errRes;
       }
 
       try {
@@ -204,7 +243,13 @@ export async function POST(request: Request) {
         console.warn("[auth/change-password] Audit log failed:", auditErr);
       }
 
-      return NextResponse.json({ ok: true, redirectTo });
+      const response = NextResponse.json(
+        { ok: true, redirectTo },
+        { headers: NO_STORE_HEADERS }
+      );
+      return pendingCookies
+        ? applyCookiesToResponse(response, pendingCookies, isProd)
+        : response;
     }
 
     try {
@@ -218,7 +263,10 @@ export async function POST(request: Request) {
       throw sbErr;
     }
 
-    return NextResponse.json({ ok: true, redirectTo });
+    return NextResponse.json(
+      { ok: true, redirectTo },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Đổi mật khẩu thất bại.";
     const isForbidden = msg.startsWith("FORBIDDEN");

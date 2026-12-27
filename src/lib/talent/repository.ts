@@ -729,6 +729,22 @@ export function getSuccessionOverviewForUser(
   }
   const db = loadSandboxDb();
   const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
+  const resolveTalentPositionCode = (positionId: string): string => {
+    const code = posMap.get(positionId)?.code?.trim().toUpperCase();
+    if (code) return code;
+    if (positionId === "pos-master") return "CADDIE_MASTER";
+    if (positionId === "pos-leader" || positionId === "pos-supervisor") {
+      return "TEAM_LEADER";
+    }
+    return "";
+  };
+
+  const incumbentMaster = db.employees.find(
+    (e) =>
+      e.employmentStatus !== "resigned" &&
+      resolveTalentPositionCode(e.positionId) === "CADDIE_MASTER"
+  );
 
   const slotsDef: Array<{
     slotKey: string;
@@ -742,22 +758,33 @@ export function getSuccessionOverviewForUser(
       targetPositionCode: "CADDIE_MASTER",
       targetTeamId: null,
       slotLabel: "Caddie Master",
-      incumbentName:
-        db.employees.find((e) => e.positionId === "pos-master")?.fullName ??
-        "Nguyễn Hoài Nam",
+      incumbentName: incumbentMaster?.fullName ?? null,
     },
     ...db.teams
       .filter((t) => t.teamType === "caddie_squad")
       .sort((a, b) => a.code.localeCompare(b.code))
-      .map((t) => ({
-        slotKey: `TEAM_LEADER_${t.id}`,
-        targetPositionCode: "TEAM_LEADER" as const,
-        targetTeamId: t.id,
-        slotLabel: `Tổ trưởng — ${t.name}`,
-        incumbentName: t.leadEmployeeId
-          ? db.employees.find((e) => e.id === t.leadEmployeeId)?.fullName ?? null
-          : null,
-      })),
+      .map((t) => {
+        const assignedLead = t.leadEmployeeId
+          ? db.employees.find(
+              (e) => e.id === t.leadEmployeeId && e.employmentStatus !== "resigned"
+            )
+          : undefined;
+        const fallbackTeamLeader =
+          assignedLead ??
+          db.employees.find(
+            (e) =>
+              e.employmentStatus !== "resigned" &&
+              e.teamId === t.id &&
+              resolveTalentPositionCode(e.positionId) === "TEAM_LEADER"
+          );
+        return {
+          slotKey: `TEAM_LEADER_${t.id}`,
+          targetPositionCode: "TEAM_LEADER" as const,
+          targetTeamId: t.id,
+          slotLabel: `Tổ trưởng — ${t.name}`,
+          incumbentName: fallbackTeamLeader?.fullName ?? null,
+        };
+      }),
   ];
 
   const slots: SuccessionSlotOverview[] = slotsDef.map((slot) => {

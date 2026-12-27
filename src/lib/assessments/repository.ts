@@ -1027,19 +1027,11 @@ export function ensureMonthlyCycleForUser(
   const { defaultMasterEmployeeId, defaultTrainerEmployeeId } =
     resolveDefaultEvaluators(db, posMap);
 
-  const targetEmployees = db.employees.filter((emp) => {
-    const pos = posMap.get(emp.positionId);
-    const posCode = pos?.code?.toUpperCase() || "";
-    return !(
-      emp.employmentStatus === "resigned" ||
-      emp.positionId === "pos-gom" ||
-      emp.positionId === "pos-master" ||
-      emp.positionId === "pos-secretary" ||
-      posCode === "GOM" ||
-      posCode === "CADDIE_MASTER" ||
-      posCode === "SECRETARY"
-    );
-  });
+  const targetEmployees = db.employees.filter(
+    (emp) =>
+      emp.employmentStatus !== "resigned" &&
+      !isExcludedFromAssessmentPosition(posMap, emp.positionId)
+  );
 
   const allMilestones: TrainingMilestoneCode[] = [
     "M1_ORIENTATION",
@@ -1294,19 +1286,9 @@ export function createCycleForUser(
   }
 
   const posMap = new Map(db.positions.map((p) => [p.id, p]));
-  const isExcludedEmployee = (emp: Employee) => {
-    const pos = posMap.get(emp.positionId);
-    const posCode = pos?.code?.toUpperCase() || "";
-    return (
-      emp.employmentStatus === "resigned" ||
-      emp.positionId === "pos-gom" ||
-      emp.positionId === "pos-master" ||
-      emp.positionId === "pos-secretary" ||
-      posCode === "GOM" ||
-      posCode === "CADDIE_MASTER" ||
-      posCode === "SECRETARY"
-    );
-  };
+  const isExcludedEmployee = (emp: Employee) =>
+    emp.employmentStatus === "resigned" ||
+    isExcludedFromAssessmentPosition(posMap, emp.positionId);
   const { defaultMasterEmployeeId, defaultTrainerEmployeeId } =
     resolveDefaultEvaluators(db, posMap);
 
@@ -1387,6 +1369,36 @@ export function createCycleForUser(
   return listCyclesForUser(actor).find((c) => c.id === cycleId)!;
 }
 
+const LEGACY_SANDBOX_POSITION_CODES: Record<string, string> = {
+  "pos-gom": "GOM",
+  "pos-master": "CADDIE_MASTER",
+  "pos-secretary": "SECRETARY",
+  "pos-leader": "TEAM_LEADER",
+  "pos-supervisor": "TEAM_LEADER",
+  "pos-trainer": "CADDIE_TRAINER",
+  "pos-assistant": "CADDIE_ASSISTANT",
+  "pos-caddie-a": "CADDIE_A",
+  "pos-caddie-b": "CADDIE_B",
+  "pos-caddie-c": "CADDIE_C",
+};
+
+function resolvePositionCodeFromMap(
+  posMap: Map<string, { code: string }>,
+  positionId: string
+): string {
+  const fromDb = posMap.get(positionId)?.code?.trim().toUpperCase();
+  if (fromDb) return fromDb;
+  return LEGACY_SANDBOX_POSITION_CODES[positionId] ?? "";
+}
+
+function isExcludedFromAssessmentPosition(
+  posMap: Map<string, { code: string }>,
+  positionId: string
+): boolean {
+  const code = resolvePositionCodeFromMap(posMap, positionId);
+  return code === "GOM" || code === "CADDIE_MASTER" || code === "SECRETARY";
+}
+
 function resolveDefaultEvaluators(
   db: ReturnType<typeof loadSandboxDb>,
   posMap: Map<string, { code: string }>
@@ -1396,13 +1408,13 @@ function resolveDefaultEvaluators(
 } {
   const masterEmp = db.employees.find((e) => {
     if (e.employmentStatus === "resigned") return false;
-    const code = posMap.get(e.positionId)?.code?.toUpperCase() || "";
-    return code === "CADDIE_MASTER" || e.positionId === "pos-master";
+    return resolvePositionCodeFromMap(posMap, e.positionId) === "CADDIE_MASTER";
   });
   const trainerEmp = db.employees.find((e) => {
     if (e.employmentStatus === "resigned") return false;
-    const code = posMap.get(e.positionId)?.code?.toUpperCase() || "";
-    return code === "CADDIE_TRAINER";
+    return (
+      resolvePositionCodeFromMap(posMap, e.positionId) === "CADDIE_TRAINER"
+    );
   });
   return {
     defaultMasterEmployeeId: masterEmp?.id ?? null,
@@ -1602,17 +1614,10 @@ export function bulkAssignEmployeesToCycleForUser(
 
   for (const empId of uniqueIds) {
     const emp = db.employees.find((e) => e.id === empId);
-    const pos = emp ? posMap.get(emp.positionId) ?? null : null;
-    const posCode = pos?.code?.toUpperCase() || "";
     if (
       !emp ||
       emp.employmentStatus === "resigned" ||
-      emp.positionId === "pos-gom" ||
-      emp.positionId === "pos-master" ||
-      emp.positionId === "pos-secretary" ||
-      posCode === "GOM" ||
-      posCode === "CADDIE_MASTER" ||
-      posCode === "SECRETARY" ||
+      isExcludedFromAssessmentPosition(posMap, emp.positionId) ||
       existingEmployeeIds.has(empId)
     ) {
       skipped += 1;
@@ -2139,6 +2144,85 @@ export function listAssignmentsForCycle(
   return matched.map(({ item }) => item);
 }
 
+export function findNextEditableMonthlyAssignmentForUser(
+  actor: SessionUser,
+  cycleId: string,
+  currentAssignmentId: string
+): { id: string; label: string } | null {
+  if (!hasPermission(actor, "assessments:read") || !hasPermission(actor, "assessments:evaluate")) {
+    return null;
+  }
+  const db = loadSandboxDb();
+  const cycle = db.assessmentCycles.find((c) => c.id === cycleId);
+  if (!cycle || cycle.status === "locked" || isScorePublishedForEmployee(cycle)) {
+    return null;
+  }
+
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+  const actorPrimaryTeamId = getActorPrimaryTeamId(db, actor);
+  const isGomOrMaster =
+    actor.roles.includes("gom") || actor.roles.includes("caddy_master");
+  const isSupervisor = actor.roles.includes("caddy_supervisor");
+  const isOnboardingTrainer =
+    cycle.cycleType === "new_caddie_onboarding" &&
+    actor.roles.includes("caddy_trainer");
+
+  const editableSiblings = db.assessmentAssignments
+    .filter((a) => a.cycleId === cycleId)
+    .map((a) => {
+      const emp = empMap.get(a.employeeId);
+      if (!emp || !canAccessAssignment(actor, emp, a)) return null;
+      const isSelf = Boolean(actor.employeeId && actor.employeeId === emp.id);
+      if (isSelf) return null;
+      const canEditManager =
+        isGomOrMaster ||
+        isOnboardingTrainer ||
+        (isSupervisor && isInPrimaryTeamScope(actor, emp, actorPrimaryTeamId));
+      if (!canEditManager) return null;
+      return {
+        id: a.id,
+        status: a.status,
+        cdCode: emp.cdCode,
+        employeeName: emp.fullName,
+      };
+    })
+    .filter(
+      (
+        x
+      ): x is {
+        id: string;
+        status: AssessmentAssignment["status"];
+        cdCode: string | null;
+        employeeName: string;
+      } => x !== null
+    )
+    .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode));
+
+  if (editableSiblings.length === 0) return null;
+  const currentIdx = editableSiblings.findIndex(
+    (s) => s.id === currentAssignmentId
+  );
+  const afterCurrent =
+    currentIdx >= 0
+      ? editableSiblings.slice(currentIdx + 1)
+      : editableSiblings;
+  const nextUnscored =
+    afterCurrent.find((s) => s.status !== "manager_submitted") ??
+    editableSiblings.find(
+      (s) => s.id !== currentAssignmentId && s.status !== "manager_submitted"
+    ) ??
+    afterCurrent[0] ??
+    null;
+
+  if (!nextUnscored || nextUnscored.id === currentAssignmentId) {
+    return null;
+  }
+  return {
+    id: nextUnscored.id,
+    label: `${nextUnscored.cdCode ? `CD ${nextUnscored.cdCode} — ` : ""}${nextUnscored.employeeName}`,
+  };
+}
+
 export function getAssignmentDetailForUser(
   actor: SessionUser,
   assignmentId: string
@@ -2284,7 +2368,9 @@ export function getAssignmentDetailForUser(
       ? clone(db.calibrationRecords.filter((c) => c.assignmentId === assignment.id))
       : [],
     appeals: clone(db.assessmentAppeals.filter((ap) => ap.assignmentId === assignment.id)),
-    trainingEvidence: getTrainingEvidenceForEmployee(assignment.employeeId),
+    trainingEvidence: isMonthlyCycle
+      ? []
+      : getTrainingEvidenceForEmployee(assignment.employeeId),
     permissions: {
       canEditSelf,
       canEditManager,
@@ -3055,6 +3141,21 @@ export function calibrateAssignmentForUser(
   return getAssignmentDetailForUser(actor, assignment.id);
 }
 
+function calibrationTeamSortRank(team: Pick<Team, "code" | "teamType">): number {
+  const code = team.code.trim().toUpperCase();
+  if (code === "T1") return 10;
+  if (code === "T2") return 20;
+  if (code === "T3") return 30;
+  if (code === "T4") return 40;
+  const squadMatch = code.match(/^T(\d+)$/);
+  if (squadMatch) return 40 + Number.parseInt(squadMatch[1], 10);
+  if (team.teamType === "caddie_squad") return 80;
+  if (code === "ASSISTANT_TEAM" || team.teamType === "assistant_squad") return 100;
+  if (code === "TRAINER_TEAM" || team.teamType === "trainer_squad") return 110;
+  if (code === "MGMT" || team.teamType === "management") return 120;
+  return 200;
+}
+
 export function getCalibrationOverviewForUser(
   actor: SessionUser,
   cycleId: string
@@ -3068,13 +3169,15 @@ export function getCalibrationOverviewForUser(
 
   const items = listAssignmentsForCycle(actor, cycleId);
 
-  const teamOrder = ["team-t1", "team-t2", "team-t3", "team-t4", "team-assistant", "team-trainer", "team-mgmt"];
+  const sortedTeams = [...db.teams].sort((a, b) => {
+    const rankDiff = calibrationTeamSortRank(a) - calibrationTeamSortRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return a.code.localeCompare(b.code);
+  });
   const teamsSummary: CalibrationTeamSummary[] = [];
 
-  for (const tid of teamOrder) {
-    const team = db.teams.find((t) => t.id === tid);
-    if (!team) continue;
-    const teamItems = items.filter((i) => i.teamId === tid);
+  for (const team of sortedTeams) {
+    const teamItems = items.filter((i) => i.teamId === team.id);
     if (teamItems.length === 0) continue;
 
     const selfScores = teamItems

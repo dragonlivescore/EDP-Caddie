@@ -54,15 +54,21 @@ export interface CoreSnapshotScope {
   employees?: boolean;
   privateDetails?: boolean;
   privateDetailsSelect?: string;
+  privateDetailsEmployeeId?: string;
   reportingLines?: boolean;
   history?: boolean;
   historyEventType?: string;
+  historyEmployeeId?: string;
   ops?: boolean;
   opsFilter?: {
     startDate?: string;
     endDate?: string;
+    attendanceStartDate?: string;
+    attendanceEndDate?: string;
     employeeId?: string;
+    onlyActivePenalties?: boolean;
     onlyCustomActivePenalties?: boolean;
+    excludeVoidedAttendance?: boolean;
     skipAttendance?: boolean;
   };
   users?: boolean;
@@ -72,12 +78,18 @@ export interface CoreSnapshotScope {
   auditLogsFilters?: SelectRowFilter[];
   assessments?: boolean;
   assessmentsLight?: boolean;
+  assessmentsEmployeeId?: string;
+  frameworksOnly?: boolean;
   idp?: boolean;
   idpGoalsOnly?: boolean;
+  idpTrainingAndCoursesOnly?: boolean;
+  idpCoursesOnly?: boolean;
+  idpEmployeeId?: string;
   talent?: boolean;
   notifications?: boolean;
   notificationsUserId?: string;
   profileChangeRequests?: boolean;
+  profileChangeRequestsEmployeeId?: string;
   fees?: boolean;
   feeFilter?: {
     startDate?: string;
@@ -297,7 +309,7 @@ export async function loadSnapshotFromSupabase(
     });
   }
 
-  const hasOpsFilter = Boolean(
+  const hasPenaltySubsetFilter = Boolean(
     scope.opsFilter &&
       (scope.opsFilter.startDate ||
         scope.opsFilter.endDate ||
@@ -314,16 +326,6 @@ export async function loadSnapshotFromSupabase(
       column: "incident_date",
       value: scope.opsFilter.startDate,
     });
-    attendanceFilters.push({
-      op: "gte",
-      column: "mark_date",
-      value: scope.opsFilter.startDate,
-    });
-    attendancePartnerFilters.push({
-      op: "gte",
-      column: "mark_date",
-      value: scope.opsFilter.startDate,
-    });
   }
   if (scope.opsFilter?.endDate) {
     penaltyFilters.push({
@@ -331,15 +333,33 @@ export async function loadSnapshotFromSupabase(
       column: "incident_date",
       value: scope.opsFilter.endDate,
     });
+  }
+  const attStartDate =
+    scope.opsFilter?.attendanceStartDate ?? scope.opsFilter?.startDate;
+  const attEndDate =
+    scope.opsFilter?.attendanceEndDate ?? scope.opsFilter?.endDate;
+  if (attStartDate) {
+    attendanceFilters.push({
+      op: "gte",
+      column: "mark_date",
+      value: attStartDate,
+    });
+    attendancePartnerFilters.push({
+      op: "gte",
+      column: "mark_date",
+      value: attStartDate,
+    });
+  }
+  if (attEndDate) {
     attendanceFilters.push({
       op: "lte",
       column: "mark_date",
-      value: scope.opsFilter.endDate,
+      value: attEndDate,
     });
     attendancePartnerFilters.push({
       op: "lte",
       column: "mark_date",
-      value: scope.opsFilter.endDate,
+      value: attEndDate,
     });
   }
   if (scope.opsFilter?.employeeId) {
@@ -362,6 +382,68 @@ export async function loadSnapshotFromSupabase(
   if (scope.opsFilter?.onlyCustomActivePenalties) {
     penaltyFilters.push({ op: "eq", column: "is_voided", value: false });
     penaltyFilters.push({ op: "eq", column: "penalty_mode", value: "custom" });
+  } else if (scope.opsFilter?.onlyActivePenalties) {
+    penaltyFilters.push({ op: "eq", column: "is_voided", value: false });
+  }
+  if (scope.opsFilter?.excludeVoidedAttendance) {
+    attendanceFilters.push({ op: "eq", column: "is_voided", value: false });
+    attendancePartnerFilters.push({
+      op: "eq",
+      column: "is_voided",
+      value: false,
+    });
+  }
+
+  const privateDetailsFilters: SelectRowFilter[] = [];
+  if (scope.privateDetailsEmployeeId) {
+    privateDetailsFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.privateDetailsEmployeeId,
+    });
+  }
+
+  const historyFilters: SelectRowFilter[] = [];
+  if (scope.historyEventType) {
+    historyFilters.push({
+      op: "eq",
+      column: "event_type",
+      value: scope.historyEventType,
+    });
+  }
+  if (scope.historyEmployeeId) {
+    historyFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.historyEmployeeId,
+    });
+  }
+
+  const assignmentFilters: SelectRowFilter[] = [];
+  if (scope.assessmentsEmployeeId) {
+    assignmentFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.assessmentsEmployeeId,
+    });
+  }
+
+  const enrollmentFilters: SelectRowFilter[] = [];
+  if (scope.idpEmployeeId) {
+    enrollmentFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.idpEmployeeId,
+    });
+  }
+
+  const profileChangeRequestFilters: SelectRowFilter[] = [];
+  if (scope.profileChangeRequestsEmployeeId) {
+    profileChangeRequestFilters.push({
+      op: "eq",
+      column: "employee_id",
+      value: scope.profileChangeRequestsEmployeeId,
+    });
   }
 
   const notificationFilters: SelectRowFilter[] = [];
@@ -374,11 +456,18 @@ export async function loadSnapshotFromSupabase(
   }
 
   const loadFullAssessments = Boolean(scope.assessments);
+  const loadFrameworks = Boolean(scope.assessments || scope.frameworksOnly);
   const loadCyclesAndAssignments = Boolean(
     scope.assessments || scope.assessmentsLight
   );
   const loadFullIdp = Boolean(scope.idp);
   const loadIdpGoals = Boolean(scope.idp || scope.idpGoalsOnly);
+  const loadIdpCourses = Boolean(
+    scope.idp || scope.idpTrainingAndCoursesOnly || scope.idpCoursesOnly
+  );
+  const loadIdpSessions = Boolean(
+    scope.idp || scope.idpTrainingAndCoursesOnly
+  );
   const loadAttendance = Boolean(scope.ops && !scope.opsFilter?.skipAttendance);
 
   const [
@@ -440,6 +529,10 @@ export async function loadSnapshotFromSupabase(
     scope.privateDetails
       ? selectAllRows(client, "employee_private_details", {
           select: scope.privateDetailsSelect ?? "*",
+          filters:
+            privateDetailsFilters.length > 0
+              ? privateDetailsFilters
+              : undefined,
         })
       : Promise.resolve([]),
     scope.reportingLines
@@ -447,9 +540,7 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.history
       ? selectAllRows(client, "employee_history", {
-          filters: scope.historyEventType
-            ? [{ op: "eq", column: "event_type", value: scope.historyEventType }]
-            : undefined,
+          filters: historyFilters.length > 0 ? historyFilters : undefined,
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
@@ -461,7 +552,7 @@ export async function loadSnapshotFromSupabase(
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
-    scope.ops && !hasOpsFilter
+    scope.ops && !hasPenaltySubsetFilter
       ? selectAllRows(client, "penalty_supplements", {
           orderBy: { column: "created_at", ascending: true },
           secondaryOrderBy: { column: "id", ascending: true },
@@ -496,17 +587,17 @@ export async function loadSnapshotFromSupabase(
           limit: scope.auditLogsLimit ?? 200,
         })
       : Promise.resolve([]),
-    loadFullAssessments
+    loadFrameworks
       ? selectAllRows(client, "competency_frameworks", {
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    loadFullAssessments
+    loadFrameworks
       ? selectAllRows(client, "competency_groups", {
           orderBy: { column: "display_order", ascending: true },
         })
       : Promise.resolve([]),
-    loadFullAssessments
+    loadFrameworks
       ? selectAllRows(client, "competency_criteria", {
           orderBy: { column: "display_order", ascending: true },
         })
@@ -523,6 +614,8 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     loadCyclesAndAssignments
       ? selectAllRows(client, "assessment_assignments", {
+          filters:
+            assignmentFilters.length > 0 ? assignmentFilters : undefined,
           orderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
@@ -572,23 +665,25 @@ export async function loadSnapshotFromSupabase(
           orderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    loadFullIdp
+    loadIdpCourses
       ? selectAllRows(client, "training_courses", {
           orderBy: { column: "code", ascending: true },
         })
       : Promise.resolve([]),
-    loadFullIdp
+    loadIdpCourses
       ? selectAllRows(client, "course_enrollments", {
+          filters:
+            enrollmentFilters.length > 0 ? enrollmentFilters : undefined,
           orderBy: { column: "updated_at", ascending: false },
         })
       : Promise.resolve([]),
-    loadFullIdp
+    loadIdpSessions
       ? selectAllRows(client, "training_sessions", {
           orderBy: { column: "session_date", ascending: false },
           secondaryOrderBy: { column: "created_at", ascending: false },
         })
       : Promise.resolve([]),
-    loadFullIdp
+    loadIdpSessions
       ? selectAllRows(client, "training_session_reports", {
           orderBy: { column: "updated_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
@@ -625,6 +720,10 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.profileChangeRequests
       ? selectAllRows(client, "profile_change_requests", {
+          filters:
+            profileChangeRequestFilters.length > 0
+              ? profileChangeRequestFilters
+              : undefined,
           orderBy: { column: "created_at", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
@@ -646,7 +745,7 @@ export async function loadSnapshotFromSupabase(
   ]);
 
   let supRows = supRowsInitial;
-  if (scope.ops && hasOpsFilter && penRows.length > 0) {
+  if (scope.ops && hasPenaltySubsetFilter && penRows.length > 0) {
     const penIds = Array.from(
       new Set(
         penRows
@@ -760,15 +859,19 @@ export async function loadSnapshotFromSupabase(
 
   db.auditLogs = auditRows.map(rowToAuditLog);
 
-  if (loadFullAssessments) {
+  if (loadFrameworks) {
     db.competencyFrameworks = rowsToCompetencyFrameworks({
       frameworks: fwRows,
       groups: grpRows,
       criteria: critRows,
       indicators: indRows,
     });
+  }
+  if (loadCyclesAndAssignments) {
     db.assessmentCycles = cycleRows.map(rowToAssessmentCycle);
     db.assessmentAssignments = asgRows.map(rowToAssessmentAssignment);
+  }
+  if (loadFullAssessments) {
     db.assessmentResponses = respRows.map(rowToAssessmentResponse);
     db.assessmentEvidence = evRows.map((r) =>
       rowToAssessmentEvidence(r, userNamesById)
@@ -777,24 +880,25 @@ export async function loadSnapshotFromSupabase(
     db.assessmentApprovals = apprRows.map(rowToAssessmentApproval);
     db.assessmentAppeals = aplRows.map(rowToAssessmentAppeal);
     db.cycleUnlockLogs = unlockRows.map(rowToCycleUnlockLog);
-  } else if (loadCyclesAndAssignments) {
-    db.assessmentCycles = cycleRows.map(rowToAssessmentCycle);
-    db.assessmentAssignments = asgRows.map(rowToAssessmentAssignment);
   }
 
   if (loadFullIdp) {
     db.idpPlans = idpPlanRows.map(rowToIdpPlan);
-    db.idpGoals = idpGoalRows.map(rowToIdpGoal);
     db.idpProgressLogs = idpLogRows.map(rowToIdpProgressLog);
+    db.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
+  }
+  if (loadIdpGoals) {
+    db.idpGoals = idpGoalRows.map(rowToIdpGoal);
+  }
+  if (loadIdpCourses) {
     db.trainingCourses = courseRows.map(rowToTrainingCourse);
     db.courseEnrollments = enrollmentRows.map(rowToCourseEnrollment);
+  }
+  if (loadIdpSessions) {
     db.trainingSessions = trainingSessionRows.map(rowToTrainingSession);
     db.trainingSessionReports = trainingReportRows.map(
       rowToTrainingSessionReport
     );
-    db.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
-  } else if (loadIdpGoals) {
-    db.idpGoals = idpGoalRows.map(rowToIdpGoal);
   }
 
   if (scope.talent) {

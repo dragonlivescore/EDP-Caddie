@@ -63,6 +63,31 @@ function diffDaysIso(fromDate: string, toDate: string): number {
   return Math.max(0, Math.round((b - a) / 86400000));
 }
 
+const LEGACY_IDP_POSITION_CODES: Record<string, string> = {
+  "pos-trainer": "CADDIE_TRAINER",
+  "pos-leader": "TEAM_LEADER",
+  "pos-supervisor": "TEAM_LEADER",
+  "pos-master": "CADDIE_MASTER",
+};
+
+function resolveIdpPositionCode(
+  posMap: Map<string, { code: string }>,
+  positionId: string
+): string {
+  const fromDb = posMap.get(positionId)?.code?.trim().toUpperCase();
+  if (fromDb) return fromDb;
+  return LEGACY_IDP_POSITION_CODES[positionId] ?? "";
+}
+
+function isMentorManagementOrTrainerCode(code: string): boolean {
+  return (
+    code === "CADDIE_TRAINER" ||
+    code === "TEAM_LEADER" ||
+    code === "CADDIE_SUPERVISOR" ||
+    code === "CADDIE_MASTER"
+  );
+}
+
 function suggestMentorForEmployee(
   db: SandboxDatabase,
   emp: Employee
@@ -70,7 +95,12 @@ function suggestMentorForEmployee(
   const teamLead = emp.teamId
     ? db.teams.find((t) => t.id === emp.teamId)?.leadEmployeeId ?? null
     : null;
-  if (teamLead && teamLead !== emp.id) return teamLead;
+  if (teamLead && teamLead !== emp.id) {
+    const leadEmp = db.employees.find((e) => e.id === teamLead);
+    if (!leadEmp || leadEmp.employmentStatus !== "resigned") {
+      return teamLead;
+    }
+  }
 
   const gradeACaddie = db.employees.find(
     (candidate) =>
@@ -81,11 +111,12 @@ function suggestMentorForEmployee(
   );
   if (gradeACaddie) return gradeACaddie.id;
 
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
   const trainer = db.employees.find(
     (candidate) =>
       candidate.id !== emp.id &&
       candidate.employmentStatus === "active" &&
-      candidate.positionId === "pos-trainer"
+      resolveIdpPositionCode(posMap, candidate.positionId) === "CADDIE_TRAINER"
   );
   return trainer?.id ?? null;
 }
@@ -95,24 +126,24 @@ function listMentorOptions(db: SandboxDatabase): IdpMentorOption[] {
   const posMap = new Map(db.positions.map((p) => [p.id, p]));
 
   return db.employees
-    .filter(
-      (e) =>
-        e.employmentStatus === "active" &&
-        (e.caddieGrade === "A" ||
-          e.positionId === "pos-trainer" ||
-          e.positionId === "pos-supervisor" ||
-          e.positionId === "pos-master")
-    )
+    .filter((e) => {
+      if (e.employmentStatus !== "active") return false;
+      const posCode = resolveIdpPositionCode(posMap, e.positionId);
+      return e.caddieGrade === "A" || isMentorManagementOrTrainerCode(posCode);
+    })
     .sort((a, b) => sortCdCodeAsc(a.cdCode, b.cdCode))
     .map((e) => {
       const team = e.teamId ? teamMap.get(e.teamId) : null;
       const pos = posMap.get(e.positionId);
+      const posCode = resolveIdpPositionCode(posMap, e.positionId);
+      const isMgmtOrTrainer = isMentorManagementOrTrainerCode(posCode);
       return {
         id: e.id,
         cdCode: e.cdCode,
         fullName: e.fullName,
-        roleLabel:
-          e.caddieGrade === "A"
+        roleLabel: isMgmtOrTrainer
+          ? pos?.name ?? "Quản lý / Trainer"
+          : e.caddieGrade === "A"
             ? "CD Hạng A"
             : pos?.name ?? "Quản lý / Trainer",
         teamId: e.teamId,

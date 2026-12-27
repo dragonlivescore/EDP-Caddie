@@ -243,6 +243,13 @@ export interface AssessmentRepository {
     }
   ): Promise<AssessmentAssignmentListItem[]>;
 
+  findNextEditableMonthlyAssignmentForUser(
+    actor: SessionUser,
+    cycleId: string,
+    currentAssignmentId: string,
+    preloadedCycle?: AssessmentCycle
+  ): Promise<{ id: string; label: string } | null>;
+
   getAssignmentDetailForUser(
     actor: SessionUser,
     assignmentId: string

@@ -1,10 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { createClient } from "@supabase/supabase-js";
 import {
   API_MIDDLEWARE_REFRESH_WINDOW_MS,
+  extractSupabaseSessionTokensFromCookies,
   getSupabaseTokenExpiryInfo,
-  isSupabaseAuthTokenCookieName,
 } from "@/lib/auth/jwt-expiry";
+import {
+  applyCookiesToResponse,
+  buildSessionPendingCookies,
+  clearSupabaseAuthCookies,
+  isPermanentAuthError,
+  isPermanentSessionGoneError,
+  isRefreshRaceError,
+  resolveSupabaseStorageKey,
+} from "@/lib/auth/supabase-cookies";
 import { SANDBOX_SESSION_COOKIE } from "@/lib/auth/constants";
 import { isProductionRuntime } from "@/lib/auth/runtime-guard";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
@@ -196,29 +205,13 @@ export async function middleware(request: NextRequest) {
   }
 
   const isApiRoute = pathname.startsWith("/api/");
-
-  // Mọi API route đều tự gọi requireActiveApiSession() — chỉ refresh token ở middleware
-  // khi Access Token sắp/đã hết hạn (kiểm tra exp cục bộ, 0 subrequest khi token còn hạn).
-  if (isApiRoute) {
-    if (!isSupabaseConfigured()) {
-      return applySecurityHeaders(NextResponse.next());
-    }
-    const expiryInfo = getSupabaseTokenExpiryInfo(
-      request.cookies.getAll(),
-      API_MIDDLEWARE_REFRESH_WINDOW_MS
-    );
-    if (!expiryInfo.hasAuthCookie || !expiryInfo.shouldRefresh) {
-      return applySecurityHeaders(NextResponse.next());
-    }
-  }
-
   const isProtected =
     pathname.startsWith("/admin") ||
     pathname.startsWith("/my-profile") ||
     pathname.startsWith("/change-password");
 
   if (!isSupabaseConfigured()) {
-    if (!isProtected) {
+    if (isApiRoute || !isProtected) {
       return applySecurityHeaders(NextResponse.next());
     }
     if (isProductionRuntime()) {
@@ -241,12 +234,14 @@ export async function middleware(request: NextRequest) {
     return applySecurityHeaders(NextResponse.next());
   }
 
-  const hasSupabaseCookie = request.cookies
-    .getAll()
-    .some((c) => isSupabaseAuthTokenCookieName(c.name));
+  const allCookies = request.cookies.getAll();
+  const expiryInfo = getSupabaseTokenExpiryInfo(
+    allCookies,
+    API_MIDDLEWARE_REFRESH_WINDOW_MS
+  );
 
-  if (!hasSupabaseCookie) {
-    if (isProtected) {
+  if (!expiryInfo.hasAuthCookie) {
+    if (isProtected && !isApiRoute) {
       const loginUrl = new URL("/login", request.url);
       loginUrl.searchParams.set("next", nextPath);
       return applySecurityHeaders(NextResponse.redirect(loginUrl));
@@ -254,57 +249,100 @@ export async function middleware(request: NextRequest) {
     return applySecurityHeaders(NextResponse.next());
   }
 
-  const { url, anonKey } = getSupabaseEnv();
-  let response = NextResponse.next({ request });
-  const isProd = process.env.NODE_ENV === "production";
+  // Khi JWT còn hạn > 60s, không gọi mạng ở middleware (0 subrequest);
+  // Server Component (`getSessionUser`) và API route (`requireActiveApiSession`) tự xác thực 1 lần duy nhất.
+  if (!expiryInfo.shouldRefresh) {
+    return applySecurityHeaders(NextResponse.next());
+  }
 
-  const supabase = createServerClient(url, anonKey, {
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-      setAll(
-        cookiesToSet: Array<{
-          name: string;
-          value: string;
-          options: CookieOptions;
-        }>
-      ) {
-        for (const { name, value } of cookiesToSet) {
-          request.cookies.set(name, value);
-        }
-        response = NextResponse.next({ request });
-        for (const { name, value, options } of cookiesToSet) {
-          response.cookies.set(name, value, {
-            ...options,
-            httpOnly: true,
-            sameSite: "lax",
-            secure: isProd,
-          });
-        }
-      },
+  const isProd = process.env.NODE_ENV === "production";
+  const tokens = extractSupabaseSessionTokensFromCookies(allCookies);
+  if (!tokens.refreshToken) {
+    if (isProtected && !isApiRoute) {
+      const loginUrl = new URL("/login", request.url);
+      loginUrl.searchParams.set("next", nextPath);
+      const redirectRes = clearSupabaseAuthCookies(
+        allCookies,
+        NextResponse.redirect(loginUrl),
+        isProd
+      );
+      return applySecurityHeaders(redirectRes);
+    }
+    return applySecurityHeaders(NextResponse.next());
+  }
+
+  const { url, anonKey } = getSupabaseEnv();
+  const statelessClient = createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
     },
   });
 
   try {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { data: refreshData, error: refreshError } =
+      await statelessClient.auth.refreshSession({
+        refresh_token: tokens.refreshToken,
+      });
 
-    if (!user && isProtected) {
-      const loginUrl = new URL("/login", request.url);
-      loginUrl.searchParams.set("next", nextPath);
-      const redirectRes = NextResponse.redirect(loginUrl);
-      for (const c of response.cookies.getAll()) {
-        redirectRes.cookies.set(c);
+    if (refreshError || !refreshData.session) {
+      if (isRefreshRaceError(refreshError)) {
+        // Tab/request song song vừa xoay token — tuyệt đối không xóa cookie mới ở trình duyệt.
+        return applySecurityHeaders(NextResponse.next());
       }
-      return applySecurityHeaders(redirectRes);
+
+      if (isPermanentAuthError(refreshError)) {
+        if (isProtected && !isApiRoute) {
+          const loginUrl = new URL("/login", request.url);
+          loginUrl.searchParams.set("next", nextPath);
+          let redirectRes = NextResponse.redirect(loginUrl);
+          if (isPermanentSessionGoneError(refreshError)) {
+            redirectRes = clearSupabaseAuthCookies(
+              allCookies,
+              redirectRes,
+              isProd
+            );
+          }
+          return applySecurityHeaders(redirectRes);
+        }
+        let passRes = NextResponse.next();
+        if (isPermanentSessionGoneError(refreshError)) {
+          passRes = clearSupabaseAuthCookies(allCookies, passRes, isProd);
+        }
+        return applySecurityHeaders(passRes);
+      }
+
+      // Lỗi mạng thoáng qua / 5xx: giữ nguyên cookie để client hoặc RSC không mất refresh token.
+      return applySecurityHeaders(NextResponse.next());
     }
+
+    const storageKey = resolveSupabaseStorageKey(allCookies, url);
+    const pendingCookies = buildSessionPendingCookies(
+      allCookies,
+      storageKey,
+      refreshData.session
+    );
+
+    // Đồng bộ request.cookies cho Server Component / API route cùng lượt gọi:
+    // xóa hẳn các mảnh .0/.1 cũ (maxAge=0) để combineChunks không đọc nhầm chuỗi rỗng.
+    for (const { name, value, options } of pendingCookies) {
+      if (options.maxAge === 0) {
+        request.cookies.delete(name);
+      } else {
+        request.cookies.set(name, value);
+      }
+    }
+
+    const response = applyCookiesToResponse(
+      NextResponse.next({ request }),
+      pendingCookies,
+      isProd
+    );
+    return applySecurityHeaders(response);
   } catch {
     // Let downstream Server Components / API routes fail closed safely
+    return applySecurityHeaders(NextResponse.next());
   }
-
-  return applySecurityHeaders(response);
 }
 
 export const config = {
