@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   Eye,
   EyeOff,
@@ -24,6 +23,9 @@ interface DemoAccount {
   cdCode?: string | null;
 }
 
+const LOGIN_SUCCEEDED_STORAGE_KEY = "edp_login_just_succeeded_at";
+const LOGIN_BOUNCE_WINDOW_MS = 15_000;
+
 export function LoginClient({
   demoAccounts,
   isSupabaseLive,
@@ -35,20 +37,71 @@ export function LoginClient({
   nextPath?: string;
   logoutReason?: "expired" | "locked";
 }) {
-  const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cookieWarning, setCookieWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      // Nếu người dùng bấm Back về /login từ bfcache trên iOS Safari, mở lại nút đăng nhập
+      if (event.persisted) {
+        setLoading(false);
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+
+    let bouncedAfterLogin = false;
+    try {
+      const rawTs = window.sessionStorage.getItem(LOGIN_SUCCEEDED_STORAGE_KEY);
+      if (rawTs) {
+        window.sessionStorage.removeItem(LOGIN_SUCCEEDED_STORAGE_KEY);
+        const ts = Number(rawTs);
+        if (
+          !logoutReason &&
+          Number.isFinite(ts) &&
+          Date.now() - ts <= LOGIN_BOUNCE_WINDOW_MS &&
+          Boolean(nextPath)
+        ) {
+          bouncedAfterLogin = true;
+        }
+      }
+    } catch {
+      // Ignore restricted storage errors (e.g. strict Safari/in-app browser)
+    }
+
+    if (bouncedAfterLogin) {
+      setCookieWarning(
+        "Trình duyệt không lưu được phiên đăng nhập (Cookie đang bị chặn). Trên iPhone: vào Cài đặt → Safari → Nâng cao → tắt \"Chặn tất cả cookie\", hoặc mở đường dẫn trực tiếp bằng Safari / Chrome thay vì mở trong Zalo / Messenger."
+      );
+    } else if (
+      typeof navigator !== "undefined" &&
+      navigator.cookieEnabled === false
+    ) {
+      setCookieWarning(
+        "Trình duyệt hiện đang tắt Cookie nên không thể giữ phiên đăng nhập. Vui lòng bật Cookie trong phần Cài đặt của Safari / Chrome rồi đăng nhập lại."
+      );
+    }
+
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [nextPath, logoutReason]);
+
   async function submitCredentials(targetId: string, targetPassword: string) {
+    if (loading) return;
     setError(null);
+    setCookieWarning(null);
     setLoading(true);
+    let navigating = false;
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
         body: JSON.stringify({
           identifier: targetId,
           password: targetPassword,
@@ -63,20 +116,44 @@ export function LoginClient({
         setError(json.error || "Đăng nhập thất bại");
         return;
       }
-      const isSafeNextPath = Boolean(
-        nextPath && /^\/(?![/\\])/.test(nextPath)
-      );
+      let isSafeNextPath = false;
+      if (
+        nextPath &&
+        !/[\u0000-\u001f\u007f]/.test(nextPath) &&
+        /^\/(?![/\\])/.test(nextPath)
+      ) {
+        try {
+          const parsedUrl = new URL(nextPath, window.location.origin);
+          isSafeNextPath = parsedUrl.origin === window.location.origin;
+        } catch {
+          isSafeNextPath = false;
+        }
+      }
       const destination = json.mustChangePassword
         ? json.redirectTo || "/change-password?forced=1"
         : isSafeNextPath && nextPath
           ? nextPath
           : json.redirectTo || "/admin";
-      router.push(destination);
-      router.refresh();
+
+      try {
+        window.sessionStorage.setItem(
+          LOGIN_SUCCEEDED_STORAGE_KEY,
+          String(Date.now())
+        );
+      } catch {
+        // Ignore storage errors
+      }
+
+      // Dùng full-page navigation để Safari iOS / Chrome gửi chắc chắn cookie HttpOnly mới đặt
+      // và giữ trạng thái loading để người dùng không bấm trùng khi trang đích đang tải.
+      navigating = true;
+      window.location.assign(destination);
     } catch {
       setError("Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.");
     } finally {
-      setLoading(false);
+      if (!navigating) {
+        setLoading(false);
+      }
     }
   }
 
@@ -125,7 +202,17 @@ export function LoginClient({
                 </div>
               </div>
 
-              {logoutReason && !error && (
+              {cookieWarning && !error && (
+                <div
+                  role="alert"
+                  className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-start gap-2"
+                >
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                  <span>{cookieWarning}</span>
+                </div>
+              )}
+
+              {logoutReason && !error && !cookieWarning && (
                 <div
                   role="status"
                   className={

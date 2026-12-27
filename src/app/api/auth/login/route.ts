@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import {
   checkLoginRateLimit,
@@ -11,16 +12,25 @@ import {
   SANDBOX_SESSION_COOKIE,
   signSessionToken,
 } from "@/lib/auth/session";
+import {
+  applyCookiesToResponse,
+  buildSessionPendingCookies,
+  clearSupabaseAuthCookies,
+  parseCookieHeader,
+  resolveSupabaseStorageKey,
+  revokeSupabaseSession,
+} from "@/lib/auth/supabase-cookies";
 import { getDataRepository } from "@/lib/data/provider";
 import { authenticateSandboxUser } from "@/lib/data/repository";
 import { getPrimaryRole, ROLE_META } from "@/lib/rbac/permissions";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import {
-  createSupabaseAdminClient,
-  createSupabaseServerClient,
-} from "@/lib/supabase/server";
+import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
+import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { normalizeCdCode } from "@/lib/utils";
 import type { RoleCode } from "@/types/domain";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, private",
+};
 
 async function resolveSupabaseLoginEmail(
   identifier: string
@@ -237,18 +247,23 @@ export async function POST(request: Request) {
         );
       }
 
-      const supabase = await createSupabaseServerClient();
-      if (!supabase) {
-        return NextResponse.json(
-          { error: "Lỗi cấu hình Supabase" },
-          { status: 500 }
-        );
-      }
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { url, anonKey } = getSupabaseEnv();
+      const isProd = process.env.NODE_ENV === "production";
+      const existingCookies = parseCookieHeader(request.headers.get("cookie"));
+
+      // Dùng client stateless để đăng nhập và gắn Set-Cookie trực tiếp lên NextResponse,
+      // tránh phụ thuộc vào side-effect cookieStore.set() trên Cloudflare Workers / vinext.
+      const authClient = createClient(url, anonKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      });
+      const { data, error } = await authClient.auth.signInWithPassword({
         email: resolved.email,
         password,
       });
-      if (error || !data.user) {
+      if (error || !data.user || !data.session) {
         recordLoginFailure({
           clientIp,
           identifier,
@@ -260,12 +275,24 @@ export async function POST(request: Request) {
         });
         return NextResponse.json(
           { error: "Thông tin đăng nhập hoặc mật khẩu không chính xác." },
-          { status: 401 }
+          { status: 401, headers: NO_STORE_HEADERS }
         );
       }
 
+      const userScopedClient = createClient(url, anonKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+        global: {
+          headers: {
+            Authorization: `Bearer ${data.session.access_token}`,
+          },
+        },
+      });
+
       const adminClient = createSupabaseAdminClient();
-      const userReadClient = adminClient ?? supabase;
+      const userReadClient = adminClient ?? userScopedClient;
       const { data: userProfile, error: profileErr } = await userReadClient
         .from("users")
         .select("is_active, must_change_password")
@@ -273,30 +300,32 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       if (profileErr || !userProfile) {
-        await supabase.auth.signOut();
-        return NextResponse.json(
+        await revokeSupabaseSession(url, anonKey, data.session.access_token, "local");
+        const res = NextResponse.json(
           {
             error: "Không thể xác minh trạng thái tài khoản. Vui lòng thử lại sau.",
           },
-          { status: 503 }
+          { status: 503, headers: NO_STORE_HEADERS }
         );
+        return clearSupabaseAuthCookies(existingCookies, res, isProd);
       }
 
       if (userProfile.is_active === false) {
-        await supabase.auth.signOut();
+        await revokeSupabaseSession(url, anonKey, data.session.access_token, "global");
         recordLoginFailure({
           clientIp,
           identifier,
           canonicalAccount: resolved.email,
         });
-        return NextResponse.json(
+        const res = NextResponse.json(
           {
             error:
               "Tài khoản đã bị khóa. Vui lòng liên hệ System Admin hoặc Caddie Master.",
             code: "ACCOUNT_LOCKED",
           },
-          { status: 403 }
+          { status: 403, headers: NO_STORE_HEADERS }
         );
+        return clearSupabaseAuthCookies(existingCookies, res, isProd);
       }
 
       clearLoginFailureOnSuccess({
@@ -319,7 +348,7 @@ export async function POST(request: Request) {
         }
       }
 
-      const { data: roleRows } = await supabase
+      const { data: roleRows } = await userScopedClient
         .from("user_roles")
         .select("roles(code)")
         .eq("user_id", data.user.id);
@@ -338,7 +367,17 @@ export async function POST(request: Request) {
         ? "/change-password?forced=1"
         : ROLE_META[primaryRole].defaultPath;
 
-      return NextResponse.json({ ok: true, redirectTo, mustChangePassword });
+      const storageKey = resolveSupabaseStorageKey(existingCookies, url);
+      const pendingCookies = buildSessionPendingCookies(
+        existingCookies,
+        storageKey,
+        data.session
+      );
+      const response = NextResponse.json(
+        { ok: true, redirectTo, mustChangePassword },
+        { headers: NO_STORE_HEADERS }
+      );
+      return applyCookiesToResponse(response, pendingCookies, isProd);
     }
 
     const account = authenticateSandboxUser(identifier, password);
@@ -379,18 +418,21 @@ export async function POST(request: Request) {
     });
 
     const token = signSessionToken(account.id);
-    const response = NextResponse.json({
-      ok: true,
-      redirectTo,
-      mustChangePassword,
-      user: {
-        id: account.id,
-        email: account.email,
-        fullName: account.fullName,
-        roles: account.roles,
-        primaryRole,
+    const response = NextResponse.json(
+      {
+        ok: true,
+        redirectTo,
+        mustChangePassword,
+        user: {
+          id: account.id,
+          email: account.email,
+          fullName: account.fullName,
+          roles: account.roles,
+          primaryRole,
+        },
       },
-    });
+      { headers: NO_STORE_HEADERS }
+    );
 
     response.cookies.set(SANDBOX_SESSION_COOKIE, token, {
       httpOnly: true,

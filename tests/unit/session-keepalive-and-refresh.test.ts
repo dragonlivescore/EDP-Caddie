@@ -20,6 +20,8 @@ import {
   POST as refreshPost,
 } from "@/app/api/auth/refresh/route";
 import { POST as logoutPost } from "@/app/api/auth/logout/route";
+import { POST as loginPost } from "@/app/api/auth/login/route";
+import { resetAllLoginRateLimits } from "@/lib/auth/login-rate-limit";
 import { listDemoAccountsForLogin } from "@/lib/data/repository";
 
 function makeJwt(expSeconds: number, iatSeconds?: number): string {
@@ -396,5 +398,126 @@ describe("session keep-alive, JWT expiry helper & /api/auth/refresh", () => {
     );
     expect(verifierOnlyRes.status).toBe(307);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("POST /api/auth/login attaches Supabase session Set-Cookie directly on NextResponse and cleans stale chunks", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "test";
+    env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test";
+    delete env.SUPABASE_SERVICE_ROLE_KEY;
+    resetAllLoginRateLimits();
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const freshJwt = makeJwt(nowSec + 18000, nowSec);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const urlStr = typeof input === "string" ? input : input.toString();
+      if (urlStr.includes("/auth/v1/token")) {
+        return new Response(
+          JSON.stringify({
+            access_token: freshJwt,
+            refresh_token: "rt-login-1",
+            token_type: "bearer",
+            expires_in: 18000,
+            expires_at: nowSec + 18000,
+            user: { id: "u-cd32", email: "cd32@dgl.vn" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (urlStr.includes("/rest/v1/users")) {
+        return new Response(
+          JSON.stringify({ is_active: true, must_change_password: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (urlStr.includes("/rest/v1/user_roles")) {
+        return new Response(
+          JSON.stringify([{ roles: { code: "caddy_employee" } }]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const req = new Request("https://caddie.dragonlivescore.com/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie:
+          "sb-example-auth-token.0=stale0; sb-example-auth-token.1=stale1; sb-example-other=keep",
+      },
+      body: JSON.stringify({ identifier: "cd32@dgl.vn", password: "ValidPassword1!" }),
+    });
+
+    const res = await loginPost(req);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const json = (await res.json()) as { ok: boolean; redirectTo: string };
+    expect(json.ok).toBe(true);
+    expect(json.redirectTo).toBe("/my-profile");
+
+    const authCookie = res.cookies.get("sb-example-auth-token");
+    expect(authCookie?.value).toContain("base64-");
+    expect(authCookie?.httpOnly).toBe(true);
+    expect(res.cookies.get("sb-example-auth-token.0")?.maxAge).toBe(0);
+    expect(res.cookies.get("sb-example-auth-token.1")?.maxAge).toBe(0);
+    expect(res.cookies.get("sb-example-other")).toBeUndefined();
+  });
+
+  it("POST /api/auth/login refuses locked accounts with 403 and never sets a session cookie", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "test";
+    env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test";
+    delete env.SUPABASE_SERVICE_ROLE_KEY;
+    resetAllLoginRateLimits();
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const freshJwt = makeJwt(nowSec + 18000, nowSec);
+
+    let logoutUrlCalled: string | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const urlStr = typeof input === "string" ? input : input.toString();
+      if (urlStr.includes("/auth/v1/token")) {
+        return new Response(
+          JSON.stringify({
+            access_token: freshJwt,
+            refresh_token: "rt-locked",
+            token_type: "bearer",
+            expires_in: 18000,
+            expires_at: nowSec + 18000,
+            user: { id: "u-locked", email: "locked@dgl.vn" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (urlStr.includes("/auth/v1/logout")) {
+        logoutUrlCalled = urlStr;
+        return new Response(null, { status: 204 });
+      }
+      if (urlStr.includes("/rest/v1/users")) {
+        return new Response(
+          JSON.stringify({ is_active: false, must_change_password: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const req = new Request("https://caddie.dragonlivescore.com/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: "sb-example-auth-token=old-session",
+      },
+      body: JSON.stringify({ identifier: "locked@dgl.vn", password: "ValidPassword1!" }),
+    });
+
+    const res = await loginPost(req);
+    expect(res.status).toBe(403);
+    expect(logoutUrlCalled).toContain("/auth/v1/logout?scope=global");
+    expect(res.cookies.get("sb-example-auth-token")?.maxAge).toBe(0);
   });
 });

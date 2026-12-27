@@ -1,10 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  DEFAULT_COOKIE_OPTIONS,
-  createChunks,
-  stringToBase64URL,
-  type CookieOptions,
-} from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import {
   DEFAULT_REFRESH_WINDOW_MS,
@@ -12,8 +6,14 @@ import {
   decodeSandboxTokenExpiryMs,
   extractSupabaseSessionTokensFromCookies,
   getSupabaseTokenExpiryInfo,
-  isSupabaseAuthTokenCookieName,
 } from "@/lib/auth/jwt-expiry";
+import {
+  applyCookiesToResponse,
+  buildSessionPendingCookies,
+  clearSupabaseAuthCookies,
+  resolveSupabaseStorageKey,
+  revokeSupabaseSession,
+} from "@/lib/auth/supabase-cookies";
 import { isProductionRuntime } from "@/lib/auth/runtime-guard";
 import {
   MAX_SANDBOX_SESSION_AGE_MS,
@@ -28,100 +28,6 @@ const NO_STORE_HEADERS = {
 };
 
 const FORCE_REFRESH_MIN_AGE_MS = 60 * 1000;
-const CHUNK_SUFFIX_RE = /\.\d+$/;
-
-function resolveSupabaseStorageKey(
-  allCookies: Array<{ name: string; value: string }>,
-  supabaseUrl: string
-): string {
-  for (const cookie of allCookies) {
-    if (isSupabaseAuthTokenCookieName(cookie.name)) {
-      return cookie.name.replace(CHUNK_SUFFIX_RE, "");
-    }
-  }
-  try {
-    const projectRef = new URL(supabaseUrl).hostname.split(".")[0];
-    if (projectRef) return `sb-${projectRef}-auth-token`;
-  } catch {
-    // Fallback below
-  }
-  return "sb-auth-token";
-}
-
-function buildSessionPendingCookies(
-  allCookies: Array<{ name: string; value: string }>,
-  storageKey: string,
-  sessionPayload: unknown
-): PendingCookie[] {
-  const encoded = `base64-${stringToBase64URL(JSON.stringify(sessionPayload))}`;
-  const chunks = createChunks(storageKey, encoded);
-  const nextNames = new Set(chunks.map((c) => c.name));
-  const pending: PendingCookie[] = [];
-
-  for (const cookie of allCookies) {
-    if (
-      isSupabaseAuthTokenCookieName(cookie.name) &&
-      cookie.name.replace(CHUNK_SUFFIX_RE, "") === storageKey &&
-      !nextNames.has(cookie.name)
-    ) {
-      pending.push({
-        name: cookie.name,
-        value: "",
-        options: { ...DEFAULT_COOKIE_OPTIONS, maxAge: 0 },
-      });
-    }
-  }
-
-  for (const chunk of chunks) {
-    pending.push({
-      name: chunk.name,
-      value: chunk.value,
-      options: { ...DEFAULT_COOKIE_OPTIONS },
-    });
-  }
-  return pending;
-}
-
-interface PendingCookie {
-  name: string;
-  value: string;
-  options: CookieOptions;
-}
-
-function applyCookiesToResponse(
-  response: NextResponse,
-  cookiesToApply: PendingCookie[],
-  isProd: boolean
-): NextResponse {
-  for (const { name, value, options } of cookiesToApply) {
-    response.cookies.set(name, value, {
-      ...options,
-      httpOnly: true,
-      sameSite: "lax",
-      secure: isProd,
-    });
-  }
-  return response;
-}
-
-function clearSupabaseAuthCookies(
-  request: NextRequest,
-  response: NextResponse,
-  isProd: boolean
-): NextResponse {
-  for (const cookie of request.cookies.getAll()) {
-    if (isSupabaseAuthTokenCookieName(cookie.name)) {
-      response.cookies.set(cookie.name, "", {
-        path: "/",
-        maxAge: 0,
-        httpOnly: true,
-        sameSite: "lax",
-        secure: isProd,
-      });
-    }
-  }
-  return response;
-}
 
 function isRefreshRaceError(
   err: { code?: string; message?: string } | null
@@ -350,7 +256,7 @@ export async function POST(request: NextRequest) {
           // Only clear cookies when the session itself is definitively gone;
           // for `refresh_token_not_found`, avoid overwriting a newer cookie set by a racing tab.
           if (isPermanentSessionGoneError(refreshError)) {
-            return clearSupabaseAuthCookies(request, res, isProd);
+            return clearSupabaseAuthCookies(allCookies, res, isProd);
           }
           return res;
         }
@@ -410,7 +316,7 @@ export async function POST(request: NextRequest) {
       }
 
       if (!profile || profile.is_active === false) {
-        await userScopedClient.auth.signOut().catch(() => undefined);
+        await revokeSupabaseSession(url, anonKey, freshSession.access_token, "global");
         const res = NextResponse.json(
           {
             ok: false,
@@ -419,7 +325,7 @@ export async function POST(request: NextRequest) {
           },
           { status: 403, headers: NO_STORE_HEADERS }
         );
-        return clearSupabaseAuthCookies(request, res, isProd);
+        return clearSupabaseAuthCookies(allCookies, res, isProd);
       }
 
       const expiresAtMs = freshSession.expires_at
