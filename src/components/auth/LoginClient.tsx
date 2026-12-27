@@ -26,6 +26,26 @@ interface DemoAccount {
 const LOGIN_SUCCEEDED_STORAGE_KEY = "edp_login_just_succeeded_at";
 const LOGIN_BOUNCE_WINDOW_MS = 15_000;
 
+function isInsecurePublicHttp(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.location.protocol !== "http:") return false;
+  const host = window.location.hostname.toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host.endsWith(".local") ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function LoginClient({
   demoAccounts,
   isSupabaseLive,
@@ -45,6 +65,13 @@ export function LoginClient({
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    // Nếu trang đang mở bằng http:// trên domain thật, chuyển ngay sang https://
+    // để trình duyệt (đặc biệt Safari iOS) chấp nhận lưu cookie Secure.
+    if (isInsecurePublicHttp()) {
+      window.location.replace(window.location.href.replace(/^http:/i, "https:"));
+      return;
+    }
+
     const handlePageShow = (event: PageTransitionEvent) => {
       // Nếu người dùng bấm Back về /login từ bfcache trên iOS Safari, mở lại nút đăng nhập
       if (event.persisted) {
@@ -92,6 +119,10 @@ export function LoginClient({
 
   async function submitCredentials(targetId: string, targetPassword: string) {
     if (loading) return;
+    if (isInsecurePublicHttp()) {
+      window.location.replace(window.location.href.replace(/^http:/i, "https:"));
+      return;
+    }
     setError(null);
     setCookieWarning(null);
     setLoading(true);
@@ -134,6 +165,30 @@ export function LoginClient({
         : isSafeNextPath && nextPath
           ? nextPath
           : json.redirectTo || "/admin";
+
+      // Xác minh nhanh cục bộ (0 gọi Supabase) rằng trình duyệt đã lưu cookie HttpOnly
+      // đồng thời tạo 1 roundtrip ngắn để WebKit/Safari iOS hoàn tất commit cookie trước chuyển trang.
+      // Có AbortController 3.5s để không treo nút khi mạng 4G chập chờn trên sân golf.
+      const verifyController = new AbortController();
+      const verifyTimeout = window.setTimeout(() => verifyController.abort(), 3500);
+      try {
+        const verifyRes = await fetch("/api/auth/refresh", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: verifyController.signal,
+        });
+        if (verifyRes.status === 401) {
+          setCookieWarning(
+            "Trình duyệt không lưu được cookie đăng nhập. Vui lòng đảm bảo địa chỉ bắt đầu bằng https:// và tắt \"Chặn tất cả cookie\" trong Cài đặt Safari, hoặc mở trực tiếp bằng Safari / Chrome thay vì Zalo."
+          );
+          return;
+        }
+      } catch {
+        // Bỏ qua lỗi mạng/timeout thoáng qua và tiếp tục điều hướng
+      } finally {
+        window.clearTimeout(verifyTimeout);
+      }
 
       try {
         window.sessionStorage.setItem(

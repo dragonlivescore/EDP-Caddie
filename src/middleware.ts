@@ -12,6 +12,78 @@ import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+function isLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    !lower ||
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "[::1]" ||
+    lower.endsWith(".local") ||
+    /^10\./.test(lower) ||
+    /^192\.168\./.test(lower) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(lower)
+  );
+}
+
+function isAllowedRedirectHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (!configuredAppUrl) return true;
+  try {
+    const allowedHost = new URL(configuredAppUrl).hostname.toLowerCase();
+    return lower === allowedHost || lower.endsWith(".workers.dev");
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Ép chuyển mọi lượt truy cập HTTP thuần (http://) sang HTTPS trên production.
+ * Cookie phiên có cờ `Secure` bị Safari iOS từ chối hoàn toàn trên kết nối http://
+ * (khi người dùng gõ tay domain hoặc mở link http:// từ Zalo/SMS và Cloudflare chưa bật Always Use HTTPS).
+ */
+function getHttpsRedirectUrl(request: NextRequest): URL | null {
+  if (process.env.NODE_ENV !== "production") return null;
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  // Nếu Worker/server đã nhận trực tiếp qua HTTPS thì không bao giờ redirect lại (tránh spoof cf-visitor)
+  if (request.nextUrl.protocol === "https:") return null;
+
+  const hostname = request.nextUrl.hostname;
+  if (isLocalHostname(hostname) || !isAllowedRedirectHostname(hostname)) {
+    return null;
+  }
+
+  let proto: string | null = null;
+  const cfVisitor = request.headers.get("cf-visitor")?.trim();
+  if (cfVisitor) {
+    try {
+      const parsed = JSON.parse(cfVisitor) as { scheme?: unknown };
+      if (typeof parsed.scheme === "string") {
+        proto = parsed.scheme.toLowerCase();
+      }
+    } catch {
+      // Ignore malformed cf-visitor header
+    }
+  }
+  if (!proto) {
+    proto =
+      request.headers
+        .get("x-forwarded-proto")
+        ?.split(",")[0]
+        ?.trim()
+        .toLowerCase() || request.nextUrl.protocol.replace(":", "").toLowerCase();
+  }
+
+  if (proto !== "http") return null;
+
+  const httpsUrl = request.nextUrl.clone();
+  httpsUrl.protocol = "https:";
+  httpsUrl.port = "";
+  return httpsUrl;
+}
+
 function applySecurityHeaders(response: NextResponse): NextResponse {
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("X-Frame-Options", "DENY");
@@ -80,6 +152,11 @@ function isCrossOriginCsrfBlocked(request: NextRequest): boolean {
 }
 
 export async function middleware(request: NextRequest) {
+  const httpsRedirectUrl = getHttpsRedirectUrl(request);
+  if (httpsRedirectUrl) {
+    return applySecurityHeaders(NextResponse.redirect(httpsRedirectUrl, 308));
+  }
+
   const { pathname, search } = request.nextUrl;
   const nextPath = `${pathname}${search}`;
 

@@ -582,4 +582,72 @@ describe("session keep-alive, JWT expiry helper & /api/auth/refresh", () => {
     expect(logoutUrlCalled).toContain("/auth/v1/logout?scope=global");
     expect(res.cookies.get("sb-example-auth-token")?.maxAge).toBe(0);
   });
+
+  it("middleware redirects plaintext http:// public requests to https:// with 308 in production, ignoring spoofed Host and localhost", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    env.NODE_ENV = "production";
+    env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test";
+
+    const httpReq = new NextRequest(
+      "http://caddie.dragonlivescore.com/login?next=%2Fmy-profile",
+      {
+        headers: {
+          "x-forwarded-proto": "http",
+          "x-forwarded-host": "evil.example.com",
+        },
+      }
+    );
+    const httpRes = await middleware(httpReq);
+    expect(httpRes.status).toBe(308);
+    expect(httpRes.headers.get("location")).toBe(
+      "https://caddie.dragonlivescore.com/login?next=%2Fmy-profile"
+    );
+
+    const cfHttpReq = new NextRequest("http://caddie.dragonlivescore.com/", {
+      headers: { "cf-visitor": '{"scheme":"http"}' },
+    });
+    const cfHttpRes = await middleware(cfHttpReq);
+    expect(cfHttpRes.status).toBe(308);
+    expect(cfHttpRes.headers.get("location")).toBe(
+      "https://caddie.dragonlivescore.com/"
+    );
+
+    const localReq = new NextRequest("http://localhost:3000/login", {
+      headers: { "x-forwarded-proto": "http" },
+    });
+    const localRes = await middleware(localReq);
+    expect(localRes.status).toBe(200);
+
+    const httpsReq = new NextRequest("https://caddie.dragonlivescore.com/login", {
+      headers: { "cf-visitor": '{"scheme":"http"}' },
+    });
+    const httpsRes = await middleware(httpsReq);
+    expect(httpsRes.status).toBe(200);
+
+    // Flexible SSL: origin sees http:// but Cloudflare edge visitor is https -> must NOT loop
+    const flexibleSslReq = new NextRequest(
+      "http://caddie.dragonlivescore.com/login",
+      {
+        headers: { "cf-visitor": '{"scheme":"https"}' },
+      }
+    );
+    const flexibleSslRes = await middleware(flexibleSslReq);
+    expect(flexibleSslRes.status).toBe(200);
+
+    // LAN IP & POST requests must NOT receive 308 permanent redirects
+    const lanReq = new NextRequest("http://192.168.1.10:3000/login", {
+      headers: { "x-forwarded-proto": "http" },
+    });
+    expect((await middleware(lanReq)).status).toBe(200);
+
+    const postHttpReq = new NextRequest(
+      "http://caddie.dragonlivescore.com/api/auth/login",
+      {
+        method: "POST",
+        headers: { "x-forwarded-proto": "http" },
+      }
+    );
+    expect((await middleware(postHttpReq)).status).toBe(200);
+  });
 });
