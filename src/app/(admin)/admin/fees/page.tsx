@@ -3,7 +3,9 @@ import { getFeeRepository } from "@/lib/fees/provider";
 import {
   SELF_SIGN_LOOKBACK_DAYS,
   addDaysIso,
+  getFeePeriodByKey,
   getTodayIsoVietnam,
+  resolveDefaultFeeSelectedDate,
 } from "@/lib/fees/period";
 import {
   canExportFeeWorkbook,
@@ -25,6 +27,10 @@ export default async function AdminFeesPage() {
   const feeReadScope = getPermissionScope(session, "fee_records:read");
   const todayIso = getTodayIsoVietnam();
   const selfMinDate = addDaysIso(todayIso, -SELF_SIGN_LOOKBACK_DAYS);
+  const defaultSelectedDate = resolveDefaultFeeSelectedDate(
+    getFeePeriodByKey(),
+    todayIso
+  );
 
   // Team Hỗ trợ (caddy_assistant) và các vai trò chỉ có quyền đọc fee cá nhân:
   // hiển thị đúng giao diện Ký fee cá nhân (3 thẻ số fee cá nhân + form tự ký + lịch sử bản thân).
@@ -32,6 +38,7 @@ export default async function AdminFeesPage() {
     const personalOverview = session.employeeId
       ? await feeRepo.getFeePeriodOverviewForUser(session, {
           employeeId: session.employeeId,
+          selectedDate: defaultSelectedDate,
         })
       : null;
 
@@ -74,7 +81,11 @@ export default async function AdminFeesPage() {
     overview: initialOverview,
     teams,
     activeCaddies,
-  } = await feeRepo.getFeePageBootstrapForUser(session);
+  } = await feeRepo.getFeePageBootstrapForUser(
+    session,
+    undefined,
+    defaultSelectedDate
+  );
 
   const visibleTeams =
     session.primaryRole === "caddy_supervisor" && session.scopedTeamIds.length > 0

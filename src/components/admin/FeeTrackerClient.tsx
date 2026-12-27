@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Ban,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CloudOff,
+  Layers,
   Lock,
   LockOpen,
   RefreshCw,
@@ -22,14 +25,15 @@ import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { FeeExcelExportButton } from "@/components/admin/FeeExcelExportButton";
 import { FeeGuestReportExportButton } from "@/components/admin/FeeGuestReportExportButton";
 import {
-  BOOKING_NIGHT_FLAT_FEE_VALUE,
   FEE_CATEGORY_META,
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
   addDaysIso,
   formatFeeNumber,
+  isBackdatedFeeSign,
   isBookingFeeCategory,
   isNightFeeCategory,
+  resolveDefaultFeeSelectedDate,
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
 import {
@@ -129,12 +133,24 @@ export function FeeTrackerClient({
   const [subView, setSubView] = useState<"entries" | "summary" | "ranking">(
     "entries"
   );
+  const [summaryDisplayMode, setSummaryDisplayMode] = useState<
+    "compact" | "daily_matrix"
+  >("compact");
   const [filterTeamId, setFilterTeamId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showVoided, setShowVoided] = useState(true);
-  const [selectedDateFilter, setSelectedDateFilter] = useState<string>("");
+  const [selectedDateFilter, setSelectedDateFilter] = useState<string>(
+    initialOverview.selectedDate ??
+      resolveDefaultFeeSelectedDate(initialOverview, todayIso)
+  );
+  const [viewAllDays, setViewAllDays] = useState<boolean>(
+    initialOverview.selectedDate === null
+  );
   const [onlyAnomalies, setOnlyAnomalies] = useState<boolean>(false);
   const [loadingPeriod, setLoadingPeriod] = useState(false);
+  const [loadingDayEntries, setLoadingDayEntries] = useState(false);
+  const [remoteBdcDuplicateCount, setRemoteBdcDuplicateCount] =
+    useState<number>(0);
 
   // Quick-sign form state
   const [cdInput, setCdInput] = useState<string>("");
@@ -175,22 +191,37 @@ export function FeeTrackerClient({
   const canSignForm = (canSignAny || canSignSelf) && !isLocked;
 
   const fetchSeqRef = useRef(0);
+  const dayFetchSeqRef = useRef(0);
   const periodCodeRef = useRef(periodCode);
   periodCodeRef.current = periodCode;
   const filterTeamIdRef = useRef(filterTeamId);
   filterTeamIdRef.current = filterTeamId;
+  const selectedDateRef = useRef(selectedDateFilter);
+  selectedDateRef.current = selectedDateFilter;
+  const viewAllDaysRef = useRef(viewAllDays);
+  viewAllDaysRef.current = viewAllDays;
   const submitLockRef = useRef(false);
   const voidLockRef = useRef(false);
   const lockActionLockRef = useRef(false);
 
   const fetchPeriodData = useCallback(
-    async (targetPeriod: string, teamId?: string) => {
+    async (
+      targetPeriod: string,
+      teamId?: string,
+      targetSelectedDate?: string | "all"
+    ) => {
       const seq = ++fetchSeqRef.current;
+      dayFetchSeqRef.current += 1;
       setLoadingPeriod(true);
       try {
         const params = new URLSearchParams();
         params.set("periodCode", targetPeriod);
         if (teamId) params.set("teamId", teamId);
+        if (targetSelectedDate === "all") {
+          params.set("selectedDate", "all");
+        } else if (targetSelectedDate) {
+          params.set("selectedDate", targetSelectedDate);
+        }
         const res = await fetch(`/api/fees?${params.toString()}`, {
           cache: "no-store",
         });
@@ -199,7 +230,14 @@ export function FeeTrackerClient({
         if (!res.ok) {
           throw new Error(json.error || "Không thể tải bảng Ký fee");
         }
-        setOverview(json.data as FeePeriodOverview);
+        const nextOverview = json.data as FeePeriodOverview;
+        setOverview(nextOverview);
+        if (targetSelectedDate === "all") {
+          setViewAllDays(true);
+        } else if (nextOverview.selectedDate) {
+          setSelectedDateFilter(nextOverview.selectedDate);
+          setViewAllDays(false);
+        }
       } catch (err) {
         if (seq !== fetchSeqRef.current) return;
         setFeedback({
@@ -210,6 +248,53 @@ export function FeeTrackerClient({
       } finally {
         if (seq === fetchSeqRef.current) {
           setLoadingPeriod(false);
+        }
+      }
+    },
+    []
+  );
+
+  const fetchSingleDayEntries = useCallback(
+    async (targetPeriod: string, targetDate: string, teamId?: string) => {
+      const seq = ++dayFetchSeqRef.current;
+      setLoadingDayEntries(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("dayOnly", "1");
+        params.set("periodCode", targetPeriod);
+        params.set("feeDate", targetDate);
+        if (teamId) params.set("teamId", teamId);
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (seq !== dayFetchSeqRef.current) return;
+        if (!res.ok) {
+          throw new Error(json.error || "Không thể tải danh sách fee của ngày");
+        }
+        const data = json.data as {
+          periodCode: string;
+          selectedDate: string;
+          entries: FeeEntryView[];
+        };
+        if (data.periodCode !== periodCodeRef.current) return;
+        setOverview((prev) => ({
+          ...prev,
+          selectedDate: data.selectedDate,
+          entries: data.entries,
+        }));
+      } catch (err) {
+        if (seq !== dayFetchSeqRef.current) return;
+        setFeedback({
+          type: "error",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Không thể tải chi tiết fee của ngày đã chọn",
+        });
+      } finally {
+        if (seq === dayFetchSeqRef.current) {
+          setLoadingDayEntries(false);
         }
       }
     },
@@ -233,7 +318,8 @@ export function FeeTrackerClient({
         });
         await fetchPeriodData(
           periodCodeRef.current,
-          filterTeamIdRef.current || undefined
+          filterTeamIdRef.current || undefined,
+          viewAllDaysRef.current ? "all" : selectedDateRef.current
         );
       } else if (result.failed > 0) {
         setFeedback({
@@ -267,15 +353,76 @@ export function FeeTrackerClient({
 
   const handleSwitchPeriod = async (nextPeriodCode: string) => {
     setPeriodCode(nextPeriodCode);
-    setSelectedDateFilter("");
     setOnlyAnomalies(false);
-    await fetchPeriodData(nextPeriodCode, filterTeamId || undefined);
+    setViewAllDays(false);
+    const [y, m] = nextPeriodCode.split("-").map(Number);
+    const startYear = m === 1 ? y - 1 : y;
+    const startMonth = m === 1 ? 12 : m - 1;
+    const nextStart = `${startYear}-${String(startMonth).padStart(2, "0")}-26`;
+    const nextEnd = `${y}-${String(m).padStart(2, "0")}-25`;
+    const nextDefaultDate = resolveDefaultFeeSelectedDate(
+      { startDate: nextStart, endDate: nextEnd },
+      todayIso
+    );
+    setSelectedDateFilter(nextDefaultDate);
+    await fetchPeriodData(
+      nextPeriodCode,
+      filterTeamId || undefined,
+      nextDefaultDate
+    );
   };
 
   const handleTeamFilterChange = async (nextTeamId: string) => {
     setFilterTeamId(nextTeamId);
     setOnlyAnomalies(false);
-    await fetchPeriodData(periodCode, nextTeamId || undefined);
+    await fetchPeriodData(
+      periodCode,
+      nextTeamId || undefined,
+      viewAllDays ? "all" : selectedDateFilter
+    );
+  };
+
+  const handleSelectDate = async (dateIso: string) => {
+    if (!dateIso) return;
+    setSelectedDateFilter(dateIso);
+    setViewAllDays(false);
+    setOnlyAnomalies(false);
+    if (dateIso >= overview.startDate && dateIso <= overview.endDate) {
+      await fetchSingleDayEntries(
+        periodCode,
+        dateIso,
+        filterTeamId || undefined
+      );
+    } else {
+      const parts = dateIso.split("-").map(Number);
+      const day = parts[2] ?? 1;
+      const month = parts[1] ?? 1;
+      const year = parts[0] ?? 2026;
+      const targetYear = day >= 26 && month === 12 ? year + 1 : year;
+      const targetMonth = day >= 26 ? (month === 12 ? 1 : month + 1) : month;
+      const targetPeriod = `${targetYear}-${String(targetMonth).padStart(2, "0")}`;
+      setPeriodCode(targetPeriod);
+      await fetchPeriodData(targetPeriod, filterTeamId || undefined, dateIso);
+    }
+  };
+
+  const handleToggleViewAllDays = async () => {
+    setOnlyAnomalies(false);
+    if (viewAllDays) {
+      const targetDate =
+        selectedDateFilter ||
+        resolveDefaultFeeSelectedDate(overview, todayIso);
+      setSelectedDateFilter(targetDate);
+      setViewAllDays(false);
+      await fetchSingleDayEntries(
+        periodCode,
+        targetDate,
+        filterTeamId || undefined
+      );
+    } else {
+      setViewAllDays(true);
+      await fetchPeriodData(periodCode, filterTeamId || undefined, "all");
+    }
   };
 
   // Match CD code or name for Quick-Sign
@@ -312,35 +459,98 @@ export function FeeTrackerClient({
   }, [canSignAny, caddies, cdInput, matchedCaddie]);
 
   const activeFilterStats = useMemo(() => {
-    const activeEntries = overview.entries.filter((e) => {
-      if (e.isVoided) return false;
-      if (logCategoryFilter === "all") return true;
-      if (logCategoryFilter === "booking") {
-        return isBookingFeeCategory(e.feeCategory);
-      }
-      return isNightFeeCategory(e.feeCategory);
-    });
-    const holes = activeEntries.reduce((acc, e) => acc + e.holes, 0);
-    const fee =
-      logCategoryFilter === "all"
-        ? overview.totals.dailyFee
-        : logCategoryFilter === "booking"
-          ? overview.totals.bookingFee
-          : overview.totals.nightFee;
-    const count =
-      logCategoryFilter === "all"
-        ? overview.totals.dailyEntries
-        : logCategoryFilter === "booking"
-          ? overview.totals.bookingEntries
-          : overview.totals.nightEntries;
     const label =
       logCategoryFilter === "all"
         ? "Tổng ngày"
         : logCategoryFilter === "booking"
           ? "Đánh dấu Booking"
           : "Đánh dấu Đèn đêm";
-    return { count, holes, fee, label };
-  }, [logCategoryFilter, overview]);
+    const dayStats =
+      !viewAllDays && selectedDateFilter
+        ? overview.byDate?.[selectedDateFilter] ?? null
+        : null;
+
+    if (dayStats) {
+      const count =
+        logCategoryFilter === "all"
+          ? dayStats.entryCount
+          : logCategoryFilter === "booking"
+            ? dayStats.bookingEntries
+            : dayStats.nightEntries;
+      const fee =
+        logCategoryFilter === "all"
+          ? dayStats.dailyFee
+          : logCategoryFilter === "booking"
+            ? dayStats.bookingFee
+            : dayStats.nightFee;
+      const activeDayEntries = overview.entries.filter((e) => {
+        if (e.isVoided || e.feeDate !== selectedDateFilter) return false;
+        if (logCategoryFilter === "booking") {
+          return isBookingFeeCategory(e.feeCategory);
+        }
+        if (logCategoryFilter === "night") {
+          return isNightFeeCategory(e.feeCategory);
+        }
+        return true;
+      });
+      const holes =
+        logCategoryFilter === "all"
+          ? dayStats.totalHoles
+          : activeDayEntries.reduce((acc, e) => acc + e.holes, 0);
+      const caddieCount =
+        logCategoryFilter === "all"
+          ? dayStats.caddieCount
+          : new Set(activeDayEntries.map((e) => e.employeeId)).size;
+      return {
+        isDayScoped: true,
+        scopeTitle: `Ngày ${formatDateVi(selectedDateFilter)}`,
+        caddieCount,
+        count,
+        holes,
+        fee,
+        label,
+      };
+    }
+
+    const count =
+      logCategoryFilter === "all"
+        ? overview.totals.dailyEntries
+        : logCategoryFilter === "booking"
+          ? overview.totals.bookingEntries
+          : overview.totals.nightEntries;
+    const fee =
+      logCategoryFilter === "all"
+        ? overview.totals.dailyFee
+        : logCategoryFilter === "booking"
+          ? overview.totals.bookingFee
+          : overview.totals.nightFee;
+    const activePeriodCaddies = overview.byCaddie.filter((row) => {
+      if (logCategoryFilter === "booking") return row.bookingTotal > 0;
+      if (logCategoryFilter === "night") return row.nightTotal > 0;
+      return row.dailyTotal > 0;
+    }).length;
+    const holes =
+      logCategoryFilter === "all"
+        ? overview.totals.totalHoles
+        : overview.entries
+            .filter((e) => {
+              if (e.isVoided) return false;
+              if (logCategoryFilter === "booking") {
+                return isBookingFeeCategory(e.feeCategory);
+              }
+              return isNightFeeCategory(e.feeCategory);
+            })
+            .reduce((acc, e) => acc + e.holes, 0);
+    return {
+      isDayScoped: false,
+      scopeTitle: `Toàn kỳ ${overview.periodLabel}`,
+      caddieCount: activePeriodCaddies,
+      count,
+      holes,
+      fee,
+      label,
+    };
+  }, [logCategoryFilter, overview, selectedDateFilter, viewAllDays]);
 
   const anomalyReport = useMemo(
     () => detectFeeAnomalies(overview.entries),
@@ -350,33 +560,27 @@ export function FeeTrackerClient({
   const yesterdayIso = useMemo(() => addDaysIso(todayIso, -1), [todayIso]);
 
   const dailyReconciliation = useMemo(() => {
-    if (!selectedDateFilter) return null;
-    const activeDayEntries = overview.entries.filter((e) => {
-      if (e.isVoided || e.feeDate !== selectedDateFilter) return false;
-      if (logCategoryFilter === "booking") {
-        return isBookingFeeCategory(e.feeCategory);
-      }
-      if (logCategoryFilter === "night") {
-        return isNightFeeCategory(e.feeCategory);
-      }
-      return true;
-    });
-    const uniqueCaddies = new Set(activeDayEntries.map((e) => e.employeeId));
-    const totalFee =
-      logCategoryFilter === "all"
-        ? Math.round(
-            activeDayEntries.reduce((acc, e) => acc + e.feeValue, 0) * 100
-          ) / 100
-        : Math.round(
-            activeDayEntries.length * BOOKING_NIGHT_FLAT_FEE_VALUE * 100
-          ) / 100;
+    if (viewAllDays || !selectedDateFilter) return null;
+    const dayStats = overview.byDate?.[selectedDateFilter];
+    if (!dayStats) {
+      return {
+        dateIso: selectedDateFilter,
+        caddieCount: 0,
+        entryCount: 0,
+        totalFee: 0,
+        bookingFee: 0,
+        nightFee: 0,
+      };
+    }
     return {
       dateIso: selectedDateFilter,
-      caddieCount: uniqueCaddies.size,
-      entryCount: activeDayEntries.length,
-      totalFee,
+      caddieCount: activeFilterStats.caddieCount,
+      entryCount: activeFilterStats.count,
+      totalFee: activeFilterStats.fee,
+      bookingFee: dayStats.bookingFee,
+      nightFee: dayStats.nightFee,
     };
-  }, [logCategoryFilter, overview.entries, selectedDateFilter]);
+  }, [activeFilterStats, overview.byDate, selectedDateFilter, viewAllDays]);
 
   const filteredEntries = useMemo(() => {
     const trimmed = searchQuery.trim();
@@ -384,7 +588,9 @@ export function FeeTrackerClient({
     for (const e of overview.entries) {
       if (onlyAnomalies && !anomalyReport.byEntryId[e.id]) continue;
       if (!showVoided && e.isVoided) continue;
-      if (selectedDateFilter && e.feeDate !== selectedDateFilter) continue;
+      if (!viewAllDays && selectedDateFilter && e.feeDate !== selectedDateFilter) {
+        continue;
+      }
       if (
         logCategoryFilter === "booking" &&
         !isBookingFeeCategory(e.feeCategory)
@@ -424,6 +630,7 @@ export function FeeTrackerClient({
     searchQuery,
     selectedDateFilter,
     showVoided,
+    viewAllDays,
   ]);
 
   const filteredSummary = useMemo(() => {
@@ -551,6 +758,39 @@ export function FeeTrackerClient({
     return targets;
   }, [canSignAny, flightCaddies, matchedCaddie]);
 
+  // Kiểm tra trùng BDC xuyên toàn sân theo đúng feeDate (kể cả khi feeDate khác ngày đang xem)
+  useEffect(() => {
+    const bdc = bdcLast4.trim();
+    if (!bdc || !/^\d{1,4}$/.test(bdc) || !feeDate || !isOnline) {
+      setRemoteBdcDuplicateCount(0);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          checkBdc: bdc,
+          feeDate,
+        });
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          data?: { duplicateCount?: number };
+        };
+        setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+      } catch {
+        // Ignore aborted or offline check
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bdcLast4, feeDate, isOnline]);
+
   // Cảnh báo tức thời trên form ký: trùng số BDC cùng ngày & tổng >= 3 fee/ngày
   const formDuplicateBdcMatches = useMemo(() => {
     const bdc = bdcLast4.trim();
@@ -596,19 +836,20 @@ export function FeeTrackerClient({
           : [];
 
     for (const target of targetList) {
-      const existingServer = overview.entries.filter(
-        (e) => !e.isVoided && e.employeeId === target.id && e.feeDate === feeDate
+      const caddieSummary = overview.byCaddie.find(
+        (r) => r.employeeId === target.id
       );
+      const existingServerFee = caddieSummary?.dailyByDate[feeDate] ?? 0;
       const existingOffline = offlineQueue.filter(
         (item) =>
           item.payload.employeeId === target.id &&
           item.payload.feeDate === feeDate
       );
       const existingFee =
-        existingServer.reduce((sum, e) => sum + e.feeValue, 0) +
+        existingServerFee +
         existingOffline.reduce((sum, item) => sum + item.payload.holes / 18, 0);
       const existingHoles =
-        existingServer.reduce((sum, e) => sum + e.holes, 0) +
+        Math.round(existingServerFee * 18) +
         existingOffline.reduce((sum, item) => sum + item.payload.holes, 0);
       const projectedFee =
         Math.round((existingFee + selectedHoleOption.feeValue) * 100) / 100;
@@ -626,7 +867,7 @@ export function FeeTrackerClient({
     canSignAny,
     feeDate,
     offlineQueue,
-    overview.entries,
+    overview.byCaddie,
     resolvedTargetCaddies,
     selectedHoleOption.feeValue,
     selectedHoleOption.holes,
@@ -828,7 +1069,11 @@ export function FeeTrackerClient({
       }
 
       if (successCount > 0) {
-        await fetchPeriodData(periodCode, filterTeamId || undefined);
+        await fetchPeriodData(
+          periodCode,
+          filterTeamId || undefined,
+          viewAllDays ? "all" : selectedDateFilter
+        );
       }
 
       if (targets.length === 1 && successCount === 1) {
@@ -892,7 +1137,8 @@ export function FeeTrackerClient({
       });
       await fetchPeriodData(
         periodCodeRef.current,
-        filterTeamIdRef.current || undefined
+        filterTeamIdRef.current || undefined,
+        viewAllDaysRef.current ? "all" : selectedDateRef.current
       );
     } catch (err) {
       setFeedback({
@@ -936,7 +1182,8 @@ export function FeeTrackerClient({
       });
       await fetchPeriodData(
         periodCodeRef.current,
-        filterTeamIdRef.current || undefined
+        filterTeamIdRef.current || undefined,
+        viewAllDaysRef.current ? "all" : selectedDateRef.current
       );
     } catch (err) {
       setFeedback({
@@ -1230,42 +1477,187 @@ export function FeeTrackerClient({
         </div>
       </section>
 
-      {/* 3 KPI SUMMARY CARDS */}
-      <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
-          <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
-            Lượt ký ({activeFilterStats.label})
-          </p>
-          <p className="text-xl sm:text-3xl font-bold font-mono text-[#15342d] mt-1">
-            {activeFilterStats.count}
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
-            Toàn kỳ: {overview.totals.entryCount} lượt
-          </p>
+      {/* THỐNG KÊ THEO NGÀY ĐANG XEM + THANH LỊCH CỘT NGÀY 26 → 25 */}
+      <section className="bg-white rounded-2xl border border-[#dce9e1] p-4 sm:p-5 shadow-2xs space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-[#08634e] shrink-0" />
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-[#15342d]">
+                Thống kê &amp; Chọn ngày xem Fee ({activeFilterStats.scopeTitle})
+              </h2>
+              <p className="text-[11px] text-[#536d64]">
+                Mặc định chỉ tải &amp; hiển thị lượt ký của 1 ngày (qua ngày mới tự ẩn ngày cũ). Bấm vào bất kỳ ngày nào trong kỳ 26 → 25 để xem chi tiết ngày đó.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              disabled={loadingDayEntries || loadingPeriod}
+              onClick={() => void handleSelectDate(todayIso)}
+              className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition disabled:opacity-50 ${
+                !viewAllDays && selectedDateFilter === todayIso
+                  ? "bg-[#08634e] text-white border-[#08634e]"
+                  : "bg-white border-[#cfe5d8] text-[#31594c] hover:bg-[#f0f7f2]"
+              }`}
+            >
+              Hôm nay
+            </button>
+            <button
+              type="button"
+              disabled={loadingDayEntries || loadingPeriod}
+              onClick={() => void handleSelectDate(yesterdayIso)}
+              className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition disabled:opacity-50 ${
+                !viewAllDays && selectedDateFilter === yesterdayIso
+                  ? "bg-[#08634e] text-white border-[#08634e]"
+                  : "bg-white border-[#cfe5d8] text-[#31594c] hover:bg-[#f0f7f2]"
+              }`}
+            >
+              Hôm qua
+            </button>
+            <input
+              type="date"
+              value={viewAllDays ? "" : selectedDateFilter}
+              min={overview.startDate}
+              max={overview.endDate}
+              onChange={(e) => {
+                if (e.target.value) void handleSelectDate(e.target.value);
+              }}
+              aria-label="Chọn ngày xem fee trong kỳ"
+              className="h-8 px-2.5 rounded-full border border-[#cfe5d8] bg-[#f8fbf9] text-xs font-mono text-[#15342d]"
+            />
+            <button
+              type="button"
+              disabled={loadingDayEntries || loadingPeriod}
+              onClick={() => void handleToggleViewAllDays()}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition disabled:opacity-50 ${
+                viewAllDays
+                  ? "bg-amber-600 text-white border-amber-600"
+                  : "bg-[#f8fbf9] border-[#cfe5d8] text-[#31594c] hover:bg-[#edf8f2]"
+              }`}
+              title="Tải gộp tất cả các ngày trong kỳ (nặng hơn khi cuối kỳ)"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              {viewAllDays ? "Đang xem gộp cả kỳ" : "Xem gộp cả kỳ"}
+            </button>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
-          <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
-            Tổng số hố
-          </p>
-          <p className="text-xl sm:text-3xl font-bold font-mono text-[#08634e] mt-1">
-            {activeFilterStats.holes}
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
-            Toàn kỳ: {overview.totals.totalHoles} hố
-          </p>
+        {/* Dải cột ngày 26 → 25 giống cột dọc file Excel 3 bảng */}
+        <div className="overflow-x-auto pb-1">
+          <div className="inline-flex items-stretch gap-1.5 min-w-full">
+            {overview.dates.map((d) => {
+              const daySum = overview.byDate?.[d.iso];
+              const dayVal =
+                logCategoryFilter === "booking"
+                  ? daySum?.bookingFee ?? 0
+                  : logCategoryFilter === "night"
+                    ? daySum?.nightFee ?? 0
+                    : daySum?.dailyFee ?? 0;
+              const dayCaddies = daySum?.caddieCount ?? 0;
+              const isSelected = !viewAllDays && selectedDateFilter === d.iso;
+              const isToday = d.iso === todayIso;
+              const hasValue = dayVal > 0;
+              return (
+                <button
+                  key={d.iso}
+                  type="button"
+                  disabled={loadingDayEntries || loadingPeriod}
+                  onClick={() => void handleSelectDate(d.iso)}
+                  title={`Fee ngày ${formatDateVi(d.iso)}: ${formatFeeNumber(dayVal)} fee (${dayCaddies} CD)`}
+                  className={`min-w-[54px] flex-1 rounded-xl border px-1.5 py-2 text-center transition cursor-pointer flex flex-col items-center justify-between gap-1 ${
+                    isSelected
+                      ? "bg-[#08634e] text-white border-[#08634e] shadow-xs ring-2 ring-[#08634e]/25"
+                      : isToday
+                        ? "bg-[#edf8f2] text-[#15342d] border-[#08634e]/50 hover:bg-[#dff2e7]"
+                        : hasValue
+                          ? "bg-[#fffdf2] text-[#15342d] border-amber-200/90 hover:border-[#08634e]/50"
+                          : "bg-[#f8fbf9] text-[#536d64] border-[#e3ede7] hover:border-[#b7d6c5]"
+                  }`}
+                >
+                  <span className="text-[10px] font-mono font-bold leading-none">
+                    {String(d.day).padStart(2, "0")}
+                    <span className="opacity-65">/{d.iso.slice(5, 7)}</span>
+                  </span>
+                  <span
+                    className={`text-xs font-mono font-extrabold leading-tight ${
+                      isSelected
+                        ? "text-[#f6e2b3]"
+                        : hasValue
+                          ? "text-[#b45309]"
+                          : "text-stone-300"
+                    }`}
+                  >
+                    {hasValue ? formatFeeNumber(dayVal) : "—"}
+                  </span>
+                  <span
+                    className={`text-[9px] font-mono leading-none ${
+                      isSelected
+                        ? "text-emerald-100"
+                        : isToday
+                          ? "text-[#08634e] font-bold"
+                          : "text-[#536d64]"
+                    }`}
+                  >
+                    {isToday ? "H.nay" : dayCaddies > 0 ? `${dayCaddies} CD` : "0"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#dce9e1] p-3.5 sm:p-4 shadow-2xs">
-          <p className="text-[11px] sm:text-xs font-semibold text-[#536d64]">
-            Tổng hệ số fee
-          </p>
-          <p className="text-xl sm:text-3xl font-bold font-mono text-[#b45309] mt-1">
-            {formatFeeNumber(activeFilterStats.fee)}
-          </p>
-          <p className="text-[10px] sm:text-[11px] text-[#536d64] mt-0.5">
-            Tổng hàng ngày: {formatFeeNumber(overview.totals.dailyFee)}
-          </p>
+        {/* 4 KPI SUMMARY CARDS CHO NGÀY ĐANG XEM (KÈM ĐỐI CHIẾU TOÀN KỲ) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
+          <div className="rounded-xl border border-[#dce9e1] bg-[#f8fbf9] p-3">
+            <p className="text-[11px] font-semibold text-[#536d64]">
+              CD đi sân ({activeFilterStats.isDayScoped ? "Ngày chọn" : "Toàn kỳ"})
+            </p>
+            <p className="text-xl sm:text-2xl font-bold font-mono text-[#15342d] mt-0.5">
+              {activeFilterStats.caddieCount}
+            </p>
+            <p className="text-[10px] text-[#536d64] mt-0.5">
+              {activeFilterStats.scopeTitle}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#dce9e1] bg-[#f8fbf9] p-3">
+            <p className="text-[11px] font-semibold text-[#536d64]">
+              Lượt ký ({activeFilterStats.label})
+            </p>
+            <p className="text-xl sm:text-2xl font-bold font-mono text-[#15342d] mt-0.5">
+              {activeFilterStats.count}
+            </p>
+            <p className="text-[10px] text-[#536d64] mt-0.5">
+              Lũy kế kỳ: {overview.totals.entryCount} lượt
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#dce9e1] bg-[#f8fbf9] p-3">
+            <p className="text-[11px] font-semibold text-[#536d64]">
+              Tổng số hố
+            </p>
+            <p className="text-xl sm:text-2xl font-bold font-mono text-[#08634e] mt-0.5">
+              {activeFilterStats.holes}
+            </p>
+            <p className="text-[10px] text-[#536d64] mt-0.5">
+              Lũy kế kỳ: {overview.totals.totalHoles} hố
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-amber-200/80 bg-[#fffaf0] p-3">
+            <p className="text-[11px] font-semibold text-[#854d0e]">
+              Tổng hệ số Fee ({activeFilterStats.isDayScoped ? "Ngày" : "Kỳ"})
+            </p>
+            <p className="text-xl sm:text-2xl font-bold font-mono text-[#b45309] mt-0.5">
+              {formatFeeNumber(activeFilterStats.fee)}
+            </p>
+            <p className="text-[10px] text-[#854d0e]/80 mt-0.5">
+              Lũy kế kỳ: {formatFeeNumber(overview.totals.dailyFee)} fee
+            </p>
+          </div>
         </div>
       </section>
 
@@ -1660,21 +2052,46 @@ export function FeeTrackerClient({
               </div>
             </div>
 
-            {/* Cảnh báo tức thời trên form ký: Trùng BDC & >= 3 fee/ngày */}
-            {formDuplicateBdcMatches.length > 0 && (
+            {/* Cảnh báo tức thời trên form ký: Ký bù ngày khác, Trùng BDC & >= 3 fee/ngày */}
+            {feeDate !== todayIso && (
+              <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-950 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-sky-700 shrink-0" />
+                <span>
+                  Đang chọn ghi nhận cho{" "}
+                  <strong>Fee ngày {formatDateVi(feeDate)}</strong> (khác ngày hôm
+                  nay {formatDateVi(todayIso)}).
+                </span>
+              </div>
+            )}
+
+            {(formDuplicateBdcMatches.length > 0 ||
+              remoteBdcDuplicateCount > 0) && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold">
-                    Cảnh báo trùng số BDC ({bdcLast4.trim()}) trong ngày{" "}
+                    Cảnh báo trùng số BDC ({bdcLast4.trim()}) trong Fee ngày{" "}
                     {formatDateVi(feeDate)}
                   </p>
                   <p className="mt-0.5 text-rose-900">
-                    Đã tồn tại ở: {formDuplicateBdcMatches.slice(0, 3).join("; ")}
-                    {formDuplicateBdcMatches.length > 3
-                      ? ` và ${formDuplicateBdcMatches.length - 3} lượt khác`
-                      : ""}
-                    . Vui lòng kiểm tra kỹ để tránh nhập trùng!
+                    {formDuplicateBdcMatches.length > 0 ? (
+                      <>
+                        Đã tồn tại ở:{" "}
+                        {formDuplicateBdcMatches.slice(0, 3).join("; ")}
+                        {formDuplicateBdcMatches.length > 3
+                          ? ` và ${formDuplicateBdcMatches.length - 3} lượt khác`
+                          : ""}
+                        .
+                      </>
+                    ) : (
+                      <>
+                        Số BDC này đã được nhập ở{" "}
+                        <strong>{remoteBdcDuplicateCount}</strong> lượt ký khác
+                        trong ngày {formatDateVi(feeDate)}.
+                      </>
+                    )}{" "}
+                    Vui lòng kiểm tra kỹ để tránh nhập trùng (BDC ở 2 ngày khác
+                    nhau không bị tính trùng)!
                   </p>
                 </div>
               </div>
@@ -1710,16 +2127,20 @@ export function FeeTrackerClient({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#08634e] text-white text-sm font-bold hover:bg-[#0f4c3a] disabled:opacity-60 transition shadow-xs"
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-60 transition shadow-xs cursor-pointer ${
+                  feeDate !== todayIso
+                    ? "bg-sky-700 hover:bg-sky-800"
+                    : "bg-[#08634e] hover:bg-[#0f4c3a]"
+                }`}
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {submitting
                   ? "Đang ghi nhận..."
                   : canSignAny && resolvedTargetCaddies.length > 1
-                    ? `Ký Fee hàng loạt cho ${resolvedTargetCaddies.length} CD · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
+                    ? `Ký Fee hàng loạt (${resolvedTargetCaddies.length} CD) · ngày ${formatDateVi(feeDate)} · ${selectedHoleOption.label}`
                     : activeCategory === "daily"
-                      ? `Xác nhận ký fee · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
-                      : `Xác nhận ký fee [${FEE_CATEGORY_META[activeCategory].shortLabel}] · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`}
+                      ? `${feeDate !== todayIso ? "Ký bù" : "Xác nhận ký"} fee ngày ${formatDateVi(feeDate)} · ${selectedHoleOption.label} (${selectedHoleOption.shortFee})`
+                      : `${feeDate !== todayIso ? "Ký bù" : "Xác nhận ký"} [${FEE_CATEGORY_META[activeCategory].shortLabel}] ngày ${formatDateVi(feeDate)} · ${selectedHoleOption.label}`}
               </button>
             </div>
           </form>
@@ -1870,46 +2291,17 @@ export function FeeTrackerClient({
           {subView === "entries" && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setSelectedDateFilter("")}
-                  className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition ${
-                    !selectedDateFilter
-                      ? "bg-[#08634e] text-white border-[#08634e]"
-                      : "bg-white border-[#cfe5d8] text-[#31594c]"
-                  }`}
-                >
-                  Tất cả ngày
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDateFilter(todayIso)}
-                  className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition ${
-                    selectedDateFilter === todayIso
-                      ? "bg-[#08634e] text-white border-[#08634e]"
-                      : "bg-white border-[#cfe5d8] text-[#31594c]"
-                  }`}
-                >
-                  Hôm nay
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDateFilter(yesterdayIso)}
-                  className={`px-3 py-1.5 rounded-full font-semibold border cursor-pointer transition ${
-                    selectedDateFilter === yesterdayIso
-                      ? "bg-[#08634e] text-white border-[#08634e]"
-                      : "bg-white border-[#cfe5d8] text-[#31594c]"
-                  }`}
-                >
-                  Hôm qua
-                </button>
-                <input
-                  type="date"
-                  value={selectedDateFilter}
-                  onChange={(e) => setSelectedDateFilter(e.target.value)}
-                  aria-label="Lọc theo ngày đối soát"
-                  className="h-8 px-2.5 rounded-full border border-[#cfe5d8] bg-[#f8fbf9] text-xs font-mono text-[#15342d]"
-                />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f0f7f2] border border-[#cfe5d8] text-[#15342d] font-semibold">
+                  <Calendar className="w-3.5 h-3.5 text-[#08634e]" />
+                  {viewAllDays
+                    ? `Đang xem gộp toàn kỳ ${overview.periodLabel}`
+                    : `Đang xem Fee ngày ${formatDateVi(selectedDateFilter)}`}
+                </span>
+                {loadingDayEntries && (
+                  <span className="text-[11px] text-[#08634e] font-semibold">
+                    Đang tải ngày đã chọn...
+                  </span>
+                )}
                 {onlyAnomalies && (
                   <button
                     type="button"
@@ -1927,12 +2319,20 @@ export function FeeTrackerClient({
                   <strong className="font-mono">
                     {formatDateVi(dailyReconciliation.dateIso)}
                   </strong>
-                  : <strong>{dailyReconciliation.caddieCount}</strong> CD đã ký ·{" "}
+                  : <strong>{dailyReconciliation.caddieCount}</strong> CD ·{" "}
                   <strong>{dailyReconciliation.entryCount}</strong> lượt ·{" "}
                   <strong className="font-mono text-[#08634e]">
                     {formatFeeNumber(dailyReconciliation.totalFee)}
                   </strong>{" "}
                   fee
+                  {(dailyReconciliation.bookingFee > 0 ||
+                    dailyReconciliation.nightFee > 0) && (
+                    <span className="text-[#536d64]">
+                      {" "}
+                      (Booking: {formatFeeNumber(dailyReconciliation.bookingFee)} ·
+                      Đèn đêm: {formatFeeNumber(dailyReconciliation.nightFee)})
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1942,158 +2342,187 @@ export function FeeTrackerClient({
         {/* SUB-VIEW 1: ENTRIES LOG */}
         {subView === "entries" && (
           <>
-            {filteredEntries.length === 0 ? (
+            {loadingDayEntries ? (
               <div className="p-8 text-center text-xs sm:text-sm text-[#536d64]">
-                Chưa có lượt ký nào khớp điều kiện lọc trong kỳ{" "}
-                <strong>{overview.periodLabel}</strong>.
+                Đang tải danh sách lượt ký ngày{" "}
+                <strong>{formatDateVi(selectedDateFilter)}</strong>...
+              </div>
+            ) : filteredEntries.length === 0 ? (
+              <div className="p-8 text-center text-xs sm:text-sm text-[#536d64]">
+                {viewAllDays ? (
+                  <>
+                    Chưa có lượt ký nào khớp điều kiện lọc trong kỳ{" "}
+                    <strong>{overview.periodLabel}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Chưa có lượt ký nào trong{" "}
+                    <strong>Fee ngày {formatDateVi(selectedDateFilter)}</strong>.
+                    Bấm vào ngày khác trên thanh lịch 26 → 25 để xem ngày cũ.
+                  </>
+                )}
               </div>
             ) : (
               <>
                 {/* Mobile Cards */}
                 <div className="md:hidden divide-y divide-[#e8f0eb]">
-                  {filteredEntries.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className={`p-4 space-y-2 ${
-                        entry.isVoided ? "bg-stone-50/80 opacity-75" : ""
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <CdCodeBadge
-                            code={entry.employeeCdCode}
-                            fallbackLabel={entry.employeeCode}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <p className="font-bold text-sm text-[#15342d] truncate">
-                              {entry.employeeName}
-                            </p>
-                            <p className="text-[11px] text-[#536d64]">
-                              {entry.teamName || "Chưa gán tổ"} ·{" "}
-                              <span className="font-mono">
-                                {formatDateVi(entry.feeDate)}
-                              </span>
-                            </p>
+                  {filteredEntries.map((entry) => {
+                    const backdated = isBackdatedFeeSign(
+                      entry.feeDate,
+                      entry.createdAt
+                    );
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`p-4 space-y-2 ${
+                          entry.isVoided ? "bg-stone-50/80 opacity-75" : ""
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <CdCodeBadge
+                              code={entry.employeeCdCode}
+                              fallbackLabel={entry.employeeCode}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-bold text-sm text-[#15342d] truncate">
+                                {entry.employeeName}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#536d64] mt-0.5">
+                                <span>{entry.teamName || "Chưa gán tổ"}</span>
+                                <span>·</span>
+                                <span className="font-mono font-bold text-[#08634e] bg-[#edf8f2] px-1.5 py-0.5 rounded">
+                                  Fee ngày {formatDateVi(entry.feeDate)}
+                                </span>
+                                {backdated && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
+                                    Ký bù
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span
+                              className={`inline-block text-xs font-mono font-bold px-2 py-0.5 rounded-lg ${
+                                entry.isVoided
+                                  ? "bg-stone-200 text-stone-600 line-through"
+                                  : "bg-[#fef9c3] text-[#854d0e]"
+                              }`}
+                            >
+                              {entry.holes} hố ({formatFeeNumber(entry.feeValue)})
+                            </span>
                           </div>
                         </div>
 
-                        <div className="text-right shrink-0">
-                          <span
-                            className={`inline-block text-xs font-mono font-bold px-2 py-0.5 rounded-lg ${
-                              entry.isVoided
-                                ? "bg-stone-200 text-stone-600 line-through"
-                                : "bg-[#fef9c3] text-[#854d0e]"
-                            }`}
-                          >
-                            {entry.holes} hố ({formatFeeNumber(entry.feeValue)})
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {entry.feeCategory === "daily" ? (
-                            <span
-                              className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.daily}`}
-                            >
-                              Fee thường
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {entry.feeCategory === "daily" ? (
+                              <span
+                                className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.daily}`}
+                              >
+                                Fee thường
+                              </span>
+                            ) : (
+                              <>
+                                {isBookingFeeCategory(entry.feeCategory) && (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.booking}`}
+                                  >
+                                    Booking
+                                  </span>
+                                )}
+                                {isNightFeeCategory(entry.feeCategory) && (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.night}`}
+                                  >
+                                    Đèn đêm
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            <span className="text-[#536d64] inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              Ký lúc {formatDateTimeVi(entry.createdAt)} ·{" "}
+                              {entry.recordedByName}
                             </span>
-                          ) : (
-                            <>
-                              {isBookingFeeCategory(entry.feeCategory) && (
-                                <span
-                                  className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.booking}`}
-                                >
-                                  Booking
-                                </span>
-                              )}
-                              {isNightFeeCategory(entry.feeCategory) && (
-                                <span
-                                  className={`px-2 py-0.5 rounded-full border font-semibold ${CATEGORY_BADGE_CLASS.night}`}
-                                >
-                                  Đèn đêm
-                                </span>
-                              )}
-                            </>
+                          </div>
+
+                          {entry.canVoid && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVoidTarget(entry);
+                                setVoidReason("");
+                              }}
+                              className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:underline"
+                            >
+                              <Ban className="w-3.5 h-3.5" /> Hủy lượt
+                            </button>
                           )}
-                          <span className="text-[#536d64]">
-                            Ký bởi: {entry.recordedByName}
-                          </span>
                         </div>
 
-                        {entry.canVoid && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVoidTarget(entry);
-                              setVoidReason("");
-                            }}
-                            className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:underline"
-                          >
-                            <Ban className="w-3.5 h-3.5" /> Hủy lượt
-                          </button>
+                        {(entry.guestName ||
+                          entry.bdcLast4 ||
+                          entry.cartNumber) && (
+                          <div className="flex flex-wrap gap-1.5 text-[11px] text-[#31594c]">
+                            {entry.guestName && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1]">
+                                Khách: <strong>{entry.guestName}</strong>
+                              </span>
+                            )}
+                            {entry.bdcLast4 && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                                BDC: <strong>{entry.bdcLast4}</strong>
+                              </span>
+                            )}
+                            {entry.cartNumber && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1] font-mono">
+                                Xe: <strong>{entry.cartNumber}</strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {entry.note && (
+                          <p className="text-xs text-[#31594c] bg-[#f8fbf9] px-2.5 py-1.5 rounded-lg">
+                            Ghi chú: {entry.note}
+                          </p>
+                        )}
+                        {anomalyReport.byEntryId[entry.id] && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {anomalyReport.byEntryId[entry.id].reasons.includes(
+                              "duplicate_bdc"
+                            ) && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                                <AlertTriangle className="w-3 h-3" /> Trùng BDC{" "}
+                                {anomalyReport.byEntryId[entry.id].bdcLast4}
+                              </span>
+                            )}
+                            {anomalyReport.byEntryId[entry.id].reasons.includes(
+                              "high_daily_fee"
+                            ) && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                <AlertTriangle className="w-3 h-3" /> ≥
+                                {HIGH_DAILY_FEE_THRESHOLD} fee/ngày (
+                                {formatFeeNumber(
+                                  anomalyReport.byEntryId[entry.id].dailyTotalFee ?? 0
+                                )}{" "}
+                                fee ·{" "}
+                                {anomalyReport.byEntryId[entry.id].dailyTotalHoles}h)
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {entry.isVoided && (
+                          <p className="text-[11px] text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded-lg">
+                            Đã hủy: {entry.voidReason}
+                          </p>
                         )}
                       </div>
-
-                      {(entry.guestName ||
-                        entry.bdcLast4 ||
-                        entry.cartNumber) && (
-                        <div className="flex flex-wrap gap-1.5 text-[11px] text-[#31594c]">
-                          {entry.guestName && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1]">
-                              Khách: <strong>{entry.guestName}</strong>
-                            </span>
-                          )}
-                          {entry.bdcLast4 && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1] font-mono">
-                              BDC: <strong>{entry.bdcLast4}</strong>
-                            </span>
-                          )}
-                          {entry.cartNumber && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#f0f7f2] border border-[#dce9e1] font-mono">
-                              Xe: <strong>{entry.cartNumber}</strong>
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {entry.note && (
-                        <p className="text-xs text-[#31594c] bg-[#f8fbf9] px-2.5 py-1.5 rounded-lg">
-                          Ghi chú: {entry.note}
-                        </p>
-                      )}
-                      {anomalyReport.byEntryId[entry.id] && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {anomalyReport.byEntryId[entry.id].reasons.includes(
-                            "duplicate_bdc"
-                          ) && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
-                              <AlertTriangle className="w-3 h-3" /> Trùng BDC{" "}
-                              {anomalyReport.byEntryId[entry.id].bdcLast4}
-                            </span>
-                          )}
-                          {anomalyReport.byEntryId[entry.id].reasons.includes(
-                            "high_daily_fee"
-                          ) && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
-                              <AlertTriangle className="w-3 h-3" /> ≥
-                              {HIGH_DAILY_FEE_THRESHOLD} fee/ngày (
-                              {formatFeeNumber(
-                                anomalyReport.byEntryId[entry.id].dailyTotalFee ?? 0
-                              )}{" "}
-                              fee ·{" "}
-                              {anomalyReport.byEntryId[entry.id].dailyTotalHoles}h)
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {entry.isVoided && (
-                        <p className="text-[11px] text-rose-700 bg-rose-50 px-2.5 py-1.5 rounded-lg">
-                          Đã hủy: {entry.voidReason}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Desktop Table */}
@@ -2101,18 +2530,23 @@ export function FeeTrackerClient({
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
-                        <th className="px-4 py-3">Ngày</th>
+                        <th className="px-4 py-3">Ngày của Fee</th>
                         <th className="px-3 py-3">CD / Họ tên</th>
                         <th className="px-3 py-3">Tổ</th>
                         <th className="px-3 py-3">Bảng fee</th>
                         <th className="px-3 py-3 text-right">Số hố / Hệ số</th>
-                        <th className="px-3 py-3">Người ghi nhận</th>
+                        <th className="px-3 py-3">Thời gian &amp; Người ký</th>
                         <th className="px-3 py-3">Ghi chú / Trạng thái</th>
                         <th className="px-4 py-3 text-right">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#e8f0eb]">
-                      {filteredEntries.map((entry) => (
+                      {filteredEntries.map((entry) => {
+                        const backdated = isBackdatedFeeSign(
+                          entry.feeDate,
+                          entry.createdAt
+                        );
+                        return (
                         <tr
                           key={entry.id}
                           className={
@@ -2121,8 +2555,17 @@ export function FeeTrackerClient({
                               : "hover:bg-[#f6fbf8]"
                           }
                         >
-                          <td className="px-4 py-3 font-mono whitespace-nowrap">
-                            {formatDateVi(entry.feeDate)}
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-1">
+                              <span className="font-mono font-bold text-[#08634e] bg-[#edf8f2] px-2 py-0.5 rounded-md">
+                                {formatDateVi(entry.feeDate)}
+                              </span>
+                              {backdated && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
+                                  Ký bù
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-3">
                             <div className="flex items-center gap-2">
@@ -2267,7 +2710,8 @@ export function FeeTrackerClient({
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2278,75 +2722,250 @@ export function FeeTrackerClient({
 
         {/* SUB-VIEW 2: SUMMARY BY CADDIE */}
         {subView === "summary" && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
-                  <th className="px-4 py-3 w-12">STT</th>
-                  <th className="px-3 py-3">CD / Họ và tên</th>
-                  <th className="px-3 py-3">Tổ</th>
-                  <th className="px-3 py-3 text-right bg-[#fef9c3]/70 text-[#854d0e]">
-                    Hàng ngày (Tổng)
-                  </th>
-                  <th className="px-3 py-3 text-right">Booking (Riêng)</th>
-                  <th className="px-3 py-3 text-right">Đèn đêm (Riêng)</th>
-                  <th className="px-4 py-3 text-right">Số hố / Lượt</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#e8f0eb]">
-                {filteredSummary.map((row, idx) => (
-                  <tr key={row.employeeId} className="hover:bg-[#f6fbf8]">
-                    <td className="px-4 py-2.5 font-mono text-[#536d64]">
-                      {idx + 1}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <CdCodeBadge
-                          code={row.cdCode}
-                          fallbackLabel={row.employeeCode}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-semibold text-[#15342d] truncate">
-                            {row.fullName}
-                          </p>
-                          <p className="text-[10px] text-[#536d64]">
-                            {row.employeeCode} · {row.positionName}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 font-mono text-[#536d64]">
-                      {row.teamCode || "—"}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-bold bg-[#fef9c3]/40 text-[#854d0e]">
-                      {formatFeeNumber(row.dailyTotal)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {row.bookingTotal > 0 ? (
-                        <span className="font-semibold text-indigo-700">
-                          {formatFeeNumber(row.bookingTotal)}
-                        </span>
-                      ) : (
-                        <span className="text-stone-300">0</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono">
-                      {row.nightTotal > 0 ? (
-                        <span className="font-semibold text-amber-800">
-                          {formatFeeNumber(row.nightTotal)}
-                        </span>
-                      ) : (
-                        <span className="text-stone-300">0</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-[#536d64]">
-                      {row.totalHoles} hố ({row.entryCount})
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div>
+            <div className="px-4 py-2.5 bg-[#f8fbf9] border-b border-[#e8f0eb] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-[#536d64]">
+                Hiển thị tổng hợp kỳ <strong>{overview.periodLabel}</strong> (
+                {logCategoryFilter === "booking"
+                  ? "Bảng Booking"
+                  : logCategoryFilter === "night"
+                    ? "Bảng Đèn đêm"
+                    : "Bảng Fee hàng ngày"}
+                )
+              </span>
+              <div className="inline-flex p-0.5 rounded-lg bg-[#edf4ef] border border-[#dce9e1]">
+                <button
+                  type="button"
+                  onClick={() => setSummaryDisplayMode("compact")}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                    summaryDisplayMode === "compact"
+                      ? "bg-white text-[#08634e] shadow-2xs"
+                      : "text-[#536d64] hover:text-[#15342d]"
+                  }`}
+                >
+                  Tổng hợp gọn
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSummaryDisplayMode("daily_matrix")}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                    summaryDisplayMode === "daily_matrix"
+                      ? "bg-white text-[#08634e] shadow-2xs"
+                      : "text-[#536d64] hover:text-[#15342d]"
+                  }`}
+                >
+                  Bảng cột ngày 26 → 25 (giống Excel)
+                </button>
+              </div>
+            </div>
+
+            {summaryDisplayMode === "compact" ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
+                      <th className="px-4 py-3 w-12">STT</th>
+                      <th className="px-3 py-3">CD / Họ và tên</th>
+                      <th className="px-3 py-3">Tổ</th>
+                      <th className="px-3 py-3 text-right bg-[#fef9c3]/70 text-[#854d0e]">
+                        Hàng ngày (Tổng)
+                      </th>
+                      <th className="px-3 py-3 text-right">Booking (Riêng)</th>
+                      <th className="px-3 py-3 text-right">Đèn đêm (Riêng)</th>
+                      <th className="px-4 py-3 text-right">Số hố / Lượt</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e8f0eb]">
+                    {filteredSummary.map((row, idx) => (
+                      <tr key={row.employeeId} className="hover:bg-[#f6fbf8]">
+                        <td className="px-4 py-2.5 font-mono text-[#536d64]">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <CdCodeBadge
+                              code={row.cdCode}
+                              fallbackLabel={row.employeeCode}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#15342d] truncate">
+                                {row.fullName}
+                              </p>
+                              <p className="text-[10px] text-[#536d64]">
+                                {row.positionName}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[#536d64]">
+                          {row.teamCode || "—"}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-bold bg-[#fef9c3]/40 text-[#854d0e]">
+                          {formatFeeNumber(row.dailyTotal)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono">
+                          {row.bookingTotal > 0 ? (
+                            <span className="font-semibold text-indigo-700">
+                              {formatFeeNumber(row.bookingTotal)}
+                            </span>
+                          ) : (
+                            <span className="text-stone-300">0</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono">
+                          {row.nightTotal > 0 ? (
+                            <span className="font-semibold text-amber-800">
+                              {formatFeeNumber(row.nightTotal)}
+                            </span>
+                          ) : (
+                            <span className="text-stone-300">0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono text-[#536d64]">
+                          {row.totalHoles} hố ({row.entryCount})
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-[11px] border-collapse">
+                  <thead>
+                    <tr className="bg-[#f0f7f2] text-left font-semibold text-[#31594c] border-b border-[#dce9e1]">
+                      <th className="sticky left-0 z-10 bg-[#f0f7f2] px-3 py-2.5 min-w-[170px] border-r border-[#dce9e1]">
+                        CD / Họ tên
+                      </th>
+                      {overview.dates.map((d) => (
+                        <th
+                          key={d.iso}
+                          className={`px-1.5 py-2 text-center font-mono min-w-[36px] border-r border-[#e8f0eb] ${
+                            d.iso === todayIso
+                              ? "bg-[#dcf3e6] text-[#08634e]"
+                              : ""
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubView("entries");
+                              void handleSelectDate(d.iso);
+                            }}
+                            title={`Xem chi tiết ngày ${formatDateVi(d.iso)}`}
+                            className="hover:underline cursor-pointer"
+                          >
+                            {d.day}
+                          </button>
+                        </th>
+                      ))}
+                      <th className="px-2.5 py-2 text-right font-mono bg-[#fef9c3] text-[#854d0e] min-w-[56px]">
+                        TỔNG
+                      </th>
+                      <th className="px-2 py-2 text-right font-mono min-w-[48px]">
+                        CA LV
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e8f0eb]">
+                    {filteredSummary.map((row) => {
+                      const mapByDate =
+                        logCategoryFilter === "booking"
+                          ? row.bookingByDate
+                          : logCategoryFilter === "night"
+                            ? row.nightByDate
+                            : row.dailyByDate;
+                      const rowTotal =
+                        logCategoryFilter === "booking"
+                          ? row.bookingTotal
+                          : logCategoryFilter === "night"
+                            ? row.nightTotal
+                            : row.dailyTotal;
+                      const caLv = overview.dates.reduce(
+                        (acc, d) => acc + ((mapByDate[d.iso] ?? 0) > 0 ? 1 : 0),
+                        0
+                      );
+                      return (
+                        <tr key={row.employeeId} className="hover:bg-[#f6fbf8]">
+                          <td className="sticky left-0 z-10 bg-white px-3 py-2 border-r border-[#dce9e1] whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <CdCodeBadge
+                                code={row.cdCode}
+                                fallbackLabel={row.employeeCode}
+                                size="sm"
+                              />
+                              <span className="font-semibold text-[#15342d] truncate max-w-[125px]">
+                                {row.fullName}
+                              </span>
+                            </div>
+                          </td>
+                          {overview.dates.map((d) => {
+                            const val = mapByDate[d.iso] ?? 0;
+                            return (
+                              <td
+                                key={d.iso}
+                                className={`px-1 py-2 text-center font-mono border-r border-[#f1f6f3] ${
+                                  val >= HIGH_DAILY_FEE_THRESHOLD
+                                    ? "bg-amber-100/80 text-amber-950 font-bold"
+                                    : val > 0
+                                      ? "text-[#15342d] font-semibold"
+                                      : "text-stone-300"
+                                }`}
+                              >
+                                {val > 0 ? formatFeeNumber(val) : ""}
+                              </td>
+                            );
+                          })}
+                          <td className="px-2.5 py-2 text-right font-mono font-bold bg-[#fef9c3]/50 text-[#854d0e]">
+                            {formatFeeNumber(rowTotal)}
+                          </td>
+                          <td className="px-2 py-2 text-right font-mono text-[#536d64]">
+                            {caLv}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-[#edf8f2] font-bold text-[#15342d] border-t-2 border-[#bfe3d1]">
+                      <td className="sticky left-0 z-10 bg-[#edf8f2] px-3 py-2.5 border-r border-[#cfe5d8]">
+                        TỔNG THEO NGÀY
+                      </td>
+                      {overview.dates.map((d) => {
+                        const daySum = overview.byDate?.[d.iso];
+                        const val =
+                          logCategoryFilter === "booking"
+                            ? daySum?.bookingFee ?? 0
+                            : logCategoryFilter === "night"
+                              ? daySum?.nightFee ?? 0
+                              : daySum?.dailyFee ?? 0;
+                        return (
+                          <td
+                            key={d.iso}
+                            className="px-1 py-2 text-center font-mono text-[#08634e] border-r border-[#d7ebe0]"
+                          >
+                            {val > 0 ? formatFeeNumber(val) : ""}
+                          </td>
+                        );
+                      })}
+                      <td className="px-2.5 py-2 text-right font-mono bg-[#fef9c3] text-[#854d0e]">
+                        {formatFeeNumber(
+                          logCategoryFilter === "booking"
+                            ? overview.totals.bookingFee
+                            : logCategoryFilter === "night"
+                              ? overview.totals.nightFee
+                              : overview.totals.dailyFee
+                        )}
+                      </td>
+                      <td className="px-2 py-2 text-right font-mono text-[#536d64]">
+                        —
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
           </div>
         )}
 

@@ -20,7 +20,11 @@ import type {
 import type { SupabaseClientFactory } from "@/lib/data/supabase-repository";
 import { loadSnapshotFromSupabase } from "@/lib/data/supabase-snapshot";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
-import { getFeePeriodByKey } from "@/lib/fees/period";
+import {
+  getFeePeriodByKey,
+  getTodayIsoVietnam,
+  resolveDefaultFeeSelectedDate,
+} from "@/lib/fees/period";
 import { getFeePeriodOverviewForUser } from "@/lib/fees/repository";
 import type {
   CoursesAndEnrollmentsResult,
@@ -149,6 +153,10 @@ function computeMyProfileFromCurrentDb(
     personalFeeOverview: getFeePeriodOverviewForUser(session, {
       periodCode: feePeriodCode,
       employeeId: targetId,
+      selectedDate: resolveDefaultFeeSelectedDate(
+        getFeePeriodByKey(feePeriodCode),
+        getTodayIsoVietnam()
+      ),
     }),
     myAssessments: edpEnabled ? listMyAssessmentsForUser(session) : [],
     myIdpHub: edpEnabled

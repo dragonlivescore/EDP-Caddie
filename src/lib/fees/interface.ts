@@ -36,6 +36,26 @@ export interface FeePeriodQueryFilters {
   category?: FeeCategory;
   employeeId?: string;
   includeVoided?: boolean;
+  /**
+   * Nếu truyền YYYY-MM-DD: chỉ trả về `entries` của đúng ngày đó (tối ưu payload & DB),
+   * trong khi `totals`, `byDate`, `byCaddie` vẫn tổng hợp đủ toàn kỳ.
+   * Nếu bỏ trống hoặc "all": trả toàn bộ `entries` trong kỳ.
+   */
+  selectedDate?: string | null;
+}
+
+export interface FeeDayEntriesQueryFilters {
+  periodCode?: string;
+  feeDate: string; // YYYY-MM-DD
+  teamId?: string;
+  employeeId?: string;
+  includeVoided?: boolean;
+}
+
+export interface FeeDayEntriesResult {
+  periodCode: string;
+  selectedDate: string;
+  entries: FeeEntryView[];
 }
 
 export interface FeeGuestReportQueryFilters {
@@ -107,9 +127,15 @@ export interface FeeRepository {
     filters?: FeePeriodQueryFilters
   ): Promise<FeePeriodOverview>;
 
+  getFeeDayEntriesForUser(
+    actor: SessionUser,
+    filters: FeeDayEntriesQueryFilters
+  ): Promise<FeeDayEntriesResult>;
+
   getFeePageBootstrapForUser(
     actor: SessionUser,
-    periodCode?: string
+    periodCode?: string,
+    selectedDate?: string | null
   ): Promise<FeePageBootstrapData>;
 
   getDailyGuestReportForUser(

@@ -242,6 +242,50 @@ export function getTodayIsoVietnam(now: Date = new Date()): string {
 }
 
 /**
+ * Xác định ngày hiển thị mặc định cho danh sách lượt ký trong 1 kỳ fee:
+ * - Kỳ hiện tại (hôm nay nằm trong startDate..endDate): luôn mặc định là Hôm nay
+ *   (qua 00:00 ngày mới tự động ẩn danh sách ngày cũ).
+ * - Kỳ cũ đã kết thúc: mặc định ngày cuối kỳ (ngày 25).
+ * - Kỳ tương lai: mặc định ngày đầu kỳ (ngày 26).
+ */
+export function resolveDefaultFeeSelectedDate(
+  period: { startDate: string; endDate: string },
+  todayIso: string = getTodayIsoVietnam()
+): string {
+  if (todayIso >= period.startDate && todayIso <= period.endDate) {
+    return todayIso;
+  }
+  if (todayIso > period.endDate) {
+    return period.endDate;
+  }
+  return period.startDate;
+}
+
+/**
+ * Trả về ngày (YYYY-MM-DD) theo múi giờ Việt Nam (UTC+7) của thời điểm bấm ký `createdAt`.
+ */
+export function getCreatedDateIsoVietnam(
+  createdAtIso: string | null | undefined
+): string | null {
+  if (!createdAtIso) return null;
+  const dt = new Date(createdAtIso);
+  if (Number.isNaN(dt.getTime())) return null;
+  return getTodayIsoLocal(dt);
+}
+
+/**
+ * Nhận diện lượt ký bù: ngày phục vụ `feeDate` nhỏ hơn ngày thực tế bấm ký (giờ VN).
+ */
+export function isBackdatedFeeSign(
+  feeDate: string,
+  createdAtIso: string | null | undefined
+): boolean {
+  const createdDate = getCreatedDateIsoVietnam(createdAtIso);
+  if (!createdDate || !feeDate) return false;
+  return feeDate < createdDate;
+}
+
+/**
  * Kiểm tra cửa sổ ngày tự ký fee cho Caddie:
  * Cho phép ký từ (hôm nay - lookbackDays) đến hết hôm nay (mặc định 7 ngày).
  */

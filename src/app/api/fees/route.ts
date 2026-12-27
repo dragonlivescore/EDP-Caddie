@@ -4,6 +4,7 @@ import { requireActiveApiSession } from "@/lib/auth/session";
 import { loadSandboxDb } from "@/lib/data/repository";
 import { getFeeRepository } from "@/lib/fees/provider";
 import { VALID_FEE_HOLES } from "@/lib/fees/period";
+import { canSignSelfFee, hasPermission } from "@/lib/rbac/permissions";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { formatDateVi, isValidIsoCalendarDate } from "@/lib/utils";
 import type { FeeCategory } from "@/types/domain";
@@ -46,9 +47,91 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
+    const repo = getFeeRepository();
+
+    // 1. Kiểm tra nhanh trùng mã BDC trong đúng 1 ngày feeDate (không lộ PII người khác)
+    const checkBdc = (searchParams.get("checkBdc") || "").trim();
+    if (checkBdc) {
+      if (
+        !hasPermission(session, "fee_records:read") &&
+        !canSignSelfFee(session)
+      ) {
+        return NextResponse.json(
+          { error: "Bạn không có quyền kiểm tra mã BDC." },
+          { status: 403 }
+        );
+      }
+      const feeDate = (searchParams.get("feeDate") || "").trim();
+      if (!isValidIsoCalendarDate(feeDate)) {
+        return NextResponse.json(
+          { error: "Ngày phục vụ không hợp lệ (YYYY-MM-DD)." },
+          { status: 400 }
+        );
+      }
+      if (!/^\d{1,4}$/.test(checkBdc)) {
+        return NextResponse.json(
+          { error: "4 số cuối BDC chỉ gồm 1–4 chữ số." },
+          { status: 400 }
+        );
+      }
+      let duplicateCount = 0;
+      if (repo.mode === "supabase") {
+        const adminClient = createSupabaseAdminClient();
+        if (adminClient) {
+          try {
+            const { count } = await adminClient
+              .from("fee_entries")
+              .select("id", { count: "exact", head: true })
+              .eq("fee_date", feeDate)
+              .eq("bdc_last4", checkBdc)
+              .eq("is_voided", false);
+            duplicateCount = count ?? 0;
+          } catch {
+            duplicateCount = 0;
+          }
+        }
+      } else {
+        const db = loadSandboxDb();
+        duplicateCount = db.feeEntries.filter(
+          (e) =>
+            !e.isVoided &&
+            e.feeDate === feeDate &&
+            (e.bdcLast4 ?? "").trim() === checkBdc
+        ).length;
+      }
+      return NextResponse.json(
+        { data: { feeDate, bdcLast4: checkBdc, duplicateCount } },
+        { status: 200 }
+      );
+    }
+
     const periodCode = searchParams.get("periodCode") || undefined;
     const teamId = searchParams.get("teamId") || undefined;
     const employeeId = searchParams.get("employeeId") || undefined;
+    const includeVoided = searchParams.get("includeVoided") !== "false";
+
+    // 2. Tải siêu nhẹ chỉ danh sách lượt ký của đúng 1 ngày (khi đổi ngày trên thanh lịch 26->25)
+    const dayOnly = searchParams.get("dayOnly") === "1";
+    const feeDateParam =
+      searchParams.get("feeDate") || searchParams.get("selectedDate") || "";
+    if (dayOnly) {
+      if (!isValidIsoCalendarDate(feeDateParam.trim())) {
+        return NextResponse.json(
+          { error: "Ngày xem fee không hợp lệ (YYYY-MM-DD)." },
+          { status: 400 }
+        );
+      }
+      const dayResult = await repo.getFeeDayEntriesForUser(session, {
+        periodCode,
+        feeDate: feeDateParam.trim(),
+        teamId,
+        employeeId,
+        includeVoided,
+      });
+      return NextResponse.json({ data: dayResult }, { status: 200 });
+    }
+
+    // 3. Tải tổng hợp kỳ + chi tiết theo ngày (hoặc xem gộp cả kỳ khi selectedDate=all)
     const categoryRaw = searchParams.get("category");
     const category =
       categoryRaw === "daily" ||
@@ -57,18 +140,22 @@ export async function GET(request: Request) {
       categoryRaw === "booking_night"
         ? (categoryRaw as FeeCategory)
         : undefined;
-    const includeVoided = searchParams.get("includeVoided") !== "false";
+    const selectedDateRaw = searchParams.get("selectedDate");
+    const selectedDate =
+      selectedDateRaw === "all" || !selectedDateRaw
+        ? null
+        : isValidIsoCalendarDate(selectedDateRaw.trim())
+          ? selectedDateRaw.trim()
+          : null;
 
-    const overview = await getFeeRepository().getFeePeriodOverviewForUser(
-      session,
-      {
-        periodCode,
-        teamId,
-        employeeId,
-        category,
-        includeVoided,
-      }
-    );
+    const overview = await repo.getFeePeriodOverviewForUser(session, {
+      periodCode,
+      teamId,
+      employeeId,
+      category,
+      includeVoided,
+      selectedDate,
+    });
     return NextResponse.json({ data: overview }, { status: 200 });
   } catch (err) {
     const msg =

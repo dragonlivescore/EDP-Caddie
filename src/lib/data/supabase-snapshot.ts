@@ -97,6 +97,11 @@ export interface CoreSnapshotScope {
     periodCode?: string;
     employeeId?: string;
     excludeVoided?: boolean;
+    /**
+     * Khi đặt YYYY-MM-DD: chỉ tải đầy đủ cột (`*`) của đúng 1 ngày `detailFeeDate`,
+     * các ngày còn lại trong kỳ chỉ tải 7 cột số học nhẹ (is_voided = false) để tính tổng kỳ/ngày.
+     */
+    detailFeeDate?: string;
   };
 }
 
@@ -300,6 +305,63 @@ export async function loadSnapshotFromSupabase(
       value: false,
     });
   }
+  const detailFeeDate = scope.feeFilter?.detailFeeDate || null;
+  const feeDetailEntryFilters: SelectRowFilter[] = [];
+  const feeSummaryEntryFilters: SelectRowFilter[] = [];
+  if (detailFeeDate) {
+    feeDetailEntryFilters.push({
+      op: "eq",
+      column: "fee_date",
+      value: detailFeeDate,
+    });
+    if (scope.feeFilter?.employeeId) {
+      feeDetailEntryFilters.push({
+        op: "eq",
+        column: "employee_id",
+        value: scope.feeFilter.employeeId,
+      });
+    }
+    if (scope.feeFilter?.excludeVoided) {
+      feeDetailEntryFilters.push({
+        op: "eq",
+        column: "is_voided",
+        value: false,
+      });
+    }
+
+    if (scope.feeFilter?.startDate) {
+      feeSummaryEntryFilters.push({
+        op: "gte",
+        column: "fee_date",
+        value: scope.feeFilter.startDate,
+      });
+    }
+    if (scope.feeFilter?.endDate) {
+      feeSummaryEntryFilters.push({
+        op: "lte",
+        column: "fee_date",
+        value: scope.feeFilter.endDate,
+      });
+    }
+    if (scope.feeFilter?.employeeId) {
+      feeSummaryEntryFilters.push({
+        op: "eq",
+        column: "employee_id",
+        value: scope.feeFilter.employeeId,
+      });
+    }
+    feeSummaryEntryFilters.push({
+      op: "eq",
+      column: "is_voided",
+      value: false,
+    });
+    feeSummaryEntryFilters.push({
+      op: "neq",
+      column: "fee_date",
+      value: detailFeeDate,
+    });
+  }
+
   const feePeriodFilters: SelectRowFilter[] = [];
   if (scope.feeFilter?.periodCode) {
     feePeriodFilters.push({
@@ -512,6 +574,7 @@ export async function loadSnapshotFromSupabase(
     notificationRows,
     profileChangeRequestRows,
     feeEntryRows,
+    feeSummaryEntryRows,
     feePeriodRows,
   ] = await Promise.all([
     scope.org && !scope.skipDepartments
@@ -729,9 +792,24 @@ export async function loadSnapshotFromSupabase(
         })
       : Promise.resolve([]),
     scope.fees
+      ? detailFeeDate
+        ? selectAllRows(client, "fee_entries", {
+            filters: feeDetailEntryFilters,
+            orderBy: { column: "created_at", ascending: false },
+            secondaryOrderBy: { column: "id", ascending: true },
+          })
+        : selectAllRows(client, "fee_entries", {
+            filters: feeEntryFilters,
+            orderBy: { column: "created_at", ascending: false },
+            secondaryOrderBy: { column: "id", ascending: true },
+          })
+      : Promise.resolve([]),
+    scope.fees && detailFeeDate
       ? selectAllRows(client, "fee_entries", {
-          filters: feeEntryFilters,
-          orderBy: { column: "created_at", ascending: false },
+          select:
+            "id, employee_id, fee_date, fee_category, holes, fee_value, is_voided",
+          filters: feeSummaryEntryFilters,
+          orderBy: { column: "fee_date", ascending: false },
           secondaryOrderBy: { column: "id", ascending: true },
         })
       : Promise.resolve([]),
@@ -919,7 +997,7 @@ export async function loadSnapshotFromSupabase(
   }
 
   if (scope.fees) {
-    db.feeEntries = feeEntryRows.map(rowToFeeEntry);
+    db.feeEntries = [...feeEntryRows, ...feeSummaryEntryRows].map(rowToFeeEntry);
     db.feePeriods = feePeriodRows.map(rowToFeePeriod);
   }
 

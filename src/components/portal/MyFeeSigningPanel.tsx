@@ -5,12 +5,14 @@ import Link from "next/link";
 import {
   AlertTriangle,
   Ban,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   CloudOff,
+  Layers,
   Lock,
   ReceiptText,
   RefreshCw,
@@ -26,9 +28,11 @@ import {
   addDaysIso,
   formatFeeNumber,
   getRemainingSelfVoidMinutes,
+  isBackdatedFeeSign,
   isBookingFeeCategory,
   isNightFeeCategory,
   isWithinSelfVoidWindow,
+  resolveDefaultFeeSelectedDate,
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
 import {
@@ -92,6 +96,16 @@ export function MyFeeSigningPanel({
   const [overview, setOverview] = useState<FeePeriodOverview>(initialOverview);
   const [periodCode, setPeriodCode] = useState<string>(initialOverview.periodCode);
   const [loadingPeriod, setLoadingPeriod] = useState<boolean>(false);
+  const [selectedDate, setSelectedDate] = useState<string>(
+    initialOverview.selectedDate ??
+      resolveDefaultFeeSelectedDate(initialOverview, todayIso)
+  );
+  const [viewAllDays, setViewAllDays] = useState<boolean>(
+    initialOverview.selectedDate === null
+  );
+  const [loadingDayEntries, setLoadingDayEntries] = useState<boolean>(false);
+  const [remoteBdcDuplicateCount, setRemoteBdcDuplicateCount] =
+    useState<number>(0);
 
   const [isBookingChecked, setIsBookingChecked] = useState<boolean>(false);
   const [isNightChecked, setIsNightChecked] = useState<boolean>(false);
@@ -130,7 +144,12 @@ export function MyFeeSigningPanel({
   const [nowMs, setNowMs] = useState<number | null>(null);
 
   const refreshSeqRef = useRef(0);
+  const dayFetchSeqRef = useRef(0);
   const periodCodeRef = useRef(initialOverview.periodCode);
+  const selectedDateRef = useRef(selectedDate);
+  selectedDateRef.current = selectedDate;
+  const viewAllDaysRef = useRef(viewAllDays);
+  viewAllDaysRef.current = viewAllDays;
   const submitLockRef = useRef(false);
   const pendingRequestIdRef = useRef<string | null>(null);
   periodCodeRef.current = periodCode;
@@ -186,13 +205,18 @@ export function MyFeeSigningPanel({
     () => offlineQueue.filter((item) => item.payload.feeDate === feeDate),
     [feeDate, offlineQueue]
   );
-  const sameDayTotalCount = sameDayEntries.length + sameDayOffline.length;
+  // Dùng trực tiếp dailyByDate toàn kỳ để luôn chính xác kể cả khi chọn ký bù ngày khác ngày đang xem
+  const sameDayServerFee = mySummary?.dailyByDate[feeDate] ?? 0;
+  const sameDayServerHoles = Math.round(sameDayServerFee * 18);
+  const sameDayServerEntryCount =
+    overview.byDate?.[feeDate]?.entryCount ?? sameDayEntries.length;
+  const sameDayTotalCount = sameDayServerEntryCount + sameDayOffline.length;
   const sameDayTotalHoles =
-    sameDayEntries.reduce((acc, e) => acc + e.holes, 0) +
+    sameDayServerHoles +
     sameDayOffline.reduce((acc, item) => acc + item.payload.holes, 0);
   const sameDayTotalFee =
     Math.round(
-      (sameDayEntries.reduce((acc, e) => acc + e.feeValue, 0) +
+      (sameDayServerFee +
         sameDayOffline.reduce((acc, item) => acc + item.payload.holes / 18, 0)) *
         100
     ) / 100;
@@ -211,6 +235,39 @@ export function MyFeeSigningPanel({
   const isHighDailyFeeWarning = projectedDailyFee >= HIGH_DAILY_FEE_THRESHOLD;
 
   const bdcTrimmed = bdcLast4.trim();
+
+  // Kiểm tra trùng mã BDC xuyên toàn sân trong đúng ngày feeDate (không bao giờ báo trùng khác ngày)
+  useEffect(() => {
+    if (!bdcTrimmed || !/^\d{1,4}$/.test(bdcTrimmed) || !feeDate || !isOnline) {
+      setRemoteBdcDuplicateCount(0);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          checkBdc: bdcTrimmed,
+          feeDate,
+        });
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          data?: { duplicateCount?: number };
+        };
+        setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+      } catch {
+        // Ignore aborted or offline
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bdcTrimmed, feeDate, isOnline]);
+
   const duplicateBdcMatchesCount = useMemo(() => {
     if (!bdcTrimmed) return 0;
     const inServer = sameDayEntries.filter(
@@ -219,28 +276,75 @@ export function MyFeeSigningPanel({
     const inOffline = sameDayOffline.filter(
       (item) => (item.payload.bdcLast4 ?? "").trim() === bdcTrimmed
     ).length;
-    return inServer + inOffline;
-  }, [bdcTrimmed, sameDayEntries, sameDayOffline]);
+    return Math.max(inServer + inOffline, remoteBdcDuplicateCount + inOffline);
+  }, [bdcTrimmed, remoteBdcDuplicateCount, sameDayEntries, sameDayOffline]);
+
+  const selectedDaySummary = useMemo(() => {
+    if (viewAllDays || !selectedDate) return null;
+    const dayBucket = overview.byDate?.[selectedDate];
+    return {
+      feeDate: selectedDate,
+      dailyFee: mySummary?.dailyByDate[selectedDate] ?? dayBucket?.dailyFee ?? 0,
+      bookingFee:
+        mySummary?.bookingByDate[selectedDate] ?? dayBucket?.bookingFee ?? 0,
+      nightFee: mySummary?.nightByDate[selectedDate] ?? dayBucket?.nightFee ?? 0,
+      totalHoles: dayBucket?.totalHoles ?? 0,
+      entryCount: dayBucket?.entryCount ?? 0,
+    };
+  }, [mySummary, overview.byDate, selectedDate, viewAllDays]);
 
   const refreshOverview = useCallback(
-    async (targetPeriod: string = periodCodeRef.current) => {
+    async (
+      targetPeriod: string = periodCodeRef.current,
+      targetSelectedDate?: string | "all"
+    ) => {
       const seq = ++refreshSeqRef.current;
+      dayFetchSeqRef.current += 1;
       const isSwitchingPeriod = targetPeriod !== periodCodeRef.current;
       if (isSwitchingPeriod) {
         setShowAllEntries(false);
         setShowVoidedEntries(false);
       }
+      let effectiveSelected = targetSelectedDate;
+      if (effectiveSelected === undefined) {
+        if (isSwitchingPeriod) {
+          const [y, m] = targetPeriod.split("-").map(Number);
+          const startYear = m === 1 ? y - 1 : y;
+          const startMonth = m === 1 ? 12 : m - 1;
+          const nextStart = `${startYear}-${String(startMonth).padStart(2, "0")}-26`;
+          const nextEnd = `${y}-${String(m).padStart(2, "0")}-25`;
+          effectiveSelected = resolveDefaultFeeSelectedDate(
+            { startDate: nextStart, endDate: nextEnd },
+            todayIso
+          );
+        } else {
+          effectiveSelected = viewAllDaysRef.current
+            ? "all"
+            : selectedDateRef.current;
+        }
+      }
       setLoadingPeriod(true);
       try {
-        const res = await fetch(
-          `/api/fees?periodCode=${encodeURIComponent(targetPeriod)}&employeeId=${encodeURIComponent(employeeId)}`,
-          { cache: "no-store" }
-        );
+        const params = new URLSearchParams({
+          periodCode: targetPeriod,
+          employeeId,
+          selectedDate: effectiveSelected,
+        });
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+        });
         const json = await res.json();
         if (seq !== refreshSeqRef.current) return;
         if (res.ok && json.data) {
-          setOverview(json.data as FeePeriodOverview);
+          const next = json.data as FeePeriodOverview;
+          setOverview(next);
           setPeriodCode(targetPeriod);
+          if (effectiveSelected === "all") {
+            setViewAllDays(true);
+          } else if (next.selectedDate) {
+            setSelectedDate(next.selectedDate);
+            setViewAllDays(false);
+          }
           setNowMs(Date.now());
         } else if (!res.ok) {
           setFeedback({
@@ -260,8 +364,74 @@ export function MyFeeSigningPanel({
         }
       }
     },
-    [employeeId]
+    [employeeId, todayIso]
   );
+
+  const handleSelectDate = useCallback(
+    async (dateIso: string) => {
+      if (!dateIso) return;
+      setSelectedDate(dateIso);
+      setViewAllDays(false);
+      setShowAllEntries(false);
+      if (dateIso < overview.startDate || dateIso > overview.endDate) {
+        const parts = dateIso.split("-").map(Number);
+        const day = parts[2] ?? 1;
+        const month = parts[1] ?? 1;
+        const year = parts[0] ?? 2026;
+        const targetYear = day >= 26 && month === 12 ? year + 1 : year;
+        const targetMonth = day >= 26 ? (month === 12 ? 1 : month + 1) : month;
+        const targetPeriod = `${targetYear}-${String(targetMonth).padStart(2, "0")}`;
+        await refreshOverview(targetPeriod, dateIso);
+        return;
+      }
+      const seq = ++dayFetchSeqRef.current;
+      setLoadingDayEntries(true);
+      try {
+        const params = new URLSearchParams({
+          dayOnly: "1",
+          periodCode: periodCodeRef.current,
+          employeeId,
+          feeDate: dateIso,
+        });
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (seq !== dayFetchSeqRef.current) return;
+        if (res.ok && json.data) {
+          const data = json.data as {
+            periodCode: string;
+            selectedDate: string;
+            entries: FeeEntryView[];
+          };
+          if (data.periodCode !== periodCodeRef.current) return;
+          setOverview((prev) => ({
+            ...prev,
+            selectedDate: data.selectedDate,
+            entries: data.entries,
+          }));
+          setNowMs(Date.now());
+        }
+      } catch {
+        // Ignore transient network errors
+      } finally {
+        if (seq === dayFetchSeqRef.current) {
+          setLoadingDayEntries(false);
+        }
+      }
+    },
+    [employeeId, overview.endDate, overview.startDate, refreshOverview]
+  );
+
+  const handleToggleViewAllDays = async () => {
+    if (viewAllDays) {
+      const target =
+        selectedDate || resolveDefaultFeeSelectedDate(overview, todayIso);
+      await handleSelectDate(target);
+    } else {
+      await refreshOverview(periodCodeRef.current, "all");
+    }
+  };
 
   const handleSync = useCallback(async () => {
     setSyncing(true);
@@ -597,35 +767,179 @@ export function MyFeeSigningPanel({
         </div>
       )}
 
-      {/* 3 Personal Summary Cards */}
-      <div className="grid grid-cols-3 gap-2.5">
-        <div className="rounded-xl bg-[#fef9c3] border border-amber-300/70 p-3">
-          <p className="text-[11px] text-[#854d0e] font-bold">
-            Tổng Fee hàng ngày
-          </p>
-          <p className="text-lg font-bold font-mono text-[#854d0e] mt-0.5">
-            {formatFeeNumber(mySummary?.dailyTotal ?? 0)}{" "}
-            <span className="text-[11px] font-normal block sm:inline">
-              ({mySummary?.totalHoles ?? 0} hố)
-            </span>
-          </p>
+      {/* 3 Personal Summary Cards (Lũy kế Kỳ) */}
+      <div className="space-y-1.5">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-[#536d64]">
+          Lũy kế toàn kỳ {overview.periodLabel}
+        </p>
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="rounded-xl bg-[#fef9c3] border border-amber-300/70 p-3">
+            <p className="text-[11px] text-[#854d0e] font-bold">
+              Tổng Fee hàng ngày
+            </p>
+            <p className="text-lg font-bold font-mono text-[#854d0e] mt-0.5">
+              {formatFeeNumber(mySummary?.dailyTotal ?? 0)}{" "}
+              <span className="text-[11px] font-normal block sm:inline">
+                ({mySummary?.totalHoles ?? 0} hố)
+              </span>
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#f4f6ff] border border-indigo-100 p-3">
+            <p className="text-[11px] text-indigo-800 font-semibold">
+              Fee Booking (1 lượt/lần)
+            </p>
+            <p className="text-lg font-bold font-mono text-indigo-800 mt-0.5">
+              {formatFeeNumber(mySummary?.bookingTotal ?? 0)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#fffaf0] border border-amber-200/80 p-3">
+            <p className="text-[11px] text-amber-800 font-semibold">
+              Fee Đèn đêm (1 lượt/lần)
+            </p>
+            <p className="text-lg font-bold font-mono text-amber-800 mt-0.5">
+              {formatFeeNumber(mySummary?.nightTotal ?? 0)}
+            </p>
+          </div>
         </div>
-        <div className="rounded-xl bg-[#f4f6ff] border border-indigo-100 p-3">
-          <p className="text-[11px] text-indigo-800 font-semibold">
-            Fee Booking (1 lượt/lần)
-          </p>
-          <p className="text-lg font-bold font-mono text-indigo-800 mt-0.5">
-            {formatFeeNumber(mySummary?.bookingTotal ?? 0)}
-          </p>
+      </div>
+
+      {/* Thanh lịch cột ngày cá nhân 26 → 25 (nhìn rõ ngày nào đi bao nhiêu fee) */}
+      <div className="rounded-2xl border border-[#dce9e1] bg-[#f8fbf9] p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[#15342d]">
+            <Calendar className="w-4 h-4 text-[#08634e] shrink-0" />
+            <span>Bảng cột Fee theo ngày (26 → 25)</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              disabled={loadingDayEntries || loadingPeriod}
+              onClick={() => void handleSelectDate(todayIso)}
+              className={`px-2.5 py-1 rounded-full font-bold border cursor-pointer transition ${
+                !viewAllDays && selectedDate === todayIso
+                  ? "bg-[#08634e] text-white border-[#08634e]"
+                  : "bg-white border-[#cfe5d8] text-[#31594c]"
+              }`}
+            >
+              Hôm nay
+            </button>
+            <button
+              type="button"
+              disabled={loadingDayEntries || loadingPeriod}
+              onClick={() => void handleToggleViewAllDays()}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-bold border cursor-pointer transition ${
+                viewAllDays
+                  ? "bg-amber-600 text-white border-amber-600"
+                  : "bg-white border-[#cfe5d8] text-[#31594c]"
+              }`}
+            >
+              <Layers className="w-3 h-3" />
+              {viewAllDays ? "Đang xem cả kỳ" : "Xem gộp cả kỳ"}
+            </button>
+          </div>
         </div>
-        <div className="rounded-xl bg-[#fffaf0] border border-amber-200/80 p-3">
-          <p className="text-[11px] text-amber-800 font-semibold">
-            Fee Đèn đêm (1 lượt/lần)
-          </p>
-          <p className="text-lg font-bold font-mono text-amber-800 mt-0.5">
-            {formatFeeNumber(mySummary?.nightTotal ?? 0)}
-          </p>
+
+        <div className="overflow-x-auto pb-1">
+          <div className="inline-flex items-stretch gap-1.5 min-w-full">
+            {overview.dates.map((d) => {
+              const dayVal = mySummary?.dailyByDate[d.iso] ?? 0;
+              const hasBooking = (mySummary?.bookingByDate[d.iso] ?? 0) > 0;
+              const hasNight = (mySummary?.nightByDate[d.iso] ?? 0) > 0;
+              const isSelected = !viewAllDays && selectedDate === d.iso;
+              const isToday = d.iso === todayIso;
+              return (
+                <button
+                  key={d.iso}
+                  type="button"
+                  disabled={loadingDayEntries || loadingPeriod}
+                  onClick={() => void handleSelectDate(d.iso)}
+                  title={`Fee ngày ${formatDateVi(d.iso)}: ${formatFeeNumber(dayVal)} fee`}
+                  className={`min-w-[46px] flex-1 rounded-xl border px-1 py-1.5 text-center transition cursor-pointer flex flex-col items-center justify-between gap-0.5 ${
+                    isSelected
+                      ? "bg-[#08634e] text-white border-[#08634e] shadow-xs ring-2 ring-[#08634e]/25"
+                      : isToday
+                        ? "bg-[#edf8f2] text-[#15342d] border-[#08634e]/50"
+                        : dayVal > 0
+                          ? "bg-[#fffdf2] text-[#15342d] border-amber-200"
+                          : "bg-white text-[#536d64] border-[#e3ede7]"
+                  }`}
+                >
+                  <span className="text-[10px] font-mono font-bold leading-none">
+                    {String(d.day).padStart(2, "0")}
+                  </span>
+                  <span
+                    className={`text-xs font-mono font-extrabold leading-tight ${
+                      isSelected
+                        ? "text-[#f6e2b3]"
+                        : dayVal > 0
+                          ? "text-[#b45309]"
+                          : "text-stone-300"
+                    }`}
+                  >
+                    {dayVal > 0 ? formatFeeNumber(dayVal) : "—"}
+                  </span>
+                  <span className="flex items-center justify-center gap-0.5 h-2">
+                    {hasBooking && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-indigo-500"
+                        title="Có Booking"
+                      />
+                    )}
+                    {hasNight && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-amber-500"
+                        title="Có Đèn đêm"
+                      />
+                    )}
+                    {!hasBooking && !hasNight && isToday && (
+                      <span
+                        className={`text-[8px] font-bold leading-none ${
+                          isSelected ? "text-emerald-100" : "text-[#08634e]"
+                        }`}
+                      >
+                        H.nay
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
+
+        {selectedDaySummary && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#e3ede7] text-xs">
+            <div className="text-[#15342d]">
+              <strong>Fee ngày {formatDateVi(selectedDaySummary.feeDate)}:</strong>{" "}
+              <strong className="font-mono text-[#b45309]">
+                {formatFeeNumber(selectedDaySummary.dailyFee)} fee
+              </strong>{" "}
+              <span className="text-[#536d64]">
+                ({selectedDaySummary.totalHoles} hố · {selectedDaySummary.entryCount} lượt
+                {selectedDaySummary.bookingFee > 0
+                  ? ` · Booking: ${formatFeeNumber(selectedDaySummary.bookingFee)}`
+                  : ""}
+                {selectedDaySummary.nightFee > 0
+                  ? ` · Đèn đêm: ${formatFeeNumber(selectedDaySummary.nightFee)}`
+                  : ""}
+                )
+              </span>
+            </div>
+            {canSignSelf &&
+              !isLocked &&
+              selectedDaySummary.feeDate >= minDateIso &&
+              selectedDaySummary.feeDate <= todayIso &&
+              selectedDaySummary.feeDate !== feeDate && (
+                <button
+                  type="button"
+                  onClick={() => setFeeDate(selectedDaySummary.feeDate)}
+                  className="px-2.5 py-1 rounded-lg bg-sky-100 text-sky-900 font-bold text-[11px] hover:bg-sky-200 cursor-pointer"
+                >
+                  Chọn ký cho ngày {formatDateVi(selectedDaySummary.feeDate)}
+                </button>
+              )}
+          </div>
+        )}
       </div>
 
       {feedback && (
@@ -829,12 +1143,23 @@ export function MyFeeSigningPanel({
             })}
           </div>
 
+          {/* Nhắc rõ khi chọn ký bù ngày hôm trước */}
+          {feeDate !== todayIso && (
+            <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-950 flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-sky-700 shrink-0" />
+              <span>
+                Bạn đang chọn <strong>Ký bù cho Fee ngày {formatDateVi(feeDate)}</strong>{" "}
+                (khác ngày hôm nay {formatDateVi(todayIso)}).
+              </span>
+            </div>
+          )}
+
           {/* Cảnh báo >= 3 fee/ngày & trùng số BDC */}
           {isHighDailyFeeWarning && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <span>
-                <strong>Cảnh báo ≥ 3 fee/ngày:</strong> Tổng ngày{" "}
+                <strong>Cảnh báo ≥ 3 fee/ngày:</strong> Tổng Fee ngày{" "}
                 <strong>{formatDateVi(feeDate)}</strong> sau lượt này là{" "}
                 <strong>{formatFeeNumber(projectedDailyFee)} fee</strong> (
                 {projectedDailyHoles} hố). Trường hợp ký từ 3 fee/ngày trở lên
@@ -847,11 +1172,11 @@ export function MyFeeSigningPanel({
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
               <span>
-                <strong>Cảnh báo trùng số BDC:</strong> Bạn đã nhập số BDC{" "}
-                <strong className="font-mono">{bdcTrimmed}</strong> ở{" "}
-                {duplicateBdcMatchesCount} lượt khác trong ngày{" "}
-                <strong>{formatDateVi(feeDate)}</strong>. Vui lòng kiểm tra lại
-                để tránh nhập trùng!
+                <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
+                <strong className="font-mono">{bdcTrimmed}</strong> đã xuất hiện ở{" "}
+                {duplicateBdcMatchesCount} lượt khác trong{" "}
+                <strong>Fee ngày {formatDateVi(feeDate)}</strong>. Vui lòng kiểm
+                tra lại (BDC ở 2 ngày khác nhau không tính trùng)!
               </span>
             </div>
           )}
@@ -919,14 +1244,18 @@ export function MyFeeSigningPanel({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full h-12 rounded-xl bg-[#08634e] text-white text-sm font-bold hover:bg-[#0f4c3a] disabled:opacity-60 inline-flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
+            className={`w-full h-12 rounded-xl text-white text-sm font-bold disabled:opacity-60 inline-flex items-center justify-center gap-2 shadow-xs transition cursor-pointer ${
+              feeDate !== todayIso
+                ? "bg-sky-700 hover:bg-sky-800"
+                : "bg-[#08634e] hover:bg-[#0f4c3a]"
+            }`}
           >
             <CheckCircle2 className="w-4.5 h-4.5" />
             {submitting
               ? "Đang lưu lượt ký..."
               : category === "daily"
-                ? `Ký fee · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`
-                : `Ký fee [${FEE_CATEGORY_META[category].shortLabel}] · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`}
+                ? `${feeDate !== todayIso ? "Ký bù" : "Ký"} fee ngày ${formatDateVi(feeDate)} · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`
+                : `${feeDate !== todayIso ? "Ký bù" : "Ký"} [${FEE_CATEGORY_META[category].shortLabel}] ngày ${formatDateVi(feeDate)} · ${selectedOpt.label} (${selectedOpt.shortFee} fee)`}
           </button>
 
           <p className="text-[11px] text-[#536d64] flex items-start gap-1.5">
@@ -943,11 +1272,14 @@ export function MyFeeSigningPanel({
         </div>
       ) : null}
 
-      {/* History entries (inline offline queue + active/voided entries, expandable) */}
+      {/* History entries (inline offline queue + active/voided entries, scoped to selectedDate by default) */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-bold text-[#15342d]">
-            Lịch sử đã ký trong kỳ ({activeEntries.length} lượt hợp lệ
+            {viewAllDays
+              ? `Lịch sử đã ký toàn kỳ ${overview.periodLabel}`
+              : `Lịch sử Fee ngày ${formatDateVi(selectedDate)}`}{" "}
+            ({activeEntries.length} lượt hợp lệ
             {offlineQueue.length > 0 ? ` · ${offlineQueue.length} chờ gửi` : ""})
           </p>
           {voidedCount > 0 && (
@@ -963,9 +1295,15 @@ export function MyFeeSigningPanel({
           )}
         </div>
 
-        {offlineQueue.length === 0 && displayedEntries.length === 0 ? (
+        {loadingDayEntries ? (
           <p className="text-xs text-[#536d64] py-4 text-center rounded-xl bg-[#f8fbf9] border border-[#e8f0eb]">
-            Chưa có lượt ký fee nào trong kỳ {overview.periodLabel}.
+            Đang tải lượt ký của ngày {formatDateVi(selectedDate)}...
+          </p>
+        ) : offlineQueue.length === 0 && displayedEntries.length === 0 ? (
+          <p className="text-xs text-[#536d64] py-4 text-center rounded-xl bg-[#f8fbf9] border border-[#e8f0eb]">
+            {viewAllDays
+              ? `Chưa có lượt ký fee nào trong kỳ ${overview.periodLabel}.`
+              : `Chưa có lượt ký nào cho Fee ngày ${formatDateVi(selectedDate)}. Bấm vào ngày khác trên bảng 26 → 25 ở trên để xem lại ngày cũ.`}
           </p>
         ) : (
           <div className="divide-y divide-[#e8f0eb] rounded-xl border border-[#e8f0eb] overflow-hidden">
@@ -1030,6 +1368,7 @@ export function MyFeeSigningPanel({
                 isOwnWithinWindow && nowMs !== null
                   ? getRemainingSelfVoidMinutes(entry.createdAt, nowMs)
                   : 0;
+              const backdated = isBackdatedFeeSign(entry.feeDate, entry.createdAt);
               return (
                 <div
                   key={entry.id}
@@ -1039,9 +1378,14 @@ export function MyFeeSigningPanel({
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-mono font-bold text-[#15342d]">
-                        {formatDateVi(entry.feeDate)}
+                      <span className="font-mono font-bold text-[#08634e] bg-[#edf8f2] px-2 py-0.5 rounded-md">
+                        Fee ngày {formatDateVi(entry.feeDate)}
                       </span>
+                      {backdated && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-800">
+                          Ký bù
+                        </span>
+                      )}
                       {entry.feeCategory === "daily" ? (
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${CATEGORY_PILL_STYLE.daily}`}
@@ -1171,7 +1515,9 @@ export function MyFeeSigningPanel({
           >
             {showAllEntries
               ? "Thu gọn danh sách"
-              : `Xem tất cả (${displayedEntries.length} lượt trong kỳ)`}
+              : viewAllDays
+                ? `Xem tất cả (${displayedEntries.length} lượt trong kỳ)`
+                : `Xem tất cả (${displayedEntries.length} lượt trong ngày)`}
           </button>
         )}
       </div>

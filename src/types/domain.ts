@@ -398,6 +398,18 @@ export interface FeeCaddiePeriodSummary {
   entryCount: number;
 }
 
+export interface FeeDailySummary {
+  feeDate: string; // YYYY-MM-DD
+  caddieCount: number;
+  entryCount: number;
+  totalHoles: number;
+  dailyFee: number;
+  bookingEntries: number;
+  bookingFee: number;
+  nightEntries: number;
+  nightFee: number;
+}
+
 export interface FeePeriodOverview {
   periodCode: string;
   periodLabel: string;
@@ -418,6 +430,8 @@ export interface FeePeriodOverview {
     nightFee: number;
     todayEntries: number;
   };
+  byDate: Record<string, FeeDailySummary>;
+  selectedDate: string | null;
   entries: FeeEntryView[];
   byCaddie: FeeCaddiePeriodSummary[];
 }

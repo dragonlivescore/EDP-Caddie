@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type {
   FeeCaddieOptionItem,
+  FeeDayEntriesQueryFilters,
+  FeeDayEntriesResult,
   FeeGuestReportData,
   FeeGuestReportEntryItem,
   FeeGuestReportQueryFilters,
@@ -49,6 +51,7 @@ import type {
   Employee,
   FeeCaddiePeriodSummary,
   FeeCategory,
+  FeeDailySummary,
   FeeEntry,
   FeeEntryView,
   FeeHoles,
@@ -285,6 +288,24 @@ export function getFeePeriodOverviewForUser(
   let nightFee = 0;
   let todayEntries = 0;
 
+  // Khởi tạo thống kê theo từng ngày trong kỳ (26 tháng trước -> 25 tháng chốt)
+  const byDate: Record<string, FeeDailySummary> = {};
+  const caddiesByDate = new Map<string, Set<string>>();
+  for (const d of resolved.dates) {
+    byDate[d.iso] = {
+      feeDate: d.iso,
+      caddieCount: 0,
+      entryCount: 0,
+      totalHoles: 0,
+      dailyFee: 0,
+      bookingEntries: 0,
+      bookingFee: 0,
+      nightEntries: 0,
+      nightFee: 0,
+    };
+    caddiesByDate.set(d.iso, new Set<string>());
+  }
+
   for (const entry of visiblePeriodEntries) {
     if (entry.isVoided) continue;
     const emp = empMap.get(entry.employeeId);
@@ -297,6 +318,16 @@ export function getFeePeriodOverviewForUser(
     totalFee = round2(totalFee + entry.feeValue);
     if (entry.feeDate === todayIso) {
       todayEntries += 1;
+    }
+
+    const dayBucket = byDate[entry.feeDate];
+    const dayCaddies = caddiesByDate.get(entry.feeDate);
+    if (dayBucket && dayCaddies) {
+      dayCaddies.add(emp.id);
+      dayBucket.caddieCount = dayCaddies.size;
+      dayBucket.entryCount += 1;
+      dayBucket.totalHoles += entry.holes;
+      dayBucket.dailyFee = round2(dayBucket.dailyFee + entry.feeValue);
     }
 
     summary.entryCount += 1;
@@ -316,6 +347,12 @@ export function getFeePeriodOverviewForUser(
     if (isBookingFeeCategory(entry.feeCategory)) {
       bookingEntries += 1;
       bookingFee = round2(bookingFee + BOOKING_NIGHT_FLAT_FEE_VALUE);
+      if (dayBucket) {
+        dayBucket.bookingEntries += 1;
+        dayBucket.bookingFee = round2(
+          dayBucket.bookingFee + BOOKING_NIGHT_FLAT_FEE_VALUE
+        );
+      }
       summary.bookingByDate[entry.feeDate] = round2(
         (summary.bookingByDate[entry.feeDate] ?? 0) +
           BOOKING_NIGHT_FLAT_FEE_VALUE
@@ -327,6 +364,12 @@ export function getFeePeriodOverviewForUser(
     if (isNightFeeCategory(entry.feeCategory)) {
       nightEntries += 1;
       nightFee = round2(nightFee + BOOKING_NIGHT_FLAT_FEE_VALUE);
+      if (dayBucket) {
+        dayBucket.nightEntries += 1;
+        dayBucket.nightFee = round2(
+          dayBucket.nightFee + BOOKING_NIGHT_FLAT_FEE_VALUE
+        );
+      }
       summary.nightByDate[entry.feeDate] = round2(
         (summary.nightByDate[entry.feeDate] ?? 0) +
           BOOKING_NIGHT_FLAT_FEE_VALUE
@@ -377,8 +420,19 @@ export function getFeePeriodOverviewForUser(
     return compareVietnamese(a.fullName, b.fullName);
   });
 
+  const rawSelectedDate = filters?.selectedDate?.trim() || null;
+  const activeSelectedDate =
+    rawSelectedDate &&
+    rawSelectedDate !== "all" &&
+    isValidIsoCalendarDate(rawSelectedDate)
+      ? rawSelectedDate
+      : null;
+
   const entries = visiblePeriodEntries
     .filter((entry) => {
+      if (activeSelectedDate && entry.feeDate !== activeSelectedDate) {
+        return false;
+      }
       if (!includeVoided && entry.isVoided) return false;
       if (filters?.category && filters.category !== "daily") {
         if (
@@ -429,17 +483,76 @@ export function getFeePeriodOverviewForUser(
       nightFee,
       todayEntries,
     },
+    byDate,
+    selectedDate: activeSelectedDate,
     entries,
     byCaddie,
   };
 }
 
+export function getFeeDayEntriesForUser(
+  actor: SessionUser,
+  filters: FeeDayEntriesQueryFilters
+): FeeDayEntriesResult {
+  const feeDate = (filters.feeDate ?? "").trim();
+  if (!isValidIsoCalendarDate(feeDate)) {
+    throw new Error("Ngày xem fee không hợp lệ (định dạng YYYY-MM-DD).");
+  }
+  const db = loadSandboxDb();
+  const resolved = getFeePeriodForDate(feeDate);
+  const periodRecord = getEffectivePeriodRecord(db, resolved.periodCode);
+  const periodLocked = periodRecord.status === "locked";
+  const includeVoided = filters.includeVoided !== false;
+
+  const teamMap = new Map(db.teams.map((t) => [t.id, t]));
+  const posMap = new Map(db.positions.map((p) => [p.id, p]));
+  const empMap = new Map(db.employees.map((e) => [e.id, e]));
+  const assistantUserIds = getAssistantUserIdSet(db);
+
+  const entries = db.feeEntries
+    .filter((entry) => {
+      if (entry.feeDate !== feeDate) return false;
+      if (!includeVoided && entry.isVoided) return false;
+      const emp = empMap.get(entry.employeeId);
+      if (!emp) return false;
+      if (!canReadFeesForEmployee(actor, emp)) return false;
+      if (
+        !doesEmployeeMatchTeamFilter(
+          emp,
+          filters.teamId,
+          teamMap,
+          posMap,
+          assistantUserIds
+        )
+      ) {
+        return false;
+      }
+      if (filters.employeeId && emp.id !== filters.employeeId) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.createdAt !== b.createdAt) return b.createdAt > a.createdAt ? 1 : -1;
+      return 0;
+    })
+    .map((entry) => toFeeEntryView(db, actor, entry, periodLocked, empMap, teamMap));
+
+  return {
+    periodCode: resolved.periodCode,
+    selectedDate: feeDate,
+    entries,
+  };
+}
+
 export function getFeePageBootstrapForUser(
   actor: SessionUser,
-  periodCode?: string
+  periodCode?: string,
+  selectedDate?: string | null
 ): FeePageBootstrapData {
   const db = loadSandboxDb();
-  const overview = getFeePeriodOverviewForUser(actor, { periodCode });
+  const overview = getFeePeriodOverviewForUser(actor, {
+    periodCode,
+    selectedDate,
+  });
   const empMap = new Map(db.employees.map((e) => [e.id, e]));
 
   const activeCaddies: FeeCaddieOptionItem[] = [];

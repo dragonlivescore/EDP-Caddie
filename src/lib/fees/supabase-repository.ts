@@ -1,4 +1,6 @@
 import type {
+  FeeDayEntriesQueryFilters,
+  FeeDayEntriesResult,
   FeeGuestReportData,
   FeeGuestReportQueryFilters,
   FeePageBootstrapData,
@@ -15,6 +17,7 @@ import {
 } from "./period";
 import {
   getDailyGuestReportForUser,
+  getFeeDayEntriesForUser,
   getFeePageBootstrapForUser,
   getFeePeriodOverviewForUser,
   recordFeeExportAudit,
@@ -50,7 +53,7 @@ import {
 import { notificationToRow } from "@/lib/notifications/supabase-mappers";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { normalizeCdCode } from "@/lib/utils";
+import { isValidIsoCalendarDate, normalizeCdCode } from "@/lib/utils";
 import type {
   FeeEntryView,
   FeePeriodOverview,
@@ -116,10 +119,17 @@ export class SupabaseFeeRepository implements FeeRepository {
   ): Promise<FeePeriodOverview> {
     const client = await this.getClient();
     const resolved = getFeePeriodByKey(filters?.periodCode);
+    const rawSelected = filters?.selectedDate?.trim() || null;
+    const detailFeeDate =
+      rawSelected &&
+      rawSelected !== "all" &&
+      isValidIsoCalendarDate(rawSelected)
+        ? rawSelected
+        : undefined;
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
       employees: true,
-      privateDetails: true,
+      privateDetails: !detailFeeDate,
       privateDetailsSelect: "employee_id, gender",
       userRolesOnly: true,
       fees: true,
@@ -129,6 +139,7 @@ export class SupabaseFeeRepository implements FeeRepository {
         periodCode: resolved.periodCode,
         employeeId: filters?.employeeId,
         excludeVoided: filters?.includeVoided === false,
+        detailFeeDate,
       },
     });
     return runWithDbSnapshot(snapshot, () =>
@@ -136,12 +147,54 @@ export class SupabaseFeeRepository implements FeeRepository {
     );
   }
 
+  async getFeeDayEntriesForUser(
+    actor: SessionUser,
+    filters: FeeDayEntriesQueryFilters
+  ): Promise<FeeDayEntriesResult> {
+    const feeDate = (filters.feeDate ?? "").trim();
+    if (!isValidIsoCalendarDate(feeDate)) {
+      throw new Error("Ngày xem fee không hợp lệ (định dạng YYYY-MM-DD).");
+    }
+    const client = await this.getClient();
+    const resolved = getFeePeriodForDate(feeDate);
+    const snapshot = await loadSnapshotFromSupabase(client, {
+      org: true,
+      skipDepartments: true,
+      employees: true,
+      privateDetails: false,
+      userRolesOnly: Boolean(filters.teamId),
+      fees: true,
+      feeFilter: {
+        startDate: feeDate,
+        endDate: feeDate,
+        periodCode: resolved.periodCode,
+        employeeId: filters.employeeId,
+        excludeVoided: filters.includeVoided === false,
+      },
+    });
+    return runWithDbSnapshot(snapshot, () =>
+      getFeeDayEntriesForUser(actor, {
+        ...filters,
+        periodCode: resolved.periodCode,
+        feeDate,
+      })
+    );
+  }
+
   async getFeePageBootstrapForUser(
     actor: SessionUser,
-    periodCode?: string
+    periodCode?: string,
+    selectedDate?: string | null
   ): Promise<FeePageBootstrapData> {
     const client = await this.getClient();
     const resolved = getFeePeriodByKey(periodCode);
+    const rawSelected = selectedDate?.trim() || null;
+    const detailFeeDate =
+      rawSelected &&
+      rawSelected !== "all" &&
+      isValidIsoCalendarDate(rawSelected)
+        ? rawSelected
+        : undefined;
     const snapshot = await loadSnapshotFromSupabase(client, {
       org: true,
       skipDepartments: true,
@@ -153,10 +206,11 @@ export class SupabaseFeeRepository implements FeeRepository {
         startDate: resolved.startDate,
         endDate: resolved.endDate,
         periodCode: resolved.periodCode,
+        detailFeeDate,
       },
     });
     return runWithDbSnapshot(snapshot, () =>
-      getFeePageBootstrapForUser(actor, resolved.periodCode)
+      getFeePageBootstrapForUser(actor, resolved.periodCode, selectedDate)
     );
   }
 

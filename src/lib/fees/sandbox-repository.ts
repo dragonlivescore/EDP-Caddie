@@ -1,4 +1,6 @@
 import type {
+  FeeDayEntriesQueryFilters,
+  FeeDayEntriesResult,
   FeeGuestReportData,
   FeeGuestReportQueryFilters,
   FeePageBootstrapData,
@@ -10,6 +12,7 @@ import type {
 } from "./interface";
 import {
   getDailyGuestReportForUser,
+  getFeeDayEntriesForUser,
   getFeePageBootstrapForUser,
   getFeePeriodOverviewForUser,
   recordFeeExportAudit,
@@ -34,11 +37,19 @@ export class SandboxFeeRepository implements FeeRepository {
     return getFeePeriodOverviewForUser(actor, filters);
   }
 
+  async getFeeDayEntriesForUser(
+    actor: SessionUser,
+    filters: FeeDayEntriesQueryFilters
+  ): Promise<FeeDayEntriesResult> {
+    return getFeeDayEntriesForUser(actor, filters);
+  }
+
   async getFeePageBootstrapForUser(
     actor: SessionUser,
-    periodCode?: string
+    periodCode?: string,
+    selectedDate?: string | null
   ): Promise<FeePageBootstrapData> {
-    return getFeePageBootstrapForUser(actor, periodCode);
+    return getFeePageBootstrapForUser(actor, periodCode, selectedDate);
   }
 
   async getDailyGuestReportForUser(
