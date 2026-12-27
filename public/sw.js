@@ -1,4 +1,4 @@
-const CACHE_NAME = "dragon-edp-shell-v3";
+const CACHE_NAME = "dragon-edp-shell-v4";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
@@ -35,24 +35,10 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Never intercept API calls; client code queues offline ops via localStorage
-  if (url.pathname.startsWith("/api/")) return;
-
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(
-        () =>
-          new Response(
-            "<!doctype html><html lang='vi'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Ngoại tuyến · Dragon EDP</title><body style='font-family:sans-serif;padding:24px;background:#f7f8f5;color:#13221d'><h2>Đang ngoại tuyến</h2><p>Không có kết nối mạng. Vui lòng bật mạng và tải lại trang.</p></body></html>",
-            {
-              status: 503,
-              headers: { "Content-Type": "text/html; charset=utf-8" },
-            }
-          )
-      )
-    );
-    return;
-  }
+  // Never intercept API calls or top-level HTML navigations:
+  // on iOS Safari, wrapping `request.mode === "navigate"` in `event.respondWith(fetch(request))`
+  // can drop/desync HttpOnly session cookies and trigger login redirect loops.
+  if (url.pathname.startsWith("/api/") || request.mode === "navigate") return;
 
   if (
     url.pathname.startsWith("/icons/") ||

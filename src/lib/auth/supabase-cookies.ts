@@ -86,12 +86,58 @@ export async function revokeSupabaseSession(
   }
 }
 
+/**
+ * Strip bulky metadata (`identities`, `user_metadata`, `app_metadata`, timestamps)
+ * from the Supabase session stored in the cookie so it ALWAYS fits comfortably in
+ * a single ~1.5 KB cookie (never chunked into `.0`/`.1` and never hitting iOS Safari's
+ * 4 KB cookie/domain limits). Server-side `getUser()` always fetches authoritative
+ * user data from Supabase Auth / `public.users`.
+ */
+export function compactSupabaseSessionForCookie(
+  sessionPayload: unknown
+): unknown {
+  if (!sessionPayload || typeof sessionPayload !== "object") {
+    return sessionPayload;
+  }
+  const s = sessionPayload as Record<string, unknown>;
+  if (
+    typeof s.access_token !== "string" ||
+    typeof s.refresh_token !== "string"
+  ) {
+    return sessionPayload;
+  }
+
+  const rawUser =
+    s.user && typeof s.user === "object"
+      ? (s.user as Record<string, unknown>)
+      : null;
+
+  return {
+    access_token: s.access_token,
+    refresh_token: s.refresh_token,
+    token_type: typeof s.token_type === "string" ? s.token_type : "bearer",
+    expires_in: typeof s.expires_in === "number" ? s.expires_in : undefined,
+    expires_at: typeof s.expires_at === "number" ? s.expires_at : undefined,
+    ...(rawUser
+      ? {
+          user: {
+            id: typeof rawUser.id === "string" ? rawUser.id : undefined,
+            email: typeof rawUser.email === "string" ? rawUser.email : undefined,
+            aud: typeof rawUser.aud === "string" ? rawUser.aud : undefined,
+            role: typeof rawUser.role === "string" ? rawUser.role : undefined,
+          },
+        }
+      : {}),
+  };
+}
+
 export function buildSessionPendingCookies(
   allCookies: CookieLike[],
   storageKey: string,
   sessionPayload: unknown
 ): PendingCookie[] {
-  const encoded = `base64-${stringToBase64URL(JSON.stringify(sessionPayload))}`;
+  const compactPayload = compactSupabaseSessionForCookie(sessionPayload);
+  const encoded = `base64-${stringToBase64URL(JSON.stringify(compactPayload))}`;
   const chunks = createChunks(storageKey, encoded);
   const nextNames = new Set(chunks.map((c) => c.name));
   const pending: PendingCookie[] = [];
