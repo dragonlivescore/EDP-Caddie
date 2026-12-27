@@ -31,6 +31,11 @@ function stepPenaltyDays(
   return String(next);
 }
 
+function hasPositiveDays(value: string): boolean {
+  const n = Number(value.trim().replace(",", "."));
+  return Number.isFinite(n) && n > 0;
+}
+
 export function OpsModals({
   quickOpen,
   onCloseQuick,
@@ -437,13 +442,26 @@ export function OpsModals({
                         )}
                       </div>
                       <input
-                        required={penaltyMode === "custom"}
-                        minLength={penaltyMode === "custom" ? 3 : undefined}
+                        required={
+                          penaltyMode === "custom" &&
+                          !hasPositiveDays(penaltyDays)
+                        }
+                        minLength={
+                          penaltyMode === "custom" &&
+                          (!hasPositiveDays(penaltyDays) ||
+                            customHandling.trim().length > 0)
+                            ? 3
+                            : undefined
+                        }
                         value={customHandling}
-                        onFocus={() => setPenaltyMode("custom")}
                         onChange={(e) => {
-                          setPenaltyMode("custom");
-                          setCustomHandling(e.target.value);
+                          const next = e.target.value;
+                          setCustomHandling(next);
+                          if (next.trim().length > 0) {
+                            setPenaltyMode("custom");
+                          } else if (hasPositiveDays(penaltyDays)) {
+                            setPenaltyMode("days");
+                          }
                         }}
                         placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP, trực vệ sinh, kiểm điểm...)..."
                         className="w-full px-3 py-2 text-base sm:text-sm rounded-xl border border-[#d6ddd5] bg-white"
@@ -800,13 +818,22 @@ export function OpsModals({
                   )}
                 </div>
                 <input
-                  required={suppMode === "custom"}
-                  minLength={suppMode === "custom" ? 3 : undefined}
+                  required={suppMode === "custom" && !hasPositiveDays(suppDays)}
+                  minLength={
+                    suppMode === "custom" &&
+                    (!hasPositiveDays(suppDays) || suppCustom.trim().length > 0)
+                      ? 3
+                      : undefined
+                  }
                   value={suppCustom}
-                  onFocus={() => setSuppMode("custom")}
                   onChange={(e) => {
-                    setSuppMode("custom");
-                    setSuppCustom(e.target.value);
+                    const next = e.target.value;
+                    setSuppCustom(next);
+                    if (next.trim().length > 0) {
+                      setSuppMode("custom");
+                    } else if (hasPositiveDays(suppDays)) {
+                      setSuppMode("days");
+                    }
                   }}
                   placeholder="Nhập thủ công hình thức xử lý bổ sung..."
                   className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-base sm:text-sm"

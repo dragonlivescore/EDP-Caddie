@@ -519,22 +519,34 @@ export function OpsTrackerClient({
     const trimmedViolation = violationContent.trim();
     const trimmedCustomHandling = customHandling.trim();
     const normalizedDaysStr = penaltyDays.trim().replace(",", ".");
+    const rawPenaltyDays =
+      normalizedDaysStr === "" ? NaN : Number(normalizedDaysStr);
+    const effectivePenaltyMode: PenaltyMode =
+      penaltyMode === "custom" &&
+      trimmedCustomHandling === "" &&
+      Number.isFinite(rawPenaltyDays) &&
+      rawPenaltyDays > 0
+        ? "days"
+        : penaltyMode;
     const parsedPenaltyDays =
-      penaltyMode === "custom" ? 0 : Number(normalizedDaysStr);
+      effectivePenaltyMode === "custom" ? 0 : rawPenaltyDays;
 
     if (quickType === "penalty") {
       if (trimmedViolation.length < 3) {
         setQuickError("Vui lòng nhập nội dung lỗi vi phạm (tối thiểu 3 ký tự).");
         return;
       }
-      if (penaltyMode === "custom" && trimmedCustomHandling.length < 3) {
+      if (
+        effectivePenaltyMode === "custom" &&
+        trimmedCustomHandling.length < 3
+      ) {
         setQuickError(
           "Vui lòng nhập hình thức xử lý phạt thủ công (tối thiểu 3 ký tự)."
         );
         return;
       }
       if (
-        (penaltyMode === "days" && normalizedDaysStr === "") ||
+        (effectivePenaltyMode === "days" && normalizedDaysStr === "") ||
         !Number.isFinite(parsedPenaltyDays) ||
         parsedPenaltyDays < 0 ||
         parsedPenaltyDays > 365
@@ -564,10 +576,12 @@ export function OpsTrackerClient({
                   employeeId: selectedEmpId,
                   incidentDate: actionDate,
                   violationContent: trimmedViolation,
-                  penaltyMode,
+                  penaltyMode: effectivePenaltyMode,
                   penaltyDays: parsedPenaltyDays,
                   customHandling:
-                    penaltyMode === "custom" ? trimmedCustomHandling : null,
+                    effectivePenaltyMode === "custom"
+                      ? trimmedCustomHandling
+                      : null,
                   violationStatus,
                   notes: actionNote.trim() || null,
                   clientRequestId,
@@ -619,10 +633,12 @@ export function OpsTrackerClient({
               employeeId: selectedEmpId,
               incidentDate: actionDate,
               violationContent: trimmedViolation,
-              penaltyMode,
+              penaltyMode: effectivePenaltyMode,
               penaltyDays: parsedPenaltyDays,
               customHandling:
-                penaltyMode === "custom" ? trimmedCustomHandling : null,
+                effectivePenaltyMode === "custom"
+                  ? trimmedCustomHandling
+                  : null,
               violationStatus,
               notes: actionNote.trim() || null,
               clientRequestId,
@@ -655,7 +671,7 @@ export function OpsTrackerClient({
         setToast({
           type: "ok",
           text:
-            penaltyMode === "custom"
+            effectivePenaltyMode === "custom"
               ? `Đã lưu biên bản phạt cho CD ${selectedEmp?.cdCode ?? ""} (${trimmedCustomHandling}).`
               : `Đã lưu biên bản phạt cho CD ${selectedEmp?.cdCode ?? ""} (${parsedPenaltyDays} ngày).`,
         });
@@ -775,14 +791,22 @@ export function OpsTrackerClient({
     setSuppError(null);
     const trimmedSuppCustom = suppCustom.trim();
     const normalizedSuppDays = suppDays.trim().replace(",", ".");
-    const parsedSuppDays =
-      suppMode === "custom" ? 0 : Number(normalizedSuppDays);
-    if (suppMode === "custom" && trimmedSuppCustom.length < 3) {
+    const rawSuppDays =
+      normalizedSuppDays === "" ? NaN : Number(normalizedSuppDays);
+    const effectiveSuppMode: PenaltyMode =
+      suppMode === "custom" &&
+      trimmedSuppCustom === "" &&
+      Number.isFinite(rawSuppDays) &&
+      rawSuppDays > 0
+        ? "days"
+        : suppMode;
+    const parsedSuppDays = effectiveSuppMode === "custom" ? 0 : rawSuppDays;
+    if (effectiveSuppMode === "custom" && trimmedSuppCustom.length < 3) {
       setSuppError("Vui lòng nhập hình thức xử lý bổ sung (tối thiểu 3 ký tự).");
       return;
     }
     if (
-      suppMode === "days" &&
+      effectiveSuppMode === "days" &&
       (normalizedSuppDays === "" ||
         !Number.isFinite(parsedSuppDays) ||
         parsedSuppDays < 0.5 ||
@@ -797,9 +821,10 @@ export function OpsTrackerClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          supplementMode: suppMode,
+          supplementMode: effectiveSuppMode,
           additionalPenaltyDays: parsedSuppDays,
-          customHandling: suppMode === "custom" ? trimmedSuppCustom : null,
+          customHandling:
+            effectiveSuppMode === "custom" ? trimmedSuppCustom : null,
           reason: suppReason.trim(),
         }),
       });

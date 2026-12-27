@@ -49,6 +49,11 @@ function stepPenaltyDays(
   return String(next);
 }
 
+function hasPositiveDays(value: string): boolean {
+  const n = Number(value.trim().replace(",", "."));
+  return Number.isFinite(n) && n > 0;
+}
+
 function shiftMonth(monthKey: string, delta: number): string {
   const m = monthKey.match(/^(\d{4})-(\d{2})$/);
   const y = m ? Number(m[1]) : new Date().getFullYear();
@@ -177,7 +182,15 @@ export function EmployeeOpsPanel({
     const trimmedViolation = violation.trim();
     const trimmedCustom = customHandling.trim();
     const normalizedDays = days.trim().replace(",", ".");
-    const parsedDays = penaltyMode === "custom" ? 0 : Number(normalizedDays);
+    const rawDays = normalizedDays === "" ? NaN : Number(normalizedDays);
+    const effectivePenaltyMode: PenaltyMode =
+      penaltyMode === "custom" &&
+      trimmedCustom === "" &&
+      Number.isFinite(rawDays) &&
+      rawDays > 0
+        ? "days"
+        : penaltyMode;
+    const parsedDays = effectivePenaltyMode === "custom" ? 0 : rawDays;
 
     if (quickForm === "penalty") {
       if (trimmedViolation.length < 3) {
@@ -187,7 +200,7 @@ export function EmployeeOpsPanel({
         });
         return;
       }
-      if (penaltyMode === "custom" && trimmedCustom.length < 3) {
+      if (effectivePenaltyMode === "custom" && trimmedCustom.length < 3) {
         setMsg({
           type: "err",
           text: "Vui lòng nhập hình thức xử lý phạt thủ công (tối thiểu 3 ký tự).",
@@ -195,7 +208,7 @@ export function EmployeeOpsPanel({
         return;
       }
       if (
-        (penaltyMode === "days" && normalizedDays === "") ||
+        (effectivePenaltyMode === "days" && normalizedDays === "") ||
         !Number.isFinite(parsedDays) ||
         parsedDays < 0 ||
         parsedDays > 365
@@ -218,9 +231,10 @@ export function EmployeeOpsPanel({
               employeeId,
               incidentDate: dateVal,
               violationContent: trimmedViolation,
-              penaltyMode,
+              penaltyMode: effectivePenaltyMode,
               penaltyDays: parsedDays,
-              customHandling: penaltyMode === "custom" ? trimmedCustom : null,
+              customHandling:
+                effectivePenaltyMode === "custom" ? trimmedCustom : null,
               violationStatus,
               notes: note.trim() || null,
             }
@@ -255,7 +269,7 @@ export function EmployeeOpsPanel({
         type: "ok",
         text:
           quickForm === "penalty"
-            ? penaltyMode === "custom"
+            ? effectivePenaltyMode === "custom"
               ? `Đã ghi nhận phạt (${trimmedCustom}) cho CD ${cdCode ?? ""}.`
               : `Đã ghi nhận phạt (${parsedDays} ngày) cho CD ${cdCode ?? ""}.`
             : quickForm === "caddie_change"
@@ -333,9 +347,17 @@ export function EmployeeOpsPanel({
     if (!suppTarget) return;
     const trimmedSuppCustom = suppCustom.trim();
     const normalizedSuppDays = suppDays.trim().replace(",", ".");
-    const parsedSuppDays =
-      suppMode === "custom" ? 0 : Number(normalizedSuppDays);
-    if (suppMode === "custom" && trimmedSuppCustom.length < 3) {
+    const rawSuppDays =
+      normalizedSuppDays === "" ? NaN : Number(normalizedSuppDays);
+    const effectiveSuppMode: PenaltyMode =
+      suppMode === "custom" &&
+      trimmedSuppCustom === "" &&
+      Number.isFinite(rawSuppDays) &&
+      rawSuppDays > 0
+        ? "days"
+        : suppMode;
+    const parsedSuppDays = effectiveSuppMode === "custom" ? 0 : rawSuppDays;
+    if (effectiveSuppMode === "custom" && trimmedSuppCustom.length < 3) {
       setMsg({
         type: "err",
         text: "Vui lòng nhập hình thức xử lý bổ sung (tối thiểu 3 ký tự).",
@@ -343,7 +365,7 @@ export function EmployeeOpsPanel({
       return;
     }
     if (
-      suppMode === "days" &&
+      effectiveSuppMode === "days" &&
       (normalizedSuppDays === "" ||
         !Number.isFinite(parsedSuppDays) ||
         parsedSuppDays < 0.5 ||
@@ -362,9 +384,10 @@ export function EmployeeOpsPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          supplementMode: suppMode,
+          supplementMode: effectiveSuppMode,
           additionalPenaltyDays: parsedSuppDays,
-          customHandling: suppMode === "custom" ? trimmedSuppCustom : null,
+          customHandling:
+            effectiveSuppMode === "custom" ? trimmedSuppCustom : null,
           reason: suppReason.trim(),
         }),
       });
@@ -728,13 +751,25 @@ export function EmployeeOpsPanel({
                         )}
                       </div>
                       <input
-                        required={penaltyMode === "custom"}
-                        minLength={penaltyMode === "custom" ? 3 : undefined}
+                        required={
+                          penaltyMode === "custom" && !hasPositiveDays(days)
+                        }
+                        minLength={
+                          penaltyMode === "custom" &&
+                          (!hasPositiveDays(days) ||
+                            customHandling.trim().length > 0)
+                            ? 3
+                            : undefined
+                        }
                         value={customHandling}
-                        onFocus={() => setPenaltyMode("custom")}
                         onChange={(e) => {
-                          setPenaltyMode("custom");
-                          setCustomHandling(e.target.value);
+                          const next = e.target.value;
+                          setCustomHandling(next);
+                          if (next.trim().length > 0) {
+                            setPenaltyMode("custom");
+                          } else if (hasPositiveDays(days)) {
+                            setPenaltyMode("days");
+                          }
                         }}
                         placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP 1 tuần)..."
                         className="w-full px-3 py-2 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
@@ -1227,13 +1262,22 @@ export function EmployeeOpsPanel({
                   )}
                 </div>
                 <input
-                  required={suppMode === "custom"}
-                  minLength={suppMode === "custom" ? 3 : undefined}
+                  required={suppMode === "custom" && !hasPositiveDays(suppDays)}
+                  minLength={
+                    suppMode === "custom" &&
+                    (!hasPositiveDays(suppDays) || suppCustom.trim().length > 0)
+                      ? 3
+                      : undefined
+                  }
                   value={suppCustom}
-                  onFocus={() => setSuppMode("custom")}
                   onChange={(e) => {
-                    setSuppMode("custom");
-                    setSuppCustom(e.target.value);
+                    const next = e.target.value;
+                    setSuppCustom(next);
+                    if (next.trim().length > 0) {
+                      setSuppMode("custom");
+                    } else if (hasPositiveDays(suppDays)) {
+                      setSuppMode("days");
+                    }
                   }}
                   placeholder="VD: Trực vệ sinh khu vực bag drop 3 ngày..."
                   className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-base sm:text-sm"
