@@ -26,11 +26,21 @@ export async function GET(request: Request) {
     const format = searchParams.get("format");
 
     const repo = getFeeRepository();
-    const report = await repo.getDailyGuestReportForUser(session, {
+    const rawReport = await repo.getDailyGuestReportForUser(session, {
       startDate,
       endDate,
       teamId,
     });
+    const secretaryIds = new Set(
+      rawReport.roster
+        .filter((r) => r.positionCode === "SECRETARY")
+        .map((r) => r.employeeId)
+    );
+    const report = {
+      ...rawReport,
+      roster: rawReport.roster.filter((r) => r.positionCode !== "SECRETARY"),
+      entries: rawReport.entries.filter((e) => !secretaryIds.has(e.employeeId)),
+    };
 
     const fileName = getFeeGuestReportFileName(
       report.startDate,

@@ -530,7 +530,36 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       periodCode: "2026-12",
       includeVoided: false,
     });
-    const buffer = await buildFeePeriodWorkbook(overview);
+    const syntheticSecretaryRow = {
+      employeeId: "emp-synthetic-secretary",
+      employeeCode: "GF000126",
+      fullName: "Phạm Thị Phương (Thư ký)",
+      cdCode: "35",
+      teamId: null,
+      teamCode: null,
+      teamName: null,
+      gender: "Nữ",
+      positionCode: "SECRETARY",
+      positionName: "Thư ký Bộ phận",
+      contractType: "full_time" as const,
+      dailyByDate: { "2026-12-05": 1 },
+      dailyTotal: 1,
+      bookingByDate: { "2026-12-10": 1 },
+      bookingTotal: 1,
+      nightByDate: { "2026-12-20": 1 },
+      nightTotal: 1,
+      grandTotal: 1,
+      totalHoles: 18,
+      entryCount: 1,
+    };
+    const overviewWithSecretary = {
+      ...overview,
+      byCaddie: [syntheticSecretaryRow, ...overview.byCaddie],
+    };
+    const exportByCaddie = overviewWithSecretary.byCaddie.filter(
+      (r) => r.positionCode !== "SECRETARY"
+    );
+    const buffer = await buildFeePeriodWorkbook(overviewWithSecretary);
 
     const parsed = new ExcelJS.Workbook();
     await parsed.xlsx.load(buffer as unknown as ArrayBuffer);
@@ -569,8 +598,22 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
 
     // Find our caddie's row and verify live SUM formula + yellow fill + values
     const rowIdx =
-      overview.byCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
+      exportByCaddie.findIndex((r) => r.employeeId === cd.id) + 3;
     expect(rowIdx).toBeGreaterThanOrEqual(3);
+
+    // Secretary rows (even with active fees) must be completely excluded from all 3 sheets
+    for (const ws of [dailySheet, bookingSheet, nightSheet]) {
+      let foundSecretary = false;
+      ws.eachRow((row, rowNumber) => {
+        if (
+          rowNumber >= 3 &&
+          row.getCell(2).value === syntheticSecretaryRow.employeeCode
+        ) {
+          foundSecretary = true;
+        }
+      });
+      expect(foundSecretary).toBe(false);
+    }
 
     // Sheet 1 (FEE HÀNG NGÀY) = tổng fee trong ngày (1 + 1.5 + 2 + 0.5 + 1 = 6)
     const dailyTotalCell = dailySheet.getRow(rowIdx).getCell(38);
@@ -588,7 +631,7 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
       formula: `COUNT(H${rowIdx}:AK${rowIdx})`,
     });
     expect(dailyCaLvCell.numFmt).toBe("0");
-    const lastDataRow = overview.byCaddie.length + 2;
+    const lastDataRow = exportByCaddie.length + 2;
     const footerRowNum = lastDataRow + 2;
     expect(dailySheet.getRow(footerRowNum).getCell(39).value).toMatchObject({
       formula: `SUBTOTAL(9,AM3:AM${lastDataRow})`,

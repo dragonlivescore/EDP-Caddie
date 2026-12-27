@@ -21,7 +21,6 @@ import {
   PENALTY_STATUS_OPTIONS,
   normalizePenaltyStatus,
 } from "@/lib/ops/penalty-status";
-import { COMMON_VIOLATION_SUGGESTIONS } from "@/lib/ops/violation-presets";
 import {
   cn,
   formatDateVi,
@@ -37,6 +36,18 @@ import type {
   PenaltyRecordView,
   PenaltyStatus,
 } from "@/types/domain";
+
+function stepPenaltyDays(
+  current: string,
+  delta: number,
+  min: number,
+  max: number
+): string {
+  const parsed = Number(current.replace(",", "."));
+  const base = Number.isFinite(parsed) ? parsed : min;
+  const next = Math.min(max, Math.max(min, Math.round((base + delta) * 10) / 10));
+  return String(next);
+}
 
 function shiftMonth(monthKey: string, delta: number): string {
   const m = monthKey.match(/^(\d{4})-(\d{2})$/);
@@ -166,10 +177,7 @@ export function EmployeeOpsPanel({
     const trimmedViolation = violation.trim();
     const trimmedCustom = customHandling.trim();
     const normalizedDays = days.trim().replace(",", ".");
-    const parsedDays =
-      penaltyMode === "custom"
-        ? Number(normalizedDays || 0)
-        : Number(normalizedDays);
+    const parsedDays = penaltyMode === "custom" ? 0 : Number(normalizedDays);
 
     if (quickForm === "penalty") {
       if (trimmedViolation.length < 3) {
@@ -323,6 +331,30 @@ export function EmployeeOpsPanel({
   async function submitSupplement(e: React.FormEvent) {
     e.preventDefault();
     if (!suppTarget) return;
+    const trimmedSuppCustom = suppCustom.trim();
+    const normalizedSuppDays = suppDays.trim().replace(",", ".");
+    const parsedSuppDays =
+      suppMode === "custom" ? 0 : Number(normalizedSuppDays);
+    if (suppMode === "custom" && trimmedSuppCustom.length < 3) {
+      setMsg({
+        type: "err",
+        text: "Vui lòng nhập hình thức xử lý bổ sung (tối thiểu 3 ký tự).",
+      });
+      return;
+    }
+    if (
+      suppMode === "days" &&
+      (normalizedSuppDays === "" ||
+        !Number.isFinite(parsedSuppDays) ||
+        parsedSuppDays < 0.5 ||
+        parsedSuppDays > 365)
+    ) {
+      setMsg({
+        type: "err",
+        text: "Số ngày phạt bổ sung không hợp lệ (từ 0.5 đến 365 ngày).",
+      });
+      return;
+    }
     setSaving(true);
     setMsg(null);
     try {
@@ -331,8 +363,8 @@ export function EmployeeOpsPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           supplementMode: suppMode,
-          additionalPenaltyDays: suppMode === "days" ? Number(suppDays) : Number(suppDays || 0),
-          customHandling: suppMode === "custom" ? suppCustom.trim() : null,
+          additionalPenaltyDays: parsedSuppDays,
+          customHandling: suppMode === "custom" ? trimmedSuppCustom : null,
           reason: suppReason.trim(),
         }),
       });
@@ -582,65 +614,133 @@ export function EmployeeOpsPanel({
               </div>
 
               {quickForm === "penalty" && (
-                <div className="space-y-1.5">
+                <div className="sm:col-span-2 space-y-2">
                   <label className="block font-semibold">Hình thức xử lý phạt</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {["0", "0.5", "1", "2", "3", "5"].map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => {
-                          setPenaltyMode("days");
-                          setDays(d);
-                        }}
-                        className={cn(
-                          "px-2.5 py-1.5 rounded-lg border font-mono font-bold cursor-pointer",
-                          penaltyMode === "days" && days === d
-                            ? "bg-red-700 text-white border-red-700"
-                            : "bg-white border-[#d6ddd5]"
-                        )}
-                      >
-                        {d === "0" ? "Nhắc (0ng)" : `${d} ng`}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPenaltyMode("custom");
-                        setDays("0");
-                      }}
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    <div
                       className={cn(
-                        "px-2.5 py-1.5 rounded-lg border font-bold cursor-pointer",
-                        penaltyMode === "custom"
-                          ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
-                          : "bg-white border-[#d6ddd5]"
+                        "rounded-lg border p-2.5 space-y-2 transition",
+                        penaltyMode === "days"
+                          ? "border-red-300 bg-red-50/40"
+                          : "border-[#d6ddd5] bg-white"
                       )}
                     >
-                      Khác (nhập tay)
-                    </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={penaltyMode === "days"}
+                          onClick={() => setPenaltyMode("days")}
+                          className="font-bold text-[#13221d] cursor-pointer"
+                        >
+                          Phạt theo số ngày
+                        </button>
+                        {penaltyMode === "days" && (
+                          <span className="text-[10px] font-semibold text-red-700">
+                            Đang chọn
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {["0", "0.5", "1", "2", "3", "5"].map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              setPenaltyMode("days");
+                              setDays(d);
+                            }}
+                            className={cn(
+                              "px-2.5 py-1 rounded-lg border font-mono font-bold cursor-pointer",
+                              penaltyMode === "days" && days === d
+                                ? "bg-red-700 text-white border-red-700"
+                                : "bg-white border-[#d6ddd5]"
+                            )}
+                          >
+                            {d === "0" ? "Nhắc (0ng)" : `${d} ng`}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-stretch rounded-lg border border-[#d6ddd5] bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          aria-label="Giảm số ngày phạt"
+                          onClick={() => {
+                            setPenaltyMode("days");
+                            setDays(stepPenaltyDays(days, -0.5, 0, 365));
+                          }}
+                          className="w-11 min-h-[42px] shrink-0 flex items-center justify-center border-r border-[#d6ddd5] bg-[#f7f8f5] hover:bg-stone-100 text-base font-bold text-[#13221d] cursor-pointer select-none"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min={penaltyMode === "days" ? 0 : undefined}
+                          max={penaltyMode === "days" ? 365 : undefined}
+                          required={penaltyMode === "days"}
+                          value={days}
+                          onFocus={() => setPenaltyMode("days")}
+                          onChange={(e) => {
+                            setPenaltyMode("days");
+                            setDays(e.target.value);
+                          }}
+                          className="flex-1 min-w-0 px-2.5 py-2 text-center text-base sm:text-sm bg-white font-mono font-bold focus:outline-none"
+                        />
+                        <span className="px-2 flex items-center text-[11px] font-semibold text-[#54665f] border-l border-[#e3e8e2] bg-[#fafbf9] shrink-0">
+                          ngày
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Tăng số ngày phạt"
+                          onClick={() => {
+                            setPenaltyMode("days");
+                            setDays(stepPenaltyDays(days, 0.5, 0, 365));
+                          }}
+                          className="w-11 min-h-[42px] shrink-0 flex items-center justify-center border-l border-[#d6ddd5] bg-[#f7f8f5] hover:bg-stone-100 text-base font-bold text-[#13221d] cursor-pointer select-none"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className={cn(
+                        "rounded-lg border p-2.5 space-y-2 transition flex flex-col justify-between",
+                        penaltyMode === "custom"
+                          ? "border-[#0f4c3a] bg-[#0f4c3a]/5"
+                          : "border-[#d6ddd5] bg-white"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          aria-pressed={penaltyMode === "custom"}
+                          onClick={() => setPenaltyMode("custom")}
+                          className="font-bold text-[#13221d] cursor-pointer"
+                        >
+                          Khác (nhập thủ công)
+                        </button>
+                        {penaltyMode === "custom" && (
+                          <span className="text-[10px] font-semibold text-[#0f4c3a]">
+                            Đang chọn
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        required={penaltyMode === "custom"}
+                        minLength={penaltyMode === "custom" ? 3 : undefined}
+                        value={customHandling}
+                        onFocus={() => setPenaltyMode("custom")}
+                        onChange={(e) => {
+                          setPenaltyMode("custom");
+                          setCustomHandling(e.target.value);
+                        }}
+                        placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP 1 tuần)..."
+                        className="w-full px-3 py-2 text-base sm:text-sm rounded-lg border border-[#d6ddd5] bg-white"
+                      />
+                    </div>
                   </div>
-                  {penaltyMode === "days" ? (
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step="0.1"
-                      min="0"
-                      max="365"
-                      required
-                      value={days}
-                      onChange={(e) => setDays(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-[#d6ddd5] bg-white font-mono"
-                    />
-                  ) : (
-                    <input
-                      required
-                      minLength={3}
-                      value={customHandling}
-                      onChange={(e) => setCustomHandling(e.target.value)}
-                      placeholder="Nhập thủ công cách xử lý phạt (VD: Cắt lượt VIP 1 tuần)..."
-                      className="w-full px-3 py-2 rounded-lg border border-[#0f4c3a]/40 bg-white"
-                    />
-                  )}
                 </div>
               )}
             </div>
@@ -649,23 +749,6 @@ export function EmployeeOpsPanel({
               <>
                 <div>
                   <label className="block font-semibold mb-1">Nội dung lỗi (*)</label>
-                  <div className="flex flex-wrap gap-1 mb-1.5">
-                    {COMMON_VIOLATION_SUGGESTIONS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setViolation(preset)}
-                        className={cn(
-                          "px-2 py-0.5 rounded-full text-[10px] font-medium border transition cursor-pointer text-left",
-                          violation === preset
-                            ? "bg-red-700 text-white border-red-700"
-                            : "bg-white border-[#d6ddd5] text-[#31443d] hover:bg-red-50 hover:border-red-200"
-                        )}
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                  </div>
                   <input
                     required
                     minLength={3}
@@ -1052,60 +1135,111 @@ export function EmployeeOpsPanel({
             <p className="text-[#54665f] bg-[#f7f8f5] p-2.5 rounded-xl border border-[#e3e8e2]">
               Lỗi gốc: <strong>{suppTarget.violationContent}</strong>
             </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setSuppMode("days")}
+            <div className="space-y-2.5">
+              <div
                 className={cn(
-                  "flex-1 py-2 rounded-xl border font-bold cursor-pointer",
+                  "rounded-xl border p-3 space-y-1.5 transition",
                   suppMode === "days"
-                    ? "bg-red-700 text-white border-red-700"
-                    : "bg-white border-[#d6ddd5]"
+                    ? "border-red-300 bg-red-50/40"
+                    : "border-[#d6ddd5] bg-[#fafbf9]"
                 )}
               >
-                Thêm ngày phạt
-              </button>
-              <button
-                type="button"
-                onClick={() => setSuppMode("custom")}
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={suppMode === "days"}
+                    onClick={() => setSuppMode("days")}
+                    className="font-bold text-[#13221d] cursor-pointer"
+                  >
+                    Số ngày phạt bổ sung
+                  </button>
+                  {suppMode === "days" && (
+                    <span className="text-[11px] font-semibold text-red-700">
+                      Đang chọn
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-stretch rounded-xl border border-[#d6ddd5] bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    aria-label="Giảm số ngày phạt bổ sung"
+                    onClick={() => {
+                      setSuppMode("days");
+                      setSuppDays(stepPenaltyDays(suppDays, -0.5, 0.5, 365));
+                    }}
+                    className="w-11 min-h-[42px] shrink-0 flex items-center justify-center border-r border-[#d6ddd5] bg-[#f7f8f5] hover:bg-stone-100 text-base font-bold text-[#13221d] cursor-pointer select-none"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min={suppMode === "days" ? 0.5 : undefined}
+                    max={suppMode === "days" ? 365 : undefined}
+                    required={suppMode === "days"}
+                    value={suppDays}
+                    onFocus={() => setSuppMode("days")}
+                    onChange={(e) => {
+                      setSuppMode("days");
+                      setSuppDays(e.target.value);
+                    }}
+                    className="flex-1 min-w-0 px-3 py-2 text-center font-mono text-base sm:text-sm font-bold focus:outline-none"
+                  />
+                  <span className="px-2.5 flex items-center text-xs font-semibold text-[#54665f] border-l border-[#e3e8e2] bg-[#fafbf9] shrink-0">
+                    ngày
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Tăng số ngày phạt bổ sung"
+                    onClick={() => {
+                      setSuppMode("days");
+                      setSuppDays(stepPenaltyDays(suppDays, 0.5, 0.5, 365));
+                    }}
+                    className="w-11 min-h-[42px] shrink-0 flex items-center justify-center border-l border-[#d6ddd5] bg-[#f7f8f5] hover:bg-stone-100 text-base font-bold text-[#13221d] cursor-pointer select-none"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div
                 className={cn(
-                  "flex-1 py-2 rounded-xl border font-bold cursor-pointer",
+                  "rounded-xl border p-3 space-y-1.5 transition",
                   suppMode === "custom"
-                    ? "bg-[#0f4c3a] text-[#f6e2b3] border-[#0f4c3a]"
-                    : "bg-white border-[#d6ddd5]"
+                    ? "border-[#0f4c3a] bg-[#0f4c3a]/5"
+                    : "border-[#d6ddd5] bg-[#fafbf9]"
                 )}
               >
-                Khác (nhập thủ công)
-              </button>
-            </div>
-            {suppMode === "days" ? (
-              <div>
-                <label className="block font-semibold mb-1">Số ngày phạt bổ sung</label>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={suppMode === "custom"}
+                    onClick={() => setSuppMode("custom")}
+                    className="font-bold text-[#13221d] cursor-pointer"
+                  >
+                    Khác (nhập thủ công)
+                  </button>
+                  {suppMode === "custom" && (
+                    <span className="text-[11px] font-semibold text-[#0f4c3a]">
+                      Đang chọn
+                    </span>
+                  )}
+                </div>
                 <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="365"
-                  required
-                  value={suppDays}
-                  onChange={(e) => setSuppDays(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] font-mono"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block font-semibold mb-1">
-                  Hình thức xử lý bổ sung (*)
-                </label>
-                <input
-                  required
+                  required={suppMode === "custom"}
+                  minLength={suppMode === "custom" ? 3 : undefined}
                   value={suppCustom}
-                  onChange={(e) => setSuppCustom(e.target.value)}
+                  onFocus={() => setSuppMode("custom")}
+                  onChange={(e) => {
+                    setSuppMode("custom");
+                    setSuppCustom(e.target.value);
+                  }}
                   placeholder="VD: Trực vệ sinh khu vực bag drop 3 ngày..."
-                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5]"
+                  className="w-full px-3 py-2 rounded-xl border border-[#d6ddd5] bg-white text-base sm:text-sm"
                 />
               </div>
-            )}
+            </div>
             <div>
               <label className="block font-semibold mb-1">
                 Lý do bổ sung xử lý phạt (bắt buộc ≥ 10 ký tự)

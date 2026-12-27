@@ -192,17 +192,29 @@ export async function buildFeeGuestReportWorkbookBytes(
     cell.border = THIN_BORDER;
   });
 
+  const exportRoster = report.roster.filter(
+    (r) => r.positionCode !== "SECRETARY"
+  );
+  const secretaryEmployeeIds = new Set(
+    report.roster
+      .filter((r) => r.positionCode === "SECRETARY")
+      .map((r) => r.employeeId)
+  );
+  const exportEntries = report.entries.filter(
+    (e) => !secretaryEmployeeIds.has(e.employeeId)
+  );
+
   const rosterMap = new Map<string, FeeGuestReportRosterItem>(
-    report.roster.map((r) => [r.employeeId, r])
+    exportRoster.map((r) => [r.employeeId, r])
   );
   const rosterOrderMap = new Map<string, number>(
-    report.roster.map((r, idx) => [r.employeeId, idx])
+    exportRoster.map((r, idx) => [r.employeeId, idx])
   );
 
   // Track per-(employeeId, feeDate) round sequence (1, 2, 3...)
   const roundCounter = new Map<string, number>();
   const entryRoundMap = new Map<string, number>();
-  for (const entry of report.entries) {
+  for (const entry of exportEntries) {
     const key = `${entry.employeeId}::${entry.feeDate}`;
     const nextRound = (roundCounter.get(key) ?? 0) + 1;
     roundCounter.set(key, nextRound);
@@ -213,13 +225,13 @@ export async function buildFeeGuestReportWorkbookBytes(
 
   if (isSingleDay) {
     const entriesByEmp = new Map<string, FeeGuestReportEntryItem[]>();
-    for (const entry of report.entries) {
+    for (const entry of exportEntries) {
       const list = entriesByEmp.get(entry.employeeId) ?? [];
       list.push(entry);
       entriesByEmp.set(entry.employeeId, list);
     }
 
-    for (const caddie of report.roster) {
+    for (const caddie of exportRoster) {
       const empEntries = entriesByEmp.get(caddie.employeeId) ?? [];
       const isLeader = caddie.positionCode === "TEAM_LEADER";
       const rowsToWrite: Array<FeeGuestReportEntryItem | null> =
@@ -289,7 +301,7 @@ export async function buildFeeGuestReportWorkbookBytes(
       }
     }
   } else {
-    const sortedEntries = [...report.entries].sort((a, b) => {
+    const sortedEntries = [...exportEntries].sort((a, b) => {
       if (a.feeDate !== b.feeDate) return a.feeDate.localeCompare(b.feeDate);
       const orderA = rosterOrderMap.get(a.employeeId) ?? 999_999;
       const orderB = rosterOrderMap.get(b.employeeId) ?? 999_999;

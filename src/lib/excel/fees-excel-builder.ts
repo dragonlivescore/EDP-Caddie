@@ -118,6 +118,9 @@ export function populateFeePeriodWorkbook(
   const [yearStr, monthStr] = overview.periodCode.split("-");
   const mmYyyy = `${monthStr ?? "01"}/${yearStr ?? "2026"}`;
   const dates = overview.dates;
+  const exportRows = overview.byCaddie.filter(
+    (row) => row.positionCode !== "SECRETARY"
+  );
   const dateStartCol = 8; // Column H
   const dateEndCol = dateStartCol + dates.length - 1;
   const totalCol = dateEndCol + 1;
@@ -211,7 +214,7 @@ export function populateFeePeriodWorkbook(
 
     // Data rows (Row 3+)
     let totalCaLv = 0;
-    overview.byCaddie.forEach((rowData, rowIdx) => {
+    exportRows.forEach((rowData, rowIdx) => {
       const excelRowNum = rowIdx + 3;
       const row = sheet.getRow(excelRowNum);
       row.height = 20;
@@ -303,11 +306,10 @@ export function populateFeePeriodWorkbook(
       }
     });
 
-    const lastDataRow =
-      overview.byCaddie.length > 0 ? overview.byCaddie.length + 2 : 2;
+    const lastDataRow = exportRows.length > 0 ? exportRows.length + 2 : 2;
 
     // Grand total footer row separated by 1 blank row & NO merged cells so Sort/Filter works cleanly
-    if (overview.byCaddie.length > 0) {
+    if (exportRows.length > 0) {
       const firstDataRow = 3;
       const footerRowNum = lastDataRow + 2;
       const footerRow = sheet.getRow(footerRowNum);
@@ -326,7 +328,7 @@ export function populateFeePeriodWorkbook(
       dates.forEach((d, dIdx) => {
         const col = dateStartCol + dIdx;
         const colLetter = columnIndexToLetter(col);
-        const dayTotal = overview.byCaddie.reduce(
+        const dayTotal = exportRows.reduce(
           (acc, r) => acc + (getCategoryDayMap(r, category)[d.iso] ?? 0),
           0
         );

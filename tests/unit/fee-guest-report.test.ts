@@ -189,4 +189,108 @@ describe("Daily Guest Report Excel Export (Báo cáo khách hàng hàng ngày)",
     expect(sheet!.getRow(4).getCell(8).value).toBe("Fee đèn");
     expect(sheet!.getRow(4).getCell(9).value).toBe("");
   });
+
+  it("excludes SECRETARY rows and their fee entries from single-day and multi-day guest reports", async () => {
+    const db = loadSandboxDb();
+    const secretaryPosition = db.positions.find((p) => p.code === "SECRETARY");
+    const secretary = secretaryPosition
+      ? db.employees.find(
+          (e) =>
+            e.positionId === secretaryPosition.id &&
+            e.employmentStatus !== "resigned"
+        )
+      : undefined;
+    const caddie = db.employees.find(
+      (e) =>
+        e.cdCode &&
+        e.positionId !== secretaryPosition?.id &&
+        e.employmentStatus !== "resigned"
+    )!;
+    const caddiePos = db.positions.find((p) => p.id === caddie.positionId);
+    const caddieTeam = db.teams.find((t) => t.id === caddie.teamId);
+
+    const syntheticSecretaryId = secretary?.id ?? "emp-synthetic-secretary";
+    const syntheticSecretaryName = secretary?.fullName ?? "Thư Ký Test";
+
+    const baseRoster = [
+      {
+        employeeId: syntheticSecretaryId,
+        fullName: syntheticSecretaryName,
+        cdCode: secretary?.cdCode ?? "35",
+        employeeCode: secretary?.employeeCode ?? "GF000126",
+        positionCode: "SECRETARY",
+        teamCode: null,
+      },
+      {
+        employeeId: caddie.id,
+        fullName: caddie.fullName,
+        cdCode: caddie.cdCode,
+        employeeCode: caddie.employeeCode,
+        positionCode: caddiePos?.code ?? "CADDIE",
+        teamCode: caddieTeam?.code ?? null,
+      },
+    ];
+    const baseEntries = [
+      {
+        id: "entry-sec-1",
+        employeeId: syntheticSecretaryId,
+        feeDate: "2026-12-26",
+        feeCategory: "daily" as const,
+        holes: 18 as const,
+        feeValue: 1,
+        guestName: "Khách Thư Ký",
+        bdcLast4: "0001",
+        cartNumber: "01",
+        note: null,
+        recordedByName: "Caddie Master",
+        createdAt: "2026-12-26T08:00:00.000Z",
+      },
+      {
+        id: "entry-cd-1",
+        employeeId: caddie.id,
+        feeDate: "2026-12-26",
+        feeCategory: "daily" as const,
+        holes: 18 as const,
+        feeValue: 1,
+        guestName: "Khách Caddie",
+        bdcLast4: "0002",
+        cartNumber: "02",
+        note: null,
+        recordedByName: "Caddie Master",
+        createdAt: "2026-12-26T08:05:00.000Z",
+      },
+    ];
+
+    // Single-day check
+    const singleBytes = await buildFeeGuestReportWorkbookBytes({
+      startDate: "2026-12-26",
+      endDate: "2026-12-26",
+      roster: baseRoster,
+      entries: baseEntries,
+    });
+    const singleWb = new ExcelJS.Workbook();
+    await singleWb.xlsx.load(Buffer.from(singleBytes) as unknown as ArrayBuffer);
+    const singleSheet = singleWb.getWorksheet("26-12-2026")!;
+    const singleNames: unknown[] = [];
+    singleSheet.eachRow((row, rowNumber) => {
+      if (rowNumber >= 3) singleNames.push(row.getCell(1).value);
+    });
+    expect(singleNames).toEqual([caddie.fullName]);
+
+    // Multi-day check
+    const multiBytes = await buildFeeGuestReportWorkbookBytes({
+      startDate: "2026-12-25",
+      endDate: "2026-12-26",
+      roster: baseRoster,
+      entries: baseEntries,
+    });
+    const multiWb = new ExcelJS.Workbook();
+    await multiWb.xlsx.load(Buffer.from(multiBytes) as unknown as ArrayBuffer);
+    const multiSheet = multiWb.getWorksheet("Báo cáo khách hàng")!;
+    const multiNames: unknown[] = [];
+    multiSheet.eachRow((row, rowNumber) => {
+      if (rowNumber >= 3) multiNames.push(row.getCell(2).value);
+    });
+    expect(multiNames).toEqual([caddie.fullName]);
+  });
 });

@@ -520,9 +520,7 @@ export function OpsTrackerClient({
     const trimmedCustomHandling = customHandling.trim();
     const normalizedDaysStr = penaltyDays.trim().replace(",", ".");
     const parsedPenaltyDays =
-      penaltyMode === "custom"
-        ? Number(normalizedDaysStr || 0)
-        : Number(normalizedDaysStr);
+      penaltyMode === "custom" ? 0 : Number(normalizedDaysStr);
 
     if (quickType === "penalty") {
       if (trimmedViolation.length < 3) {
@@ -775,6 +773,24 @@ export function OpsTrackerClient({
     e.preventDefault();
     if (!suppTarget) return;
     setSuppError(null);
+    const trimmedSuppCustom = suppCustom.trim();
+    const normalizedSuppDays = suppDays.trim().replace(",", ".");
+    const parsedSuppDays =
+      suppMode === "custom" ? 0 : Number(normalizedSuppDays);
+    if (suppMode === "custom" && trimmedSuppCustom.length < 3) {
+      setSuppError("Vui lòng nhập hình thức xử lý bổ sung (tối thiểu 3 ký tự).");
+      return;
+    }
+    if (
+      suppMode === "days" &&
+      (normalizedSuppDays === "" ||
+        !Number.isFinite(parsedSuppDays) ||
+        parsedSuppDays < 0.5 ||
+        parsedSuppDays > 365)
+    ) {
+      setSuppError("Số ngày phạt bổ sung không hợp lệ (từ 0.5 đến 365 ngày).");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch(`/api/ops/penalties/${suppTarget.id}/supplement`, {
@@ -782,9 +798,8 @@ export function OpsTrackerClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           supplementMode: suppMode,
-          additionalPenaltyDays:
-            suppMode === "days" ? Number(suppDays) : Number(suppDays || 0),
-          customHandling: suppMode === "custom" ? suppCustom.trim() : null,
+          additionalPenaltyDays: parsedSuppDays,
+          customHandling: suppMode === "custom" ? trimmedSuppCustom : null,
           reason: suppReason.trim(),
         }),
       });

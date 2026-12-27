@@ -27,6 +27,9 @@ export async function GET(request: Request) {
       teamId,
       includeVoided: false,
     });
+    const exportByCaddie = overview.byCaddie.filter(
+      (row) => row.positionCode !== "SECRETARY"
+    );
 
     const fileName = getFeeExportFileName(overview.periodCode);
 
@@ -35,7 +38,7 @@ export async function GET(request: Request) {
       await repo.recordFeeExportAudit(session, {
         periodCode: overview.periodCode,
         teamId: teamId ?? null,
-        rowCount: overview.byCaddie.length,
+        rowCount: exportByCaddie.length,
       });
 
       return NextResponse.json(
@@ -45,7 +48,7 @@ export async function GET(request: Request) {
             overview: {
               periodCode: overview.periodCode,
               dates: overview.dates,
-              byCaddie: overview.byCaddie,
+              byCaddie: exportByCaddie,
             },
           },
         },
@@ -59,12 +62,15 @@ export async function GET(request: Request) {
     }
 
     const { buildFeePeriodWorkbook } = await import("@/lib/excel/fees-excel");
-    const buffer = await buildFeePeriodWorkbook(overview);
+    const buffer = await buildFeePeriodWorkbook({
+      ...overview,
+      byCaddie: exportByCaddie,
+    });
 
     await repo.recordFeeExportAudit(session, {
       periodCode: overview.periodCode,
       teamId: teamId ?? null,
-      rowCount: overview.byCaddie.length,
+      rowCount: exportByCaddie.length,
     });
 
     return new NextResponse(new Uint8Array(buffer), {
