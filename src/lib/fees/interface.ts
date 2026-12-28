@@ -120,7 +120,7 @@ export interface SetFeePeriodStatusInput {
 }
 
 export interface FeeRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
 
   getFeePeriodOverviewForUser(
     actor: SessionUser,

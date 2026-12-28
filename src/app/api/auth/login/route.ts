@@ -348,16 +348,35 @@ export async function POST(request: Request) {
         }
       }
 
-      const { data: roleRows } = await userScopedClient
-        .from("user_roles")
-        .select("roles(code)")
-        .eq("user_id", data.user.id);
+      const [{ data: roleRows }, { data: roleDefs }] = await Promise.all([
+        userScopedClient
+          .from("user_roles")
+          .select("role_id")
+          .eq("user_id", data.user.id),
+        userScopedClient.from("roles").select("id, code"),
+      ]);
+
+      const roleCodeById = new Map<string, RoleCode>();
+      if (Array.isArray(roleDefs)) {
+        for (const def of roleDefs) {
+          if (typeof def.id === "string" && typeof def.code === "string") {
+            roleCodeById.set(def.id, def.code as RoleCode);
+          }
+        }
+      }
 
       const roles: RoleCode[] = [];
-      for (const row of roleRows || []) {
-        const roleObj = row.roles as unknown as { code?: RoleCode } | null;
-        if (roleObj?.code && !roles.includes(roleObj.code)) {
-          roles.push(roleObj.code);
+      for (const row of Array.isArray(roleRows) ? roleRows : []) {
+        const r = row as {
+          role_id?: unknown;
+          roles?: { code?: RoleCode } | null;
+        };
+        const code =
+          (typeof r.role_id === "string"
+            ? roleCodeById.get(r.role_id)
+            : undefined) ?? r.roles?.code;
+        if (code && !roles.includes(code)) {
+          roles.push(code);
         }
       }
       if (roles.length === 0) roles.push("caddy_employee");

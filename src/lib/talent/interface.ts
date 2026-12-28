@@ -74,7 +74,7 @@ export interface ExecutiveReportData {
 }
 
 export interface TalentRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
 
   getAssessmentDeltaForEmployee(
     actor: SessionUser,

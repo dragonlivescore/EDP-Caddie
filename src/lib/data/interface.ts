@@ -42,7 +42,7 @@ export interface AppendAuditLogInput {
 }
 
 export interface DataRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
 
   resetSandboxDatabase(actor: SessionUser): Promise<void>;
   appendAuditLog(params: AppendAuditLogInput): Promise<AuditLogEntry>;

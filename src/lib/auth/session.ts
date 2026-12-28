@@ -75,36 +75,62 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
     } = await supabase.auth.getUser();
     if (!user) return null;
 
-    const [{ data: profile, error: profileError }, { data: roleRows }, { data: empRow }] =
-      await Promise.all([
-        supabase
-          .from("users")
-          .select("id, email, full_name, is_active, must_change_password")
-          .eq("id", user.id)
-          .maybeSingle(),
-        supabase
-          .from("user_roles")
-          .select("scope_team_id, roles(code)")
-          .eq("user_id", user.id),
-        supabase
-          .from("employees")
-          .select("id, cd_code, team_id")
-          .eq("user_id", user.id)
-          .maybeSingle(),
-      ]);
+    const [
+      { data: profile, error: profileError },
+      { data: roleRows },
+      { data: roleDefs },
+      { data: empRow },
+    ] = await Promise.all([
+      supabase
+        .from("users")
+        .select("id, email, full_name, is_active, must_change_password")
+        .eq("id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("user_roles")
+        .select("role_id, scope_team_id")
+        .eq("user_id", user.id),
+      supabase.from("roles").select("id, code"),
+      supabase
+        .from("employees")
+        .select("id, cd_code, team_id")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
 
     // Fail-closed: nếu không đọc được hồ sơ hoặc tài khoản đã bị khóa -> từ chối phiên
     if (profileError || !profile || profile.is_active === false) return null;
 
+    const roleCodeById = new Map<string, RoleCode>();
+    if (Array.isArray(roleDefs)) {
+      for (const def of roleDefs) {
+        if (typeof def.id === "string" && typeof def.code === "string") {
+          roleCodeById.set(def.id, def.code as RoleCode);
+        }
+      }
+    }
+
     const roles: RoleCode[] = [];
     const scopedTeamIds: string[] = [];
-    for (const row of roleRows || []) {
-      const roleObj = row.roles as unknown as { code?: RoleCode } | null;
-      if (roleObj?.code && !roles.includes(roleObj.code)) {
-        roles.push(roleObj.code);
+    for (const row of Array.isArray(roleRows) ? roleRows : []) {
+      const r = row as {
+        role_id?: unknown;
+        scope_team_id?: unknown;
+        roles?: { code?: RoleCode } | null;
+      };
+      const code =
+        (typeof r.role_id === "string"
+          ? roleCodeById.get(r.role_id)
+          : undefined) ?? r.roles?.code;
+      if (code && !roles.includes(code)) {
+        roles.push(code);
       }
-      if (row.scope_team_id && !scopedTeamIds.includes(row.scope_team_id)) {
-        scopedTeamIds.push(row.scope_team_id);
+      if (
+        typeof r.scope_team_id === "string" &&
+        r.scope_team_id &&
+        !scopedTeamIds.includes(r.scope_team_id)
+      ) {
+        scopedTeamIds.push(r.scope_team_id);
       }
     }
     if (roles.length === 0) roles.push("caddy_employee");

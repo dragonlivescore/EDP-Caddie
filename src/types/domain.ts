@@ -219,7 +219,7 @@ export interface SessionUser {
   employeeId: string | null;
   cdCode?: string | null;
   mustChangePassword?: boolean;
-  mode: "supabase" | "sandbox";
+  mode: "postgres" | "supabase" | "sandbox";
 }
 
 // =============================================================================

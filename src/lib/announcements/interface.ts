@@ -21,7 +21,7 @@ export interface UpdateAnnouncementInput {
 }
 
 export interface AnnouncementRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
   listActiveAnnouncements(nowIso?: string): Promise<BulletinAnnouncement[]>;
   listAllAnnouncementsForAdmin(actor: SessionUser): Promise<BulletinAnnouncement[]>;
   createAnnouncementForUser(

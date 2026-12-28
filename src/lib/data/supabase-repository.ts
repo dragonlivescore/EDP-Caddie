@@ -148,20 +148,32 @@ const DB_TRIGGER_AUTO_HISTORY_TYPES = new Set([
   "status_change",
 ]);
 
-export class SupabaseDataRepository implements DataRepository {
-  readonly mode = "supabase" as const;
+export interface SupabaseDataRepositoryOptions {
+  hasDbTriggers?: boolean;
+  mode?: "postgres" | "supabase";
+}
 
-  constructor(private readonly customClientFactory?: SupabaseClientFactory) {}
+export class SupabaseDataRepository implements DataRepository {
+  readonly mode: "postgres" | "supabase";
+  private readonly hasDbTriggers: boolean;
+
+  constructor(
+    private readonly customClientFactory?: SupabaseClientFactory,
+    options?: SupabaseDataRepositoryOptions
+  ) {
+    this.mode = options?.mode ?? "supabase";
+    this.hasDbTriggers = options?.hasDbTriggers ?? !customClientFactory;
+  }
 
   /**
-   * Trên Supabase thật, trigger `trg_employees_auto_history` đã tự động chèn các sự kiện
+   * Trên Postgres / Supabase thật, trigger `trg_employees_auto_history` đã tự động chèn các sự kiện
    * lifecycle vào `employee_history`. Lọc bỏ các loại này để tránh chèn trùng vĩnh viễn.
    * (Giữ nguyên khi chạy test với customClientFactory giả lập không có Postgres trigger.)
    */
   private filterManualHistoryEvents(
     events: EmployeeHistoryEvent[]
   ): EmployeeHistoryEvent[] {
-    if (this.customClientFactory) return events;
+    if (!this.hasDbTriggers) return events;
     return events.filter((ev) => !DB_TRIGGER_AUTO_HISTORY_TYPES.has(ev.eventType));
   }
 

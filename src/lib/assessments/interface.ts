@@ -48,7 +48,7 @@ export interface MonthlyCarryForwardResult {
 }
 
 export interface AssessmentRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
 
   getAssessmentsHubDataForUser(
     actor: SessionUser,

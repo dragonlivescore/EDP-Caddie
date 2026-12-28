@@ -86,7 +86,7 @@ export function AdminNavShell({
   userName: string;
   userCdCode?: string | null;
   scopeNote: string;
-  mode: "supabase" | "sandbox";
+  mode: "postgres" | "supabase" | "sandbox";
   hasEmployeeProfile: boolean;
   children: React.ReactNode;
 }) {

@@ -62,9 +62,14 @@ import type {
 } from "@/types/domain";
 
 export class SupabaseFeeRepository implements FeeRepository {
-  readonly mode = "supabase" as const;
+  readonly mode: "postgres" | "supabase";
 
-  constructor(private readonly customClientFactory?: SupabaseClientFactory) {}
+  constructor(
+    private readonly customClientFactory?: SupabaseClientFactory,
+    mode: "postgres" | "supabase" = "supabase"
+  ) {
+    this.mode = mode;
+  }
 
   private async getClient(): Promise<SupabaseLikeClient> {
     const client = this.customClientFactory

@@ -5,6 +5,7 @@ import { loadSandboxDb } from "@/lib/data/repository";
 import { getFeeRepository } from "@/lib/fees/provider";
 import { VALID_FEE_HOLES } from "@/lib/fees/period";
 import { canSignSelfFee, hasPermission } from "@/lib/rbac/permissions";
+import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import { formatDateVi, isValidIsoCalendarDate } from "@/lib/utils";
 import type { FeeCategory } from "@/types/domain";
@@ -75,11 +76,14 @@ export async function GET(request: Request) {
         );
       }
       let duplicateCount = 0;
-      if (repo.mode === "supabase") {
-        const adminClient = createSupabaseAdminClient();
-        if (adminClient) {
+      if (repo.mode === "postgres" || repo.mode === "supabase") {
+        const dbClient =
+          repo.mode === "postgres"
+            ? getPostgresQueryClient()
+            : createSupabaseAdminClient();
+        if (dbClient) {
           try {
-            const { count } = await adminClient
+            const { count } = await dbClient
               .from("fee_entries")
               .select("id", { count: "exact", head: true })
               .eq("fee_date", feeDate)
@@ -190,11 +194,14 @@ export async function POST(request: Request) {
     const bdcTrimmed = (created.bdcLast4 ?? "").trim();
     if (bdcTrimmed) {
       let otherBdcCount = 0;
-      if (repo.mode === "supabase") {
-        const adminClient = createSupabaseAdminClient();
-        if (adminClient) {
+      if (repo.mode === "postgres" || repo.mode === "supabase") {
+        const dbClient =
+          repo.mode === "postgres"
+            ? getPostgresQueryClient()
+            : createSupabaseAdminClient();
+        if (dbClient) {
           try {
-            const { count } = await adminClient
+            const { count } = await dbClient
               .from("fee_entries")
               .select("id", { count: "exact", head: true })
               .eq("fee_date", created.feeDate)

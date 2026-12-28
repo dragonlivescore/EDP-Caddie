@@ -38,6 +38,8 @@ import {
   listTrainingSessionsForUser,
 } from "@/lib/idp/repository";
 import { canReadOpsForEmployee } from "@/lib/rbac/permissions";
+import { isPostgresConfigured } from "@/lib/postgres/config";
+import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -80,6 +82,9 @@ async function resolveBootstrapSupabaseClient(
 ): Promise<SupabaseLikeClient | null> {
   if (customClientFactory) {
     return customClientFactory();
+  }
+  if (isPostgresConfigured()) {
+    return getPostgresQueryClient();
   }
   if (!isSupabaseConfigured()) {
     return null;

@@ -55,7 +55,7 @@ export interface TrainingSessionsResult {
 }
 
 export interface IdpTrainingRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
 
   listIdpHubForUser(
     actor: SessionUser,

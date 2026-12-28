@@ -23,7 +23,7 @@ export interface NotificationListResult {
 }
 
 export interface NotificationRepository {
-  readonly mode: "sandbox" | "supabase";
+  readonly mode: "postgres" | "supabase" | "sandbox";
 
   listNotificationsForUser(
     user: SessionUser,

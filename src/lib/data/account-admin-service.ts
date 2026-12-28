@@ -115,38 +115,66 @@ async function fetchSupabaseUserWithRoles(
   employeeCode: string | null;
   cdCode: string | null;
 } | null> {
-  const [{ data: userRow, error: uErr }, { data: roleRows, error: rErr }, { data: empRow }] =
-    await Promise.all([
-      admin
-        .from("users")
-        .select(
-          "id, email, full_name, is_active, last_login_at, must_change_password, password_changed_at, password_reset_by, password_reset_at, created_at"
-        )
-        .eq("id", userId)
-        .maybeSingle(),
-      admin
-        .from("user_roles")
-        .select("user_id, scope_team_id, roles(code)")
-        .eq("user_id", userId),
-      admin
-        .from("employees")
-        .select("id, employee_code, cd_code")
-        .eq("user_id", userId)
-        .maybeSingle(),
-    ]);
+  const [
+    { data: userRow, error: uErr },
+    { data: roleRows, error: rErr },
+    { data: roleDefs, error: rDefErr },
+    { data: empRow },
+  ] = await Promise.all([
+    admin
+      .from("users")
+      .select(
+        "id, email, full_name, is_active, last_login_at, must_change_password, password_changed_at, password_reset_by, password_reset_at, created_at"
+      )
+      .eq("id", userId)
+      .maybeSingle(),
+    admin
+      .from("user_roles")
+      .select("user_id, role_id, scope_team_id")
+      .eq("user_id", userId),
+    admin.from("roles").select("id, code"),
+    admin
+      .from("employees")
+      .select("id, employee_code, cd_code")
+      .eq("user_id", userId)
+      .maybeSingle(),
+  ]);
 
   if (uErr) throw new Error(`Lỗi đọc tài khoản: ${uErr.message}`);
   if (rErr) throw new Error(`Lỗi đọc vai trò tài khoản: ${rErr.message}`);
+  if (rDefErr) throw new Error(`Lỗi đọc danh mục vai trò: ${rDefErr.message}`);
   if (!userRow) return null;
+
+  const roleCodeById = new Map<string, string>();
+  if (Array.isArray(roleDefs)) {
+    for (const def of roleDefs) {
+      if (typeof def.id === "string" && typeof def.code === "string") {
+        roleCodeById.set(def.id, def.code);
+      }
+    }
+  }
+  const flatRoleRows = (Array.isArray(roleRows) ? roleRows : []).map((row) => {
+    const r = row as {
+      user_id?: unknown;
+      role_id?: unknown;
+      scope_team_id?: unknown;
+      roles?: { code?: unknown } | Array<{ code?: unknown }> | null;
+    };
+    return {
+      user_id: r.user_id,
+      scope_team_id: r.scope_team_id,
+      role_code:
+        typeof r.role_id === "string"
+          ? roleCodeById.get(r.role_id) ?? undefined
+          : undefined,
+      roles: r.roles,
+    };
+  });
 
   return {
     user: rowToUserAccount({
       userRow: userRow as Record<string, unknown>,
-      roleRows: (roleRows ?? []) as Array<{
-        user_id?: unknown;
-        scope_team_id?: unknown;
-        roles?: { code?: unknown } | Array<{ code?: unknown }> | null;
-      }>,
+      roleRows: flatRoleRows,
       employeeId: (empRow?.id as string | undefined) ?? null,
     }),
     employeeCode: (empRow?.employee_code as string | undefined) ?? null,

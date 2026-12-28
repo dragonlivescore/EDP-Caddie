@@ -640,7 +640,7 @@ export async function loadSnapshotFromSupabase(
       : Promise.resolve([]),
     scope.users || scope.userRolesOnly
       ? selectAllRows(client, "user_roles", {
-          select: "user_id, scope_team_id, roles(code)",
+          select: "user_id, role_id, scope_team_id",
         })
       : Promise.resolve([]),
     scope.auditLogs
@@ -887,9 +887,35 @@ export async function loadSnapshotFromSupabase(
   );
   db.attendanceMarks = attRows.map(rowToAttendanceMark);
 
+  const needsRoleDefs =
+    (scope.users || scope.userRolesOnly) &&
+    userRoleRows.some(
+      (rr) =>
+        typeof rr.role_id === "string" &&
+        typeof rr.role_code !== "string" &&
+        !rr.roles
+    );
+  const roleDefRows = needsRoleDefs
+    ? await selectAllRows(client, "roles", { select: "id, code" })
+    : [];
+  const roleCodeById = new Map<string, string>();
+  for (const def of roleDefRows) {
+    if (typeof def.id === "string" && typeof def.code === "string") {
+      roleCodeById.set(def.id, def.code);
+    }
+  }
+  const resolvedUserRoleRows: SqlRow[] = userRoleRows.map((rr) => {
+    if (typeof rr.role_code === "string" || rr.roles) {
+      return rr;
+    }
+    const resolvedCode =
+      typeof rr.role_id === "string" ? roleCodeById.get(rr.role_id) : undefined;
+    return resolvedCode ? { ...rr, role_code: resolvedCode } : rr;
+  });
+
   if (scope.users || scope.userRolesOnly) {
     const assistantIds = new Set<string>();
-    for (const rr of userRoleRows) {
+    for (const rr of resolvedUserRoleRows) {
       const uid = typeof rr.user_id === "string" ? rr.user_id : "";
       if (!uid) continue;
       let roleCode: string | null = null;
@@ -918,7 +944,7 @@ export async function loadSnapshotFromSupabase(
       if (e.userId) empByUserId.set(e.userId, e.id);
     }
     const rolesByUserId = new Map<string, SqlRow[]>();
-    for (const rr of userRoleRows) {
+    for (const rr of resolvedUserRoleRows) {
       const uid = typeof rr.user_id === "string" ? rr.user_id : "";
       if (!uid) continue;
       const list = rolesByUserId.get(uid) ?? [];
