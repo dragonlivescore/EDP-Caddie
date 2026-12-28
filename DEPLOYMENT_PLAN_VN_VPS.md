@@ -418,10 +418,10 @@ Sau khi 7 Task trên đã hoàn tất ở nhánh `feat/vps-postgres`:
 1. Thuê **Cloud VPS VN (`1 vCPU · 2 GB RAM · 20 GB SSD Enterprise/NVMe`, Ubuntu 24.04)**, gắn SSH key.
 2. Upload `setup-ubuntu24.sh` và `edp-caddie-release.tar.gz` lên VPS qua `scp` → chạy `sudo bash setup-ubuntu24.sh`.
 3. Điền `/etc/edp-caddie/edp.env`, kích hoạt `cloudflared service install <TUNNEL_TOKEN>`.
-4. Trên Cloudflare Zero Trust Tunnel: trỏ subdomain tạm `test-edp.<domain>` → `http://127.0.0.1:3000`.
-5. Trên Cloudflare Caching Rules cho domain EDP:
-   - Rule 1: URI Path bắt đầu bằng `/_next/static/` hoặc `/api/avatars/` → **Cache Everything** (Edge TTL 1 tháng).
-   - Rule 2: Các đường dẫn còn lại → **Bypass Cache** (tuyệt đối không cache HTML/API động).
+4. Trên Cloudflare Zero Trust Tunnel: trỏ subdomain tạm `test-edp.dragonlivescore.com` → `http://127.0.0.1:3000` *(tạo một Tunnel riêng cho VPS EDP, tách biệt hoàn toàn với dự án `dragonlivescore` trên Cloudflare Pages)*.
+5. Trên Cloudflare Caching Rules của Zone `dragonlivescore.com` *(lưu ý dùng chung Zone với Livescore nên **BẮT BUỘC** lọc theo `Hostname` để không ảnh hưởng cache của `dragonlivescore.com`)*:
+   - Rule 1: `(Hostname is in {"caddie.dragonlivescore.com", "test-edp.dragonlivescore.com"})` **AND** `(URI Path starts with "/_next/static/" OR URI Path starts with "/api/avatars/")` → **Cache Everything** (Edge TTL 1 tháng).
+   - Rule 2: `(Hostname is in {"caddie.dragonlivescore.com", "test-edp.dragonlivescore.com"})` → **Bypass Cache** (đặt sau Rule 1; tuyệt đối không cache HTML/API động của EDP nhưng giữ nguyên cơ chế cache của `dragonlivescore.com`).
 6. Nạp thử dữ liệu lên VPS và mở `https://test-edp.<domain>` trên điện thoại 4G kiểm tra thực tế.
 
 ### Bước C: Cắt chuyển chính thức lúc `00:30 – 01:30` sáng *(Downtime ~5–10 phút)*
@@ -429,7 +429,9 @@ Sau khi 7 Task trên đã hoàn tất ở nhánh `feat/vps-postgres`:
 2. **Chép sạch lần cuối sang VPS (2 phút):** Chạy `migrate-from-supabase.mjs` lấy bản dữ liệu mới nhất tới giây cuối cùng + ảnh avatar mới.
 3. **Đối soát tự động (1 phút):** Chạy `verify-migration.mjs` → chỉ đi tiếp khi kết quả báo **PASS 100% số dòng trên cả 44 bảng**.
 4. **Kiểm tra nhanh (2 phút):** Đăng nhập trên `test-edp.<domain>`, đối chiếu lượt ký fee mới nhất cuối ngày hôm trước đã hiện đủ.
-5. **Đổi tuyến DNS (1 phút):** Trong Cloudflare Zero Trust Tunnel, chuyển Public Hostname chính thức của EDP Caddie về `http://127.0.0.1:3000` (qua Cloudflare Proxy nên nhận ngay < 30 giây), tắt Maintenance Rule.
+5. **Đổi tuyến DNS (1 phút):**
+   - Vào **Cloudflare Dashboard → Workers & Pages → `edp-caddie` → Settings → Domains & Routes**, **gỡ** custom domain `caddie.dragonlivescore.com` khỏi Worker cũ *(bắt buộc gỡ trước để tránh trùng bản ghi DNS hoặc bị Worker cũ chặn traffic)*.
+   - Trong **Cloudflare Zero Trust Tunnel** của VPS EDP, gắn Public Hostname chính thức `caddie.dragonlivescore.com` → `http://127.0.0.1:3000` (qua Cloudflare Proxy nên nhận ngay < 30 giây), rồi tắt Maintenance Rule. *(Dự án `dragonlivescore` trên Cloudflare Pages không bị động chạm và được giải phóng hoàn toàn quota Workers Free).*
 
 ### Bước D: Bảo hiểm Rollback & Hậu kiểm 14 ngày
 - **Giữ nguyên Supabase Cloud + Cloudflare Workers cũ ở trạng thái chờ trong 14 ngày** (không xóa). Nếu cần rollback khẩn cấp, chỉ cần đổi lại route trên Cloudflare Dashboard trong **1 phút**.
