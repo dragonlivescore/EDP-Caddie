@@ -1010,9 +1010,18 @@ export function updateEmployeeForUser(
     const isValidSandboxDataImage = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(
       trimmedAvatar
     );
-    if (trimmedAvatar && !isValidHttps && !isValidSandboxDataImage) {
+    const isValidLocalAvatarUrl =
+      /^\/api\/avatars\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)(\?v=[0-9]+)?$/.test(
+        trimmedAvatar
+      );
+    if (
+      trimmedAvatar &&
+      !isValidHttps &&
+      !isValidSandboxDataImage &&
+      !isValidLocalAvatarUrl
+    ) {
       throw new Error(
-        "Đường dẫn ảnh chân dung không hợp lệ (chỉ chấp nhận HTTPS hoặc ảnh JPG/PNG/WebP hợp lệ)."
+        "Đường dẫn ảnh chân dung không hợp lệ (chỉ chấp nhận HTTPS, đường dẫn /api/avatars hợp lệ hoặc ảnh JPG/PNG/WebP hợp lệ)."
       );
     }
   }

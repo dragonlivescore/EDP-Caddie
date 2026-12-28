@@ -14,6 +14,7 @@
 .env.*
 !.env.example
 .edp-sandbox-data/
+.edp-avatars/
 /.vitest/
 
 # Real staff Excel & local credentials

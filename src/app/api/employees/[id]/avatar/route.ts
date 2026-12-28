@@ -7,11 +7,18 @@ import {
   extractAvatarStoragePath,
   validateAvatarFile,
 } from "@/lib/hr/ops-insights";
+import {
+  deleteLocalAvatarByUrl,
+  isLocalAvatarStorageEnabled,
+  saveLocalAvatarFile,
+} from "@/lib/storage/avatar-storage";
 import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
 } from "@/lib/supabase/server";
+
+export const runtime = "nodejs";
 
 export async function POST(
   request: Request,
@@ -58,20 +65,28 @@ export async function POST(
       return NextResponse.json({ error: signature.error }, { status: 400 });
     }
 
-    const supabaseOrigin = isSupabaseConfigured()
-      ? getSupabaseEnv().url || null
-      : null;
-    const oldStoragePath = extractAvatarStoragePath(detail.employee.avatarUrl, {
+    const useLocalStorage = isLocalAvatarStorageEnabled();
+    const supabaseOrigin =
+      !useLocalStorage && isSupabaseConfigured()
+        ? getSupabaseEnv().url || null
+        : null;
+    const oldAvatarUrl = detail.employee.avatarUrl;
+    const oldStoragePath = extractAvatarStoragePath(oldAvatarUrl, {
       expectedOrigin: supabaseOrigin,
       expectedEmployeeId: id,
     });
     let avatarUrl: string;
     let uploadedObjectPath: string | null = null;
+    let savedLocalAvatarUrl: string | null = null;
     let storageClient:
       | ReturnType<typeof createSupabaseAdminClient>
       | Awaited<ReturnType<typeof createSupabaseServerClient>> = null;
 
-    if (isSupabaseConfigured()) {
+    if (useLocalStorage) {
+      const saved = await saveLocalAvatarFile(id, bytes, signature.ext);
+      avatarUrl = saved.url;
+      savedLocalAvatarUrl = saved.url;
+    } else if (isSupabaseConfigured()) {
       storageClient =
         createSupabaseAdminClient() ?? (await createSupabaseServerClient());
       if (!storageClient) {
@@ -117,6 +132,11 @@ export async function POST(
         "Cập nhật ảnh chân dung nhân sự"
       );
     } catch (dbErr) {
+      if (savedLocalAvatarUrl) {
+        await deleteLocalAvatarByUrl(savedLocalAvatarUrl, {
+          expectedEmployeeId: id,
+        }).catch(() => undefined);
+      }
       if (storageClient && uploadedObjectPath) {
         await storageClient.storage
           .from(AVATAR_BUCKET)
@@ -127,6 +147,16 @@ export async function POST(
     }
 
     if (
+      useLocalStorage &&
+      oldAvatarUrl &&
+      oldAvatarUrl !== savedLocalAvatarUrl
+    ) {
+      await deleteLocalAvatarByUrl(oldAvatarUrl, {
+        expectedEmployeeId: id,
+      }).catch((err) => {
+        console.warn("[avatar-upload] Failed to remove old local avatar:", err);
+      });
+    } else if (
       storageClient &&
       oldStoragePath &&
       oldStoragePath !== uploadedObjectPath
@@ -176,10 +206,13 @@ export async function DELETE(
       );
     }
 
-    const supabaseOrigin = isSupabaseConfigured()
-      ? getSupabaseEnv().url || null
-      : null;
-    const oldStoragePath = extractAvatarStoragePath(detail.employee.avatarUrl, {
+    const useLocalStorage = isLocalAvatarStorageEnabled();
+    const supabaseOrigin =
+      !useLocalStorage && isSupabaseConfigured()
+        ? getSupabaseEnv().url || null
+        : null;
+    const oldAvatarUrl = detail.employee.avatarUrl;
+    const oldStoragePath = extractAvatarStoragePath(oldAvatarUrl, {
       expectedOrigin: supabaseOrigin,
       expectedEmployeeId: id,
     });
@@ -190,7 +223,13 @@ export async function DELETE(
       "Gỡ ảnh chân dung nhân sự"
     );
 
-    if (isSupabaseConfigured() && oldStoragePath) {
+    if (useLocalStorage) {
+      await deleteLocalAvatarByUrl(oldAvatarUrl, {
+        expectedEmployeeId: id,
+      }).catch((err) => {
+        console.warn("[avatar-delete] Failed to remove old local avatar:", err);
+      });
+    } else if (isSupabaseConfigured() && oldStoragePath) {
       const storageClient =
         createSupabaseAdminClient() ?? (await createSupabaseServerClient());
       if (storageClient) {
