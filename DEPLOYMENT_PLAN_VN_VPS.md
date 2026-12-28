@@ -60,7 +60,7 @@ Bạn chỉ cần mở phiên chat mới với cấp Model gợi ý ở cột 2 
 | **Task 4** | **Model Nhẹ / TB** *(Flash / Medium)* | Chuyển lưu & đọc ảnh Avatar sang ổ cứng local (`AVATAR_STORAGE_DIR` + `GET /api/avatars/[...path]`) | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 4.` |
 | **Task 5** | **Model Trung bình** *(Medium)* | Tối ưu cho `1 vCPU` (`standalone`, tải hẹp Assessment `P1-1`, batch upsert `P1-2`, nhẹ hóa search/chuông báo/sort ISO, 0 lint warning) & kiểm toán bảo mật 67 API routes | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 5.` |
 | **Task 6** | **Model Trung bình** *(Medium)* | Viết 3 script chuyển đổi schema, di chuyển data + mật khẩu + avatar từ Supabase & đối soát khớp 100% số dòng | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 6.` |
-| **Task 7** | **Model Nhẹ** *(Flash / Low)* | Viết bộ script cài đặt VPS Ubuntu 24.04, `systemd`, `postgresql.conf` (1 vCPU/2GB), backup R2 & đóng gói `standalone` | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 7.` |
+| **Task 7** | **Model Nhẹ** *(Flash / Low)* | Viết bộ script cài đặt VPS Ubuntu 24.04, `systemd`, `postgresql.conf` (1 vCPU/2GB), backup Google Drive/R2 (`rclone`) & đóng gói `standalone` | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 7.` |
 
 ---
 
@@ -391,11 +391,14 @@ Bạn chỉ cần mở phiên chat mới với cấp Model gợi ý ở cột 2 
 4. **`deploy/vps/edp.env.example`**:
    - Mẫu đầy đủ biến môi trường (`DATABASE_URL`, `EDP_SESSION_SECRET`, `AVATAR_STORAGE_DIR=/var/lib/edp-caddie/avatars`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_ENABLE_PUBLIC_PORTAL=false`), kèm hướng dẫn sinh khóa `openssl rand -base64 32`.
 
-5. **`deploy/vps/backup-daily.sh`** (Cron chạy `02:30` sáng với `nice -n 19 ionice -c 3`):
-   - `pg_dump -Fc` hoặc `pg_dump | gzip -9` ra `/var/backups/edp-caddie/db_YYYYMMDD_HHMM.sql.gz`.
-   - Đồng bộ/nén `/var/lib/edp-caddie/avatars` ra `avatars_YYYYMMDD.tar.gz`.
-   - Xoay vòng xóa bản cũ > 14 ngày trên ổ VPS.
-   - Nếu đã cấu hình `rclone` remote `r2:edp-caddie-backup`, tự động đẩy bản mới nhất lên **Cloudflare R2 (Free 10 GB)**.
+5. **`deploy/vps/backup-daily.sh`** (Cron chạy `02:30` sáng với `nice -n 19 ionice -c 3`, không phụ thuộc máy cá nhân bật hay tắt):
+   - Dump toàn bộ PostgreSQL (`pg_dump | gzip -9`) ra `/var/backups/edp-caddie/db_YYYYMMDD_HHMM.sql.gz` và nén `/var/lib/edp-caddie/avatars` ra `avatars_YYYYMMDD.tar.gz`.
+   - **Tùy chọn mã hóa PII trước khi đẩy lên cloud:** Nếu cấu hình biến `BACKUP_ENCRYPT_PASSPHRASE` (trong `/etc/edp-caddie/backup.env`, quyền `600`), tự động mã hóa bản dump thành `.sql.gz.enc` bằng `openssl enc -aes-256-cbc -pbkdf2 -salt`; kèm sẵn comment lệnh giải mã & khôi phục 1 dòng (`openssl enc -d ... | gunzip | psql`) ngay đầu file script.
+   - **Xoay vòng trên VPS:** Xóa bản cũ > 14 ngày trên `/var/backups/edp-caddie/` để bảo vệ ổ 20 GB.
+   - **Đẩy tự động qua `rclone` (hỗ trợ song song Google Drive `gdrive:` và/hoặc Cloudflare R2 `r2:`):** Tự kiểm tra bằng `rclone listremotes` — remote nào đã cấu hình thì tự đẩy (không báo lỗi nếu chỉ cấu hình 1 trong 2; có thể copy trực tiếp block `[gdrive]` từ `rclone.conf` đã xác thực ở máy cá nhân sang VPS mà không cần mở trình duyệt trên VPS):
+     - Bản hằng ngày (`daily/`): đẩy `db_YYYYMMDD_HHMM.sql.gz(.enc)` lên `<remote>:EDP-Caddie-Backups/daily/` (xoay vòng 30 ngày trên cloud).
+     - Bản chốt hằng tháng (`monthly/`): vào ngày mùng `01` hằng tháng, copy thêm 1 bản vào `<remote>:EDP-Caddie-Backups/monthly/` **lưu dài hạn (không tự xóa)** để phục vụ rà soát & tái sử dụng nhiều năm.
+     - Ảnh chân dung (`avatars/`): chạy `rclone sync /var/lib/edp-caddie/avatars <remote>:EDP-Caddie-Backups/avatars` (chỉ đẩy ảnh mới/sửa, cực nhẹ).
 
 6. **`deploy/vps/deploy-release.sh`** *(script cập nhật bản mới sau này chỉ mất 5 giây)*:
    - Giải nén `edp-caddie-release.tar.gz` vào thư mục release mới, chạy migration mới (nếu có), trỏ symlink `/opt/edp-caddie` và `systemctl restart edp-caddie`.
