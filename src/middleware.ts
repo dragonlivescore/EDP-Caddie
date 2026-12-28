@@ -14,9 +14,18 @@ import {
   isRefreshRaceError,
   resolveSupabaseStorageKey,
 } from "@/lib/auth/supabase-cookies";
-import { SANDBOX_SESSION_COOKIE } from "@/lib/auth/constants";
-import { isProductionRuntime } from "@/lib/auth/runtime-guard";
+import {
+  POSTGRES_SESSION_COOKIE,
+  SANDBOX_SESSION_COOKIE,
+} from "@/lib/auth/constants";
+import { verifyPostgresSessionTokenEdge } from "@/lib/auth/postgres-token-edge";
+import {
+  isProductionRuntime,
+  resolveSessionSecret,
+  validateProductionAuthConfig,
+} from "@/lib/auth/runtime-guard";
 import { isEdpModulesEnabled } from "@/lib/feature-flags";
+import { isPostgresConfigured } from "@/lib/postgres/config";
 import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -209,6 +218,33 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/admin") ||
     pathname.startsWith("/my-profile") ||
     pathname.startsWith("/change-password");
+
+  if (isPostgresConfigured()) {
+    if (isProductionRuntime() && !validateProductionAuthConfig().ok) {
+      return applySecurityHeaders(
+        NextResponse.json(
+          {
+            error:
+              "Hệ thống chưa cấu hình EDP_SESSION_SECRET hợp lệ cho môi trường production.",
+          },
+          { status: 503 }
+        )
+      );
+    }
+    if (isApiRoute || !isProtected) {
+      return applySecurityHeaders(NextResponse.next());
+    }
+    const token = request.cookies.get(POSTGRES_SESSION_COOKIE)?.value;
+    const verified = token
+      ? await verifyPostgresSessionTokenEdge(token, resolveSessionSecret())
+      : null;
+    if (!verified) {
+      const loginUrl = new URL("/login", request.url);
+      loginUrl.searchParams.set("next", nextPath);
+      return applySecurityHeaders(NextResponse.redirect(loginUrl));
+    }
+    return applySecurityHeaders(NextResponse.next());
+  }
 
   if (!isSupabaseConfigured()) {
     if (isApiRoute || !isProtected) {

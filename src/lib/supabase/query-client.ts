@@ -33,6 +33,7 @@ export interface SupabaseQueryBuilder<T = Record<string, unknown>>
   neq(column: string, value: unknown): SupabaseQueryBuilder<T>;
   in(column: string, values: unknown[]): SupabaseQueryBuilder<T>;
   is(column: string, value: unknown): SupabaseQueryBuilder<T>;
+  ilike?(column: string, value: string): SupabaseQueryBuilder<T>;
   gte(column: string, value: unknown): SupabaseQueryBuilder<T>;
   lte(column: string, value: unknown): SupabaseQueryBuilder<T>;
   order(

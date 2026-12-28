@@ -17,13 +17,22 @@ import {
   resolveSupabaseStorageKey,
   revokeSupabaseSession,
 } from "@/lib/auth/supabase-cookies";
-import { isProductionRuntime } from "@/lib/auth/runtime-guard";
 import {
+  isProductionRuntime,
+  validateProductionAuthConfig,
+} from "@/lib/auth/runtime-guard";
+import {
+  MAX_POSTGRES_SESSION_AGE_MS,
   MAX_SANDBOX_SESSION_AGE_MS,
+  POSTGRES_SESSION_COOKIE,
   SANDBOX_SESSION_COOKIE,
+  signPostgresSessionToken,
   signSessionToken,
+  verifyPostgresSessionToken,
   verifySessionToken,
 } from "@/lib/auth/session";
+import { isPostgresConfigured } from "@/lib/postgres/config";
+import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 
 const NO_STORE_HEADERS = {
@@ -38,6 +47,42 @@ const FORCE_REFRESH_MIN_AGE_MS = 60 * 1000;
  * can schedule proactive single-flight refresh before JWT expiry.
  */
 export async function GET(request: NextRequest) {
+  if (isPostgresConfigured()) {
+    if (isProductionRuntime() && !validateProductionAuthConfig().ok) {
+      return NextResponse.json(
+        { ok: false, error: "Cấu hình bảo mật production chưa đầy đủ." },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
+    }
+    const token = request.cookies.get(POSTGRES_SESSION_COOKIE)?.value;
+    if (!token) {
+      return NextResponse.json(
+        { ok: false, error: "Chưa đăng nhập" },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    const parsed = verifyPostgresSessionToken(token);
+    if (!parsed) {
+      return NextResponse.json(
+        { ok: false, error: "Phiên đăng nhập đã hết hạn." },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    const expiresAtMs = parsed.iat + MAX_POSTGRES_SESSION_AGE_MS;
+    const now = Date.now();
+    const expiresInSec = Math.max(0, Math.floor((expiresAtMs - now) / 1000));
+    return NextResponse.json(
+      {
+        ok: true,
+        mode: "postgres",
+        expiresAtMs,
+        expiresInSec,
+        needsRefresh: expiresAtMs - now <= DEFAULT_REFRESH_WINDOW_MS,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+  }
+
   if (isSupabaseConfigured()) {
     const info = getSupabaseTokenExpiryInfo(
       request.cookies.getAll(),
@@ -116,6 +161,130 @@ export async function POST(request: NextRequest) {
   }
 
   const isProd = process.env.NODE_ENV === "production";
+
+  if (isPostgresConfigured()) {
+    if (isProductionRuntime() && !validateProductionAuthConfig().ok) {
+      return NextResponse.json(
+        { ok: false, error: "Cấu hình bảo mật production chưa đầy đủ." },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
+    }
+    const token = request.cookies.get(POSTGRES_SESSION_COOKIE)?.value;
+    if (!token) {
+      return NextResponse.json(
+        { ok: false, error: "Chưa đăng nhập", code: "SESSION_MISSING" },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    const parsed = verifyPostgresSessionToken(token);
+    if (!parsed) {
+      const res = NextResponse.json(
+        {
+          ok: false,
+          error: "Phiên đăng nhập đã hết hạn.",
+          code: "SESSION_EXPIRED",
+        },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+      res.cookies.set(POSTGRES_SESSION_COOKIE, "", {
+        path: "/",
+        maxAge: 0,
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isProd,
+      });
+      return res;
+    }
+
+    try {
+      const pgClient = getPostgresQueryClient();
+      const { data: profile, error: profileErr } = await pgClient
+        .from("users")
+        .select("id, is_active, session_version")
+        .eq("id", parsed.uid)
+        .maybeSingle();
+
+      if (profileErr) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Tạm thời không thể xác minh trạng thái tài khoản.",
+            code: "REFRESH_TRANSIENT_ERROR",
+          },
+          { status: 503, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      if (!profile || profile.is_active === false) {
+        const res = NextResponse.json(
+          {
+            ok: false,
+            error: "Tài khoản đã bị khóa hoặc không còn tồn tại.",
+            code: "ACCOUNT_LOCKED",
+          },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+        res.cookies.set(POSTGRES_SESSION_COOKIE, "", {
+          path: "/",
+          maxAge: 0,
+          httpOnly: true,
+          sameSite: "lax",
+          secure: isProd,
+        });
+        return res;
+      }
+
+      const dbSv = Number(profile.session_version ?? 1);
+      if (!Number.isInteger(dbSv) || dbSv !== parsed.sv) {
+        const res = NextResponse.json(
+          {
+            ok: false,
+            error: "Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.",
+            code: "SESSION_REVOKED",
+          },
+          { status: 401, headers: NO_STORE_HEADERS }
+        );
+        res.cookies.set(POSTGRES_SESSION_COOKIE, "", {
+          path: "/",
+          maxAge: 0,
+          httpOnly: true,
+          sameSite: "lax",
+          secure: isProd,
+        });
+        return res;
+      }
+
+      const newToken = signPostgresSessionToken(parsed.uid, dbSv);
+      const expiresAtMs = Date.now() + MAX_POSTGRES_SESSION_AGE_MS;
+      const res = NextResponse.json(
+        {
+          ok: true,
+          mode: "postgres",
+          refreshed: true,
+          expiresAtMs,
+          expiresInSec: Math.floor(MAX_POSTGRES_SESSION_AGE_MS / 1000),
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+      res.cookies.set(POSTGRES_SESSION_COOKIE, newToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isProd,
+        path: "/",
+        maxAge: Math.floor(MAX_POSTGRES_SESSION_AGE_MS / 1000),
+      });
+      return res;
+    } catch {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Tạm thời không thể làm mới phiên đăng nhập.",
+          code: "REFRESH_TRANSIENT_ERROR",
+        },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
+    }
+  }
 
   if (isSupabaseConfigured()) {
     const allCookies = request.cookies.getAll();

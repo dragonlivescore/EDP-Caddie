@@ -1,3 +1,4 @@
+import { isPostgresConfigured } from "@/lib/postgres/config";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export const DEFAULT_DEV_SESSION_SECRET =
@@ -30,9 +31,9 @@ export function validateProductionAuthConfig():
     );
   }
 
-  if (!isSupabaseConfigured()) {
+  if (!isPostgresConfigured() && !isSupabaseConfigured()) {
     reasons.push(
-      "NEXT_PUBLIC_SUPABASE_URL và NEXT_PUBLIC_SUPABASE_ANON_KEY bắt buộc trên production (không cho phép chạy chế độ Sandbox plaintext)."
+      "DATABASE_URL hoặc NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY bắt buộc trên production (không cho phép chạy chế độ Sandbox plaintext)."
     );
   }
 

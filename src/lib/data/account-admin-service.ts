@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { hashPassword } from "@/lib/auth/password-hash";
 import {
   generateSecureTemporaryPassword,
   validatePasswordStrength,
@@ -10,12 +11,15 @@ import {
   saveSandboxDb,
 } from "@/lib/data/repository";
 import { rowToUserAccount } from "@/lib/data/supabase-mappers";
+import { isPostgresConfigured } from "@/lib/postgres/config";
+import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import {
   canAssignRole,
   canManageTargetAccount,
   canManageUserAccounts,
 } from "@/lib/rbac/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import type { SupabaseLikeClient } from "@/lib/supabase/query-client";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import type { RoleCode, SessionUser, UserAccount } from "@/types/domain";
 
@@ -108,7 +112,7 @@ function requireServiceRoleClient() {
 }
 
 async function fetchSupabaseUserWithRoles(
-  admin: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
+  admin: SupabaseLikeClient,
   userId: string
 ): Promise<{
   user: SafeUserAccount;
@@ -224,6 +228,200 @@ export async function createSingleUserAccount(
   const mustChangePassword = input.mustChangePassword ?? true;
   const isActive = input.isActive ?? true;
   const password = resolveInitialPassword(input.passwordMode, input.manualPassword);
+
+  if (isPostgresConfigured()) {
+    const pgClient = getPostgresQueryClient();
+    const escapedEmail = email.replace(/[\\%_]/g, "\\$&");
+    const { data: dupEmail } = await pgClient
+      .from("users")
+      .select("id")
+      .ilike!("email", escapedEmail)
+      .maybeSingle();
+    if (dupEmail) {
+      throw new Error(`CONFLICT: Email "${email}" đã tồn tại trên hệ thống.`);
+    }
+
+    if (scopedTeamIds.length > 0) {
+      const { data: teamRows, error: teamErr } = await pgClient
+        .from("teams")
+        .select("id")
+        .in("id", scopedTeamIds);
+      if (teamErr) throw new Error(`Lỗi kiểm tra tổ phụ trách: ${teamErr.message}`);
+      const validIds = new Set((teamRows ?? []).map((t) => String(t.id)));
+      for (const tid of scopedTeamIds) {
+        if (!validIds.has(tid)) {
+          throw new Error(`Không tìm thấy tổ phụ trách: ${tid}`);
+        }
+      }
+    }
+
+    let linkedEmp: {
+      id: string;
+      employee_code: string | null;
+      cd_code: string | null;
+      user_id: string | null;
+    } | null = null;
+    if (normalizedEmployeeId) {
+      const { data: empRow, error: empErr } = await pgClient
+        .from("employees")
+        .select("id, employee_code, cd_code, user_id")
+        .eq("id", normalizedEmployeeId)
+        .maybeSingle();
+      if (empErr) throw new Error(`Lỗi kiểm tra nhân sự: ${empErr.message}`);
+      if (!empRow) throw new Error("NOT_FOUND: Không tìm thấy hồ sơ nhân sự cần liên kết.");
+      if (empRow.user_id) {
+        throw new Error("CONFLICT: Hồ sơ nhân sự này đã liên kết với một tài khoản khác.");
+      }
+      linkedEmp = empRow as {
+        id: string;
+        employee_code: string | null;
+        cd_code: string | null;
+        user_id: string | null;
+      };
+    }
+
+    const { data: roleRows, error: roleListErr } = await pgClient
+      .from("roles")
+      .select("id, code");
+    if (roleListErr) throw new Error(`Lỗi đọc danh mục vai trò: ${roleListErr.message}`);
+    const roleIdByCode = new Map<string, string>();
+    for (const r of roleRows ?? []) {
+      if (typeof r.code === "string" && typeof r.id === "string") {
+        roleIdByCode.set(r.code, r.id);
+      }
+    }
+
+    const newUserId = crypto.randomUUID();
+    const passwordHash = await hashPassword(password);
+    const nowIso = new Date().toISOString();
+
+    const { error: uInsertErr } = await pgClient.from("users").insert({
+      id: newUserId,
+      email,
+      full_name: fullName,
+      password_hash: passwordHash,
+      session_version: 1,
+      is_active: isActive,
+      must_change_password: mustChangePassword,
+      password_reset_by: actor.id,
+      password_reset_at: nowIso,
+      updated_at: nowIso,
+    });
+    if (uInsertErr) {
+      if (uInsertErr.code === "23505" || /duplicate|unique/i.test(uInsertErr.message)) {
+        throw new Error(`CONFLICT: Email "${email}" đã tồn tại trên hệ thống.`);
+      }
+      throw new Error(`Lỗi tạo tài khoản public.users: ${uInsertErr.message}`);
+    }
+
+    try {
+      const roleInserts: Array<{
+        user_id: string;
+        role_id: string;
+        scope_team_id: string | null;
+        assigned_by: string;
+      }> = [];
+      for (const rc of uniqueRoles) {
+        const roleId = roleIdByCode.get(rc);
+        if (!roleId) {
+          throw new Error(`Không tìm thấy mã vai trò "${rc}" trong cơ sở dữ liệu.`);
+        }
+        if (rc === "caddy_supervisor" && scopedTeamIds.length > 0) {
+          for (const teamId of scopedTeamIds) {
+            roleInserts.push({
+              user_id: newUserId,
+              role_id: roleId,
+              scope_team_id: teamId,
+              assigned_by: actor.id,
+            });
+          }
+        } else {
+          roleInserts.push({
+            user_id: newUserId,
+            role_id: roleId,
+            scope_team_id: null,
+            assigned_by: actor.id,
+          });
+        }
+      }
+      const { error: urErr } = await pgClient.from("user_roles").insert(roleInserts);
+      if (urErr) {
+        throw new Error(`Lỗi gán vai trò: ${urErr.message}`);
+      }
+
+      if (linkedEmp) {
+        const { data: updatedEmp, error: linkErr } = await pgClient
+          .from("employees")
+          .update({ user_id: newUserId })
+          .eq("id", linkedEmp.id)
+          .is("user_id", null)
+          .select("id");
+        if (linkErr) {
+          throw new Error(`Lỗi liên kết hồ sơ nhân sự: ${linkErr.message}`);
+        }
+        if (!updatedEmp || updatedEmp.length === 0) {
+          throw new Error(
+            "CONFLICT: Hồ sơ nhân sự này vừa được liên kết với một tài khoản khác."
+          );
+        }
+      }
+    } catch (stepErr) {
+      const { error: delErr } = await pgClient
+        .from("users")
+        .delete()
+        .eq("id", newUserId);
+      if (delErr) {
+        console.error(
+          `[account-admin] CRITICAL rollback failed for postgres user ${newUserId}:`,
+          delErr.message
+        );
+      }
+      throw stepErr;
+    }
+
+    try {
+      await getDataRepository().appendAuditLog({
+        actor,
+        action: "ADMIN_CREATE_USER",
+        entityType: "user",
+        entityId: newUserId,
+        oldData: null,
+        newData: {
+          email,
+          fullName,
+          roles: uniqueRoles,
+          scopedTeamIds,
+          employeeId: linkedEmp?.id ?? null,
+          isActive,
+          mustChangePassword,
+        },
+        reason: input.reason?.trim() || "Tạo tài khoản mới tại /admin/users",
+      });
+    } catch (auditErr) {
+      console.warn("[account-admin] Audit log failed after create user:", auditErr);
+    }
+
+    const fetched = await fetchSupabaseUserWithRoles(pgClient, newUserId);
+    const safeUser: SafeUserAccount = fetched?.user ?? {
+      id: newUserId,
+      email,
+      fullName,
+      roles: uniqueRoles,
+      scopedTeamIds,
+      employeeId: linkedEmp?.id ?? null,
+      isActive,
+      lastLoginAt: null,
+      mustChangePassword,
+      createdAt: nowIso,
+    };
+
+    return {
+      user: safeUser,
+      temporaryPassword: password,
+      cdCode: linkedEmp?.cd_code ?? null,
+      employeeCode: linkedEmp?.employee_code ?? null,
+    };
+  }
 
   if (isSupabaseConfigured()) {
     const admin = requireServiceRoleClient();
@@ -403,7 +601,10 @@ export async function createSingleUserAccount(
       console.warn("[account-admin] Audit log failed after create user:", auditErr);
     }
 
-    const fetched = await fetchSupabaseUserWithRoles(admin, newUserId);
+    const fetched = await fetchSupabaseUserWithRoles(
+      admin as unknown as SupabaseLikeClient,
+      newUserId
+    );
     const safeUser: SafeUserAccount = fetched?.user ?? {
       id: newUserId,
       email,
@@ -524,9 +725,94 @@ export async function resetUserPasswordForAdmin(
   const newPassword = resolveInitialPassword(input.passwordMode, input.newPassword);
   const nowIso = new Date().toISOString();
 
+  if (isPostgresConfigured()) {
+    const pgClient = getPostgresQueryClient();
+    const targetInfo = await fetchSupabaseUserWithRoles(pgClient, targetUserId);
+    if (!targetInfo) {
+      throw new Error("Không tìm thấy tài khoản.");
+    }
+    if (!canManageTargetAccount(actor, targetInfo.user.roles)) {
+      throw new Error(
+        "FORBIDDEN: Chỉ System Admin mới có quyền reset mật khẩu tài khoản System Admin."
+      );
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+    let updatedSv = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const { data: svRow, error: svErr } = await pgClient
+        .from("users")
+        .select("session_version")
+        .eq("id", targetUserId)
+        .maybeSingle();
+      if (svErr) {
+        throw new Error(`Lỗi đọc trạng thái phiên tài khoản: ${svErr.message}`);
+      }
+      if (!svRow) {
+        throw new Error("Không tìm thấy tài khoản.");
+      }
+      const rawSv = Number(svRow.session_version ?? 1);
+      const currentSv = Number.isInteger(rawSv) && rawSv >= 1 ? rawSv : 1;
+      const nextSv = currentSv + 1;
+
+      const { data: updatedRows, error: userErr } = await pgClient
+        .from("users")
+        .update({
+          password_hash: passwordHash,
+          session_version: nextSv,
+          must_change_password: mustChangePassword,
+          password_reset_by: actor.id,
+          password_reset_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", targetUserId)
+        .eq("session_version", currentSv)
+        .select("id, session_version");
+      if (userErr) {
+        throw new Error(`Không thể reset mật khẩu trên PostgreSQL: ${userErr.message}`);
+      }
+      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+        updatedSv = true;
+        break;
+      }
+    }
+    if (!updatedSv) {
+      throw new Error(
+        "CONFLICT: Phiên tài khoản đang được cập nhật đồng thời. Vui lòng thử lại."
+      );
+    }
+
+    try {
+      await getDataRepository().appendAuditLog({
+        actor,
+        action: "ADMIN_RESET_PASSWORD",
+        entityType: "user",
+        entityId: targetUserId,
+        oldData: null,
+        newData: { mustChangePassword, passwordResetAt: nowIso },
+        reason,
+      });
+    } catch (auditErr) {
+      console.warn("[account-admin] Audit log failed after reset password:", auditErr);
+    }
+
+    return {
+      userId: targetUserId,
+      email: targetInfo.user.email,
+      fullName: targetInfo.user.fullName,
+      cdCode: targetInfo.cdCode,
+      employeeCode: targetInfo.employeeCode,
+      temporaryPassword: newPassword,
+      mustChangePassword,
+    };
+  }
+
   if (isSupabaseConfigured()) {
     const admin = requireServiceRoleClient();
-    const targetInfo = await fetchSupabaseUserWithRoles(admin, targetUserId);
+    const targetInfo = await fetchSupabaseUserWithRoles(
+      admin as unknown as SupabaseLikeClient,
+      targetUserId
+    );
     if (!targetInfo) {
       throw new Error("Không tìm thấy tài khoản.");
     }
@@ -646,9 +932,124 @@ export async function updateUserProfileForAdmin(
     ? input.employeeId?.trim() || null
     : undefined;
 
+  if (isPostgresConfigured()) {
+    const pgClient = getPostgresQueryClient();
+    const targetInfo = await fetchSupabaseUserWithRoles(pgClient, targetUserId);
+    if (!targetInfo) throw new Error("Không tìm thấy tài khoản.");
+    if (!canManageTargetAccount(actor, targetInfo.user.roles)) {
+      throw new Error(
+        "FORBIDDEN: Chỉ System Admin mới có quyền sửa thông tin tài khoản System Admin."
+      );
+    }
+
+    const oldEmpId = targetInfo.user.employeeId;
+    const willChangeEmp =
+      hasEmployeeChange && normalizedNextEmpId !== oldEmpId;
+    if (willChangeEmp && normalizedNextEmpId) {
+      const { data: nextEmp, error: empErr } = await pgClient
+        .from("employees")
+        .select("id, user_id")
+        .eq("id", normalizedNextEmpId)
+        .maybeSingle();
+      if (empErr) throw new Error(`Lỗi kiểm tra nhân sự: ${empErr.message}`);
+      if (!nextEmp) throw new Error("NOT_FOUND: Không tìm thấy hồ sơ nhân sự.");
+      if (nextEmp.user_id && nextEmp.user_id !== targetUserId) {
+        throw new Error(
+          "CONFLICT: Hồ sơ nhân sự này đã liên kết với một tài khoản khác."
+        );
+      }
+    }
+
+    const oldData = {
+      fullName: targetInfo.user.fullName,
+      employeeId: oldEmpId,
+    };
+
+    if (trimmedName !== undefined && trimmedName !== targetInfo.user.fullName) {
+      const { error: uErr } = await pgClient
+        .from("users")
+        .update({ full_name: trimmedName, updated_at: new Date().toISOString() })
+        .eq("id", targetUserId);
+      if (uErr) throw new Error(`Lỗi cập nhật họ tên: ${uErr.message}`);
+    }
+
+    if (willChangeEmp) {
+      if (oldEmpId) {
+        const { error: unlinkErr } = await pgClient
+          .from("employees")
+          .update({ user_id: null })
+          .eq("id", oldEmpId)
+          .eq("user_id", targetUserId);
+        if (unlinkErr) {
+          throw new Error(`Lỗi gỡ liên kết nhân sự cũ: ${unlinkErr.message}`);
+        }
+      }
+      if (normalizedNextEmpId) {
+        const { data: linkedRows, error: linkErr } = await pgClient
+          .from("employees")
+          .update({ user_id: targetUserId })
+          .eq("id", normalizedNextEmpId)
+          .is("user_id", null)
+          .select("id");
+        if (linkErr || !linkedRows || linkedRows.length === 0) {
+          if (oldEmpId) {
+            const { data: restoredRows, error: restoreErr } = await pgClient
+              .from("employees")
+              .update({ user_id: targetUserId })
+              .eq("id", oldEmpId)
+              .is("user_id", null)
+              .select("id");
+            if (restoreErr || !restoredRows || restoredRows.length === 0) {
+              console.error(
+                `[account-admin] CRITICAL failed to restore employee link ${oldEmpId} -> ${targetUserId}:`,
+                restoreErr?.message ?? "row not restored"
+              );
+              throw new Error(
+                "Lỗi liên kết nhân sự mới và không thể tự động khôi phục liên kết nhân sự cũ. Vui lòng kiểm tra lại hồ sơ nhân sự."
+              );
+            }
+          }
+          if (linkErr) throw new Error(`Lỗi liên kết nhân sự: ${linkErr.message}`);
+          throw new Error(
+            "CONFLICT: Hồ sơ nhân sự này vừa được liên kết với một tài khoản khác."
+          );
+        }
+      }
+    }
+
+    const refreshed = await fetchSupabaseUserWithRoles(pgClient, targetUserId);
+    const updatedUser: SafeUserAccount = refreshed?.user ?? {
+      ...targetInfo.user,
+      ...(trimmedName !== undefined ? { fullName: trimmedName } : {}),
+      ...(willChangeEmp ? { employeeId: normalizedNextEmpId ?? null } : {}),
+    };
+
+    try {
+      await getDataRepository().appendAuditLog({
+        actor,
+        action: "ADMIN_UPDATE_USER_PROFILE",
+        entityType: "user",
+        entityId: targetUserId,
+        oldData,
+        newData: {
+          fullName: updatedUser.fullName,
+          employeeId: updatedUser.employeeId,
+        },
+        reason: input.reason?.trim() || "Cập nhật thông tin tài khoản tại /admin/users",
+      });
+    } catch (auditErr) {
+      console.warn("[account-admin] Audit log failed after profile update:", auditErr);
+    }
+
+    return updatedUser;
+  }
+
   if (isSupabaseConfigured()) {
     const admin = requireServiceRoleClient();
-    const targetInfo = await fetchSupabaseUserWithRoles(admin, targetUserId);
+    const targetInfo = await fetchSupabaseUserWithRoles(
+      admin as unknown as SupabaseLikeClient,
+      targetUserId
+    );
     if (!targetInfo) throw new Error("Không tìm thấy tài khoản.");
     if (!canManageTargetAccount(actor, targetInfo.user.roles)) {
       throw new Error(
@@ -734,7 +1135,10 @@ export async function updateUserProfileForAdmin(
       }
     }
 
-    const refreshed = await fetchSupabaseUserWithRoles(admin, targetUserId);
+    const refreshed = await fetchSupabaseUserWithRoles(
+      admin as unknown as SupabaseLikeClient,
+      targetUserId
+    );
     const updatedUser: SafeUserAccount = refreshed?.user ?? {
       ...targetInfo.user,
       ...(trimmedName !== undefined ? { fullName: trimmedName } : {}),

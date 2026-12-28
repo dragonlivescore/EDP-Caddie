@@ -197,6 +197,7 @@ type QueryOperation = "select" | "insert" | "update" | "upsert" | "delete";
 
 type QueryFilter =
   | { op: "eq" | "neq" | "gte" | "lte"; column: string; value: unknown }
+  | { op: "ilike"; column: string; value: string }
   | { op: "in"; column: string; values: unknown[] }
   | { op: "is"; column: string; value: null | boolean };
 
@@ -299,6 +300,11 @@ class PostgresQueryBuilder<T extends Record<string, unknown> = Record<string, un
     return this;
   }
 
+  ilike(column: string, value: string): SupabaseQueryBuilder<T> {
+    this.filters.push({ op: "ilike", column, value });
+    return this;
+  }
+
   gte(column: string, value: unknown): SupabaseQueryBuilder<T> {
     this.filters.push({ op: "gte", column, value });
     return this;
@@ -365,6 +371,9 @@ class PostgresQueryBuilder<T extends Record<string, unknown> = Record<string, un
       } else if (filter.op === "lte") {
         params.push(serializeParamValue(this.table, filter.column, filter.value));
         clauses.push(`${colSql} <= $${params.length}`);
+      } else if (filter.op === "ilike") {
+        params.push(filter.value);
+        clauses.push(`${colSql} ILIKE $${params.length} ESCAPE '\\'`);
       } else if (filter.op === "is") {
         if (filter.value === null) {
           clauses.push(`${colSql} IS NULL`);

@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { isBcryptHash } from "@/lib/auth/password-hash";
 import { requireActiveApiSession } from "@/lib/auth/session";
 import {
   createSingleUserAccount,
   type CredentialHandoverRow,
 } from "@/lib/data/account-admin-service";
 import { getDataRepository } from "@/lib/data/provider";
+import { isPostgresConfigured } from "@/lib/postgres/config";
+import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import { canManageUserAccounts } from "@/lib/rbac/permissions";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
@@ -106,7 +109,49 @@ export async function GET() {
     let authSyncChecked = false;
     let authSyncWarning: string | null = null;
 
-    if (isSupabaseConfigured()) {
+    if (isPostgresConfigured()) {
+      const pgClient = getPostgresQueryClient();
+      const { data: pgUsers, error: pgErr } = await pgClient
+        .from("users")
+        .select("id, email, password_hash");
+      if (pgErr) {
+        throw new Error(`Lỗi kiểm tra tài khoản PostgreSQL: ${pgErr.message}`);
+      }
+      const rows = Array.isArray(pgUsers) ? pgUsers : [];
+      const missingHash = rows
+        .filter((u) => !isBcryptHash(u.password_hash as string | null | undefined))
+        .map((u) => ({
+          id: String(u.id ?? ""),
+          email: String(u.email ?? ""),
+        }));
+
+      const emailCounts = new Map<string, number>();
+      for (const u of rows) {
+        const lowerEmail = String(u.email ?? "").trim().toLowerCase();
+        if (!lowerEmail) continue;
+        emailCounts.set(lowerEmail, (emailCounts.get(lowerEmail) ?? 0) + 1);
+      }
+      const dupEmails = Array.from(emailCounts.entries())
+        .filter(([, count]) => count > 1)
+        .map(([email]) => email);
+
+      const warnings: string[] = [];
+      if (missingHash.length > 0) {
+        warnings.push(
+          `Phát hiện ${missingHash.length} tài khoản thiếu hoặc sai định dạng password_hash bcrypt.`
+        );
+      }
+      if (dupEmails.length > 0) {
+        warnings.push(
+          `Phát hiện ${dupEmails.length} email trùng lặp không phân biệt hoa thường: ${dupEmails.join(", ")}.`
+        );
+      }
+
+      inAuthOnly = [];
+      inPublicOnly = missingHash;
+      authSyncChecked = true;
+      authSyncWarning = warnings.length > 0 ? warnings.join(" ") : null;
+    } else if (isSupabaseConfigured()) {
       const admin = createSupabaseAdminClient();
       if (admin) {
         const authUsers = await listAllAuthUsersPaginated(admin);
@@ -250,7 +295,7 @@ export async function POST(request: Request) {
     const mustChangePassword = parsed.data.mustChangePassword ?? true;
     const empById = new Map(employees.map((e) => [e.id, e]));
     const takenEmails = new Set(users.map((u) => u.email.trim().toLowerCase()));
-    if (isSupabaseConfigured()) {
+    if (!isPostgresConfigured() && isSupabaseConfigured()) {
       const admin = createSupabaseAdminClient();
       if (admin) {
         try {

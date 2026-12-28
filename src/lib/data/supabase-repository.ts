@@ -1222,32 +1222,79 @@ export class SupabaseDataRepository implements DataRepository {
       prevIsActive !== undefined &&
       prevIsActive !== updated.isActive
     ) {
-      const adminClient = createSupabaseAdminClient();
-      if (!adminClient) {
-        throw new Error(
-          "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY trên máy chủ để đồng bộ khóa/mở khóa Supabase Auth."
+      if (this.mode === "postgres") {
+        let updatedLock = false;
+        const nowIso = new Date().toISOString();
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const { data: svRow, error: svErr } = await client
+            .from("users")
+            .select("session_version")
+            .eq("id", targetUserId)
+            .maybeSingle();
+          if (svErr) {
+            throw new Error(
+              `Không đọc được session_version tài khoản: ${svErr.message}`
+            );
+          }
+          if (!svRow) {
+            throw new Error("Không tìm thấy tài khoản.");
+          }
+          const rawSv = Number(svRow.session_version ?? 1);
+          const currentSv = Number.isInteger(rawSv) && rawSv >= 1 ? rawSv : 1;
+          const nextSv = updated.isActive ? currentSv : currentSv + 1;
+          const { data: updatedRows, error: updateErr } = await client
+            .from("users")
+            .update({
+              is_active: updated.isActive,
+              session_version: nextSv,
+              updated_at: nowIso,
+            })
+            .eq("id", targetUserId)
+            .eq("session_version", currentSv)
+            .select("id");
+          if (updateErr) {
+            throw new Error(
+              `Không thể cập nhật trạng thái tài khoản: ${updateErr.message}`
+            );
+          }
+          if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+            updatedLock = true;
+            break;
+          }
+        }
+        if (!updatedLock) {
+          throw new Error(
+            "CONFLICT: Trạng thái phiên tài khoản đang thay đổi đồng thời. Vui lòng thử lại."
+          );
+        }
+      } else {
+        const adminClient = createSupabaseAdminClient();
+        if (!adminClient) {
+          throw new Error(
+            "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY trên máy chủ để đồng bộ khóa/mở khóa Supabase Auth."
+          );
+        }
+        const { error: authErr } = await adminClient.auth.admin.updateUserById(
+          targetUserId,
+          { ban_duration: updated.isActive ? "none" : "876000h" }
         );
-      }
-      const { error: authErr } = await adminClient.auth.admin.updateUserById(
-        targetUserId,
-        { ban_duration: updated.isActive ? "none" : "876000h" }
-      );
-      if (authErr) {
-        throw new Error(
-          `Không thể đồng bộ trạng thái khóa trên Supabase Auth: ${authErr.message}`
-        );
-      }
-      try {
-        await updateRowById(client, "users", targetUserId, {
-          is_active: updated.isActive,
-          updated_at: new Date().toISOString(),
-        });
-      } catch (dbErr) {
-        // Rollback về đúng trạng thái trước đó (prevIsActive)
-        await adminClient.auth.admin.updateUserById(targetUserId, {
-          ban_duration: prevIsActive ? "none" : "876000h",
-        });
-        throw dbErr;
+        if (authErr) {
+          throw new Error(
+            `Không thể đồng bộ trạng thái khóa trên Supabase Auth: ${authErr.message}`
+          );
+        }
+        try {
+          await updateRowById(client, "users", targetUserId, {
+            is_active: updated.isActive,
+            updated_at: new Date().toISOString(),
+          });
+        } catch (dbErr) {
+          // Rollback về đúng trạng thái trước đó (prevIsActive)
+          await adminClient.auth.admin.updateUserById(targetUserId, {
+            ban_duration: prevIsActive ? "none" : "876000h",
+          });
+          throw dbErr;
+        }
       }
     }
 

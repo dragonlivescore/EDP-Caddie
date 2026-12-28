@@ -636,7 +636,11 @@ export async function loadSnapshotFromSupabase(
         })
       : Promise.resolve([]),
     scope.users || scope.history || loadFullAssessments
-      ? selectAllRows(client, "users", { orderBy: { column: "created_at", ascending: true } })
+      ? selectAllRows(client, "users", {
+          select:
+            "id, email, full_name, is_active, last_login_at, must_change_password, password_changed_at, password_reset_by, password_reset_at, created_at",
+          orderBy: { column: "created_at", ascending: true },
+        })
       : Promise.resolve([]),
     scope.users || scope.userRolesOnly
       ? selectAllRows(client, "user_roles", {

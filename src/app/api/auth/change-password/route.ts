@@ -7,8 +7,14 @@ import {
   extractClientIp,
   recordLoginFailure,
 } from "@/lib/auth/login-rate-limit";
+import { hashPassword, verifyPassword } from "@/lib/auth/password-hash";
 import { validatePasswordStrength } from "@/lib/auth/password-policy";
-import { getSessionUser } from "@/lib/auth/session";
+import {
+  getSessionUser,
+  MAX_POSTGRES_SESSION_AGE_MS,
+  POSTGRES_SESSION_COOKIE,
+  signPostgresSessionToken,
+} from "@/lib/auth/session";
 import {
   applyCookiesToResponse,
   buildSessionPendingCookies,
@@ -19,6 +25,8 @@ import {
 } from "@/lib/auth/supabase-cookies";
 import { getDataRepository } from "@/lib/data/provider";
 import { changeSandboxUserPassword } from "@/lib/data/repository";
+import { isPostgresConfigured } from "@/lib/postgres/config";
+import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import { ROLE_META } from "@/lib/rbac/permissions";
 import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 import {
@@ -91,6 +99,110 @@ export async function POST(request: Request) {
     }
 
     const redirectTo = ROLE_META[session.primaryRole].defaultPath;
+
+    if (isPostgresConfigured()) {
+      const isProd = process.env.NODE_ENV === "production";
+      const pgClient = getPostgresQueryClient();
+      const { data: userRow, error: readErr } = await pgClient
+        .from("users")
+        .select("id, is_active, password_hash, session_version")
+        .eq("id", session.id)
+        .maybeSingle();
+
+      if (readErr) {
+        return NextResponse.json(
+          { error: "Không thể xác minh tài khoản lúc này. Vui lòng thử lại." },
+          { status: 503, headers: NO_STORE_HEADERS }
+        );
+      }
+      if (!userRow || userRow.is_active === false) {
+        return NextResponse.json(
+          { error: "Tài khoản không tồn tại hoặc đã bị khóa." },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const currentValid = await verifyPassword(
+        currentPassword,
+        userRow.password_hash as string | null | undefined
+      );
+      if (!currentValid) {
+        recordLoginFailure({ clientIp, identifier: rateIdentifier });
+        return NextResponse.json(
+          { error: "Mật khẩu hiện tại không chính xác." },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      clearLoginFailureOnSuccess({ clientIp, identifier: rateIdentifier });
+
+      const newHash = await hashPassword(newPassword);
+      const currentSv = Number(userRow.session_version ?? 1);
+      const safeCurrentSv =
+        Number.isInteger(currentSv) && currentSv >= 1 ? currentSv : 1;
+      const nextSv = safeCurrentSv + 1;
+      const nowIso = new Date().toISOString();
+
+      // Compare-and-swap trên session_version & is_active để tránh ghi đè khi admin reset/khóa đồng thời
+      const { data: updatedRows, error: updateErr } = await pgClient
+        .from("users")
+        .update({
+          password_hash: newHash,
+          must_change_password: false,
+          password_changed_at: nowIso,
+          session_version: nextSv,
+          updated_at: nowIso,
+        })
+        .eq("id", session.id)
+        .eq("is_active", true)
+        .eq("session_version", safeCurrentSv)
+        .select("id, session_version");
+
+      if (updateErr) {
+        return NextResponse.json(
+          { error: `Không thể đổi mật khẩu: ${updateErr.message}` },
+          { status: 500, headers: NO_STORE_HEADERS }
+        );
+      }
+      if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Trạng thái tài khoản vừa thay đổi (bị khóa hoặc reset mật khẩu). Vui lòng đăng nhập lại.",
+            code: "SESSION_CONFLICT",
+          },
+          { status: 409, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      try {
+        await getDataRepository().appendAuditLog({
+          actor: session,
+          action: "CHANGE_PASSWORD",
+          entityType: "user",
+          entityId: session.id,
+          oldData: null,
+          newData: { mustChangePassword: false, passwordChangedAt: nowIso },
+          reason: "Người dùng tự đổi mật khẩu cá nhân",
+        });
+      } catch (auditErr) {
+        console.warn("[auth/change-password] Audit log failed:", auditErr);
+      }
+
+      const freshToken = signPostgresSessionToken(session.id, nextSv);
+      const response = NextResponse.json(
+        { ok: true, redirectTo },
+        { headers: NO_STORE_HEADERS }
+      );
+      response.cookies.set(POSTGRES_SESSION_COOKIE, freshToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isProd,
+        path: "/",
+        maxAge: Math.floor(MAX_POSTGRES_SESSION_AGE_MS / 1000),
+      });
+      return response;
+    }
 
     if (isSupabaseConfigured()) {
       const supabase = await createSupabaseServerClient();
