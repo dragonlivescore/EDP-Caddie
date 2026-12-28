@@ -1,0 +1,32 @@
+[Unit]
+Description=EDP Caddie Next.js Standalone Server
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=edp
+Group=edp
+WorkingDirectory=/opt/edp-caddie
+EnvironmentFile=/etc/edp-caddie/edp.env
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+Environment=NODE_OPTIONS=--max-old-space-size=768
+ExecStart=/usr/bin/node /opt/edp-caddie/server.js
+Restart=always
+RestartSec=3s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+MemoryHigh=900M
+MemoryMax=1150M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=edp-caddie
+
+[Install]
+WantedBy=multi-user.target

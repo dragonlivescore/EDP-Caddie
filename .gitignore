@@ -27,6 +27,7 @@ Thumbs.db
 *.tsbuildinfo
 next-env.d.ts
 /dist/
+/dist-vps/
 .vinext/
 .cloudflare/
 .wrangler/

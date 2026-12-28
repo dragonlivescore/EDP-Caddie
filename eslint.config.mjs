@@ -14,6 +14,7 @@ const eslintConfig = [
     ignores: [
       ".next/**",
       "dist/**",
+      "dist-vps/**",
       ".wrangler/**",
       ".cloudflare/**",
       ".vinext/**",

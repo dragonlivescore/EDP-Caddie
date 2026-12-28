@@ -1,0 +1,4 @@
+# Ensure Linux shell scripts and systemd/env templates always use LF line endings
+*.sh text eol=lf
+deploy/vps/*.service text eol=lf
+deploy/vps/*.example text eol=lf

@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "build:vps": "node scripts/vps/build-standalone.mjs",
+    "pack:vps": "node scripts/vps/pack-release.mjs",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
