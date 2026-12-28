@@ -1,7 +1,7 @@
 # KẾ HOẠCH CHUYỂN ĐỔI EDP CADDIE SANG VPS VIỆT NAM RIÊNG (1 vCPU · 2 GB RAM)
 ## Tài liệu Đặc tả Kỹ thuật & Chia Task Theo Cấp Độ Model (Tiết kiệm Quota)
 
-**Cập nhật lần cuối:** 27/12/2026  
+**Cập nhật lần cuối:** 28/12/2026  
 **Chiến lược hạ tầng chốt:** Tách riêng VPS cho **EDP Caddie** (không gộp chung với Revadir Livescore), chạy **Bare-metal (không Docker)** gồm **Next.js 15 `standalone` + PostgreSQL 16 thuần + Cloudflare Tunnel** trên gói **Cloud VPS Việt Nam (`1 vCPU · 2 GB RAM + 2 GB Swap · 20 GB SSD Enterprise/NVMe`)**.
 
 ---
@@ -58,7 +58,7 @@ Bạn chỉ cần mở phiên chat mới với cấp Model gợi ý ở cột 2 
 | **Task 2** | **Model Trung bình** *(Medium)* | Nối `PostgresQueryClient` vào 7 `provider.ts`, `page-bootstrap.ts`, xử lý bẫy `hasDbTriggers`, làm phẳng `roles(code)` & `checkBdc` | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 2.` |
 | **Task 3** | **Model Mạnh** *(High / Pro)* | Chuyển Auth & Quản trị User sang Postgres thuần (giữ bcrypt `$2a$`, HMAC session + `session_version`, middleware, login/change-password) | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 3.` |
 | **Task 4** | **Model Nhẹ / TB** *(Flash / Medium)* | Chuyển lưu & đọc ảnh Avatar sang ổ cứng local (`AVATAR_STORAGE_DIR` + `GET /api/avatars/[...path]`) | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 4.` |
-| **Task 5** | **Model Trung bình** *(Medium)* | Tối ưu cho `1 vCPU` (`standalone`, `compress: false`, nhẹ hóa `/api/search`, cooldown chuông báo) & rà soát bảo mật 67 API routes | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 5.` |
+| **Task 5** | **Model Trung bình** *(Medium)* | Tối ưu cho `1 vCPU` (`standalone`, tải hẹp Assessment `P1-1`, batch upsert `P1-2`, nhẹ hóa search/chuông báo/sort ISO, 0 lint warning) & kiểm toán bảo mật 67 API routes | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 5.` |
 | **Task 6** | **Model Trung bình** *(Medium)* | Viết 3 script chuyển đổi schema, di chuyển data + mật khẩu + avatar từ Supabase & đối soát khớp 100% số dòng | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 6.` |
 | **Task 7** | **Model Nhẹ** *(Flash / Low)* | Viết bộ script cài đặt VPS Ubuntu 24.04, `systemd`, `postgresql.conf` (1 vCPU/2GB), backup R2 & đóng gói `standalone` | `Đọc @[DEPLOYMENT_PLAN_VN_VPS.md], tuân thủ Mục 1.3 và thực hiện trọn vẹn Task 7.` |
 
@@ -236,28 +236,88 @@ Bạn chỉ cần mở phiên chat mới với cấp Model gợi ý ở cột 2 
 
 ---
 
-### TASK 5: Tối ưu Hiệu năng cho `1 vCPU` & Rà soát Bảo mật Toàn bộ 67 API Routes
-- **Cấp Model:** **Medium** *(tối ưu cấu hình Next.js, giảm tải CPU/query nền, và kiểm toán RBAC khi bỏ lớp Supabase RLS)*
+### TASK 5: Tối ưu Hiệu năng cho `1 vCPU` (Gộp P1-1, P1-2, P2) & Rà soát Bảo mật 67 API Routes
+- **Cấp Model:** **Medium** *(tối ưu cấu hình Next.js, chặn phình RAM/CPU khi dữ liệu lớn dần qua các kỳ, batch hóa ghi hàng loạt, và kiểm toán RBAC khi bỏ lớp Supabase RLS)*
 
 #### Các việc cần thực hiện:
 1. **Cấu hình `next.config.ts` tối ưu cho VPS `1 vCPU / 2 GB RAM`:**
    - Bật `output: "standalone"` (chỉ kích hoạt khi `process.env.EDP_BUILD_STANDALONE === "1"` hoặc mặc định an toàn nếu không làm ảnh hưởng `build:vinext` — kiểm tra `package.json` và `vite.config.*` trước khi đặt để không làm gãy script nào).
    - Bật `compress: false` khi chạy standalone sau Cloudflare Tunnel (nhường việc nén Brotli/Gzip cho Cloudflare Edge, tiết kiệm CPU Node.js).
    - Khai báo `serverExternalPackages: ["pg", "bcrypt", "bcryptjs"]` để Next.js không bundle native/TCP driver sai cách.
-   - Thêm script tiện lợi vào `package.json`: `"build:vps": "cross-env EDP_BUILD_STANDALONE=1 next build"` (hoặc cú pháp tương thích cả Windows & Linux không cần cài thêm package thừa, ví dụ viết qua `scripts/vps/build-standalone.mjs`).
+   - Thêm script tiện lợi vào `package.json`: `"build:vps"` (dùng script Node nhỏ `scripts/vps/build-standalone.mjs` set `process.env.EDP_BUILD_STANDALONE = "1"` rồi spawn `next build` để chạy mượt trên cả Windows lẫn Linux mà không cần cài thêm `cross-env`).
 
-2. **Cắt giảm CPU & Query thừa trên 1 vCPU:**
-   - **`src/app/api/search/route.ts`:** Thay vì tải full snapshot 9 bảng (gồm cả PII và Ops tháng), khi ở mode `postgres`/`supabase` hãy viết truy vấn nhẹ chỉ đọc 3 bảng `employees` (các cột danh bạ cơ bản), `teams`, `positions` và lọc theo scope quyền của `session`.
-   - **`NotificationBell` (trong `src/components/`):** Lưu mốc thời gian đồng bộ gần nhất vào `localStorage` (`edp_notif_last_sync_at`, cooldown 15 phút); chỉ gửi `?sync=true` khi đã qua 15 phút để tránh 205 thiết bị liên tục kích hoạt ~15 câu query đồng bộ thông báo mỗi lần tải trang.
+2. **[P1-1] Thu hẹp phạm vi tải Snapshot trong `src/lib/assessments/supabase-repository.ts` (Bảo vệ RAM 768 MB & `pg.Pool max=8`):**
+   - **Vấn đề hiện tại:** `this.loadSnapshot(client)` đang kéo không giới hạn toàn bộ lịch sử `ops` (`attendance_marks`, `penalty_records`) và toàn bộ `assessment_responses` của mọi kỳ. Hiện tại `getAssignmentDetailForUser` (quanh dòng 1303–1501) đã có sẵn logic tải hẹp rất chuẩn, nhưng các hàm lưu/chấm/hiệu chỉnh/xác nhận phiếu và thao tác theo kỳ vẫn gọi `this.loadSnapshot(client)` full DB — sau vài kỳ tháng sẽ gây spike 100% CPU và nguy cơ OOM khi nhiều Tổ trưởng/CD lưu phiếu cùng lúc.
+   - **Cách sửa chi tiết:**
+     1. **Tách helper tải hẹp theo 1 phiếu `private async loadAssignmentScopedSnapshot(client: SupabaseLikeClient, assignmentId: string): Promise<SandboxDatabase>`:**
+        - Dùng lại đúng khối truy vấn hẹp đang có trong `getAssignmentDetailForUser`: đọc `assessment_assignments` theo `assignmentId` → đọc `assessment_cycles` theo `assignment.cycleId` → chỉ tải `competency_frameworks`/`groups`/`criteria`/`indicators` của `cycle.frameworkId`, tải `assessment_responses`/`assessment_evidence`/`calibration_records`/`assessment_appeals` có `assignment_id = assignment.id`, truyền `opsFilter: { startDate: cycle.startDate, endDate: cycle.endDate, employeeId: assignment.employeeId }`, và bỏ qua 8 bảng IDP/Training khi `cycle.cycleType === "monthly"`.
+        - Áp dụng `loadAssignmentScopedSnapshot` cho cả **7 hàm thao tác trên 1 phiếu lẻ**:
+          - `getAssignmentDetailForUser`
+          - `saveAssignmentEvaluationForUser`
+          - `updateAssignmentMilestonesForUser`
+          - `requestAssignmentRevisionForUser`
+          - `calibrateAssignmentForUser`
+          - `acknowledgeOrAppealAssignmentForUser`
+          - `resolveAppealForUser` *(truy vấn nhẹ bảng `assessment_appeals` theo `appealId` trước để lấy `assignment_id`, nếu không có thì throw `"NOT_FOUND"`, sau đó gọi `loadAssignmentScopedSnapshot(client, assignmentId)`)*
+     2. **Tạo helper tải hẹp theo 1 kỳ `private async loadCycleScopedSnapshot(client: SupabaseLikeClient, cycleId: string, opts?: { includeCarryForwardSource?: boolean }): Promise<SandboxDatabase>`:**
+        - Đọc `cycle` theo `cycleId` (nếu không tồn tại throw `"NOT_FOUND"`). Nếu `opts?.includeCarryForwardSource === true`, đọc thêm danh sách `assessment_cycles` có `cycle_type = "monthly"` để tìm kỳ tháng liền trước (`prevMonthlyCycle`) phục vụ tính năng sao chép điểm tháng trước.
+        - Tập ID kỳ cần tải `targetCycleIds = [cycle.id]` (cộng thêm `prevMonthlyCycle.id` nếu có).
+        - Chỉ tải: `org` + `employees` + `reportingLines`, `competency_frameworks` của `cycle.frameworkId`, `ops` với `opsFilter: { startDate: cycle.startDate, endDate: cycle.endDate }`, `assessment_assignments` lọc `in("cycle_id", targetCycleIds)`, và `assessment_responses`/`assessment_evidence`/`calibration_records`/`assessment_appeals` lọc `in("assignment_id", loadedAssignmentIds)` (nếu `loadedAssignmentIds.length === 0` thì gán `[]`, không query).
+        - Áp dụng `loadCycleScopedSnapshot` cho **5 hàm thao tác theo kỳ**:
+          - `listAssignmentsForCycle`
+          - `getCalibrationOverviewForUser`
+          - `batchSaveMonthlyEvaluationsForUser`
+          - `importMonthlyExcelForUser`
+          - `carryForwardMonthlyScoresForUser` *(BẮT BUỘC truyền `{ includeCarryForwardSource: true }` để `carryForwardMonthlyScoresForUser` trong domain repository nhìn thấy kỳ tháng liền trước và responses nguồn!)*
+
+3. **[P1-2] Gom vòng lặp N+1 `updateRowById` thành Batch `upsertRows` trong `src/lib/data/supabase-repository.ts` (Quanh dòng 1067–1160):**
+   - **Vấn đề hiện tại:** Khi import cập nhật hoặc điều chuyển 50–200 nhân sự, code đang lặp `for (...) await updateRowById(...)` tạo hàng trăm round-trip và transaction lẻ trên đĩa VPS, vừa chậm vừa có nguy cơ cập nhật dở dang nếu lỗi giữa chừng.
+   - **Cách sửa chi tiết trên 3 hàm:**
+     1. `bulkImportEmployeesForUser`: Thay vòng lặp `for (const emp of updatedEmps) { await updateRowById(client, "employees", emp.id, employeeToRow(emp)); }` bằng 1 lệnh duy nhất:
+        ```ts
+        await upsertRows(client, "employees", updatedEmps.map(employeeToRow), "id");
+        ```
+     2. `bulkSyncHireDatesForUser`: Thay vòng lặp `updateRowById` từng dòng bằng:
+        ```ts
+        await upsertRows(
+          client,
+          "employees",
+          changedEmps.map((emp) => employeeToRow({ ...emp, updatedAt: now })),
+          "id"
+        );
+        ```
+        *(Cảnh báo bẫy PostgreSQL bắt buộc lưu ý: Phải map đủ toàn bộ cột qua `employeeToRow(...)`, **TUYỆT ĐỐI KHÔNG** truyền partial object `{ id, hire_date, updated_at }` vào `upsertRows` vì PostgreSQL kiểm tra ràng buộc `NOT NULL` trên mệnh đề `INSERT` trước khi chuyển sang `ON CONFLICT (id) DO UPDATE`, sẽ gây lỗi `23502 not_null_violation`!)*.
+     3. `bulkTransferEmployeesForUser`:
+        - Gom nhân sự đổi tổ thành 1 lệnh `await upsertRows(client, "employees", changedEmps.map(employeeToRow), "id");`.
+        - Gom các dòng `reporting_lines` bị đóng/cập nhật thành 1 lệnh `await upsertRows(client, "reporting_lines", changedLines.map(reportingLineToRow), "id");` (giữ `insertRows` cho `newLines` hoặc gộp chung đều an toàn vì `reportingLineToRow` có đủ toàn bộ cột kèm `id`).
+
+4. **[P2-1c, P2-2a, P2-2b] Cắt giảm CPU, Query nền & Làm sạch 100% Lint trên `1 vCPU`:**
+   - **`src/app/api/search/route.ts`:** Thay vì tải full snapshot 9 bảng (gồm cả PII và Ops tháng), khi ở mode `postgres`/`supabase` chỉ truy vấn nhẹ 3 bảng `employees` (các cột danh bạ cơ bản: `id, employee_code, cd_code, full_name, status, caddy_grade, team_id, position_id, phone`), `teams`, `positions` và lọc theo đúng scope quyền của `session`.
+   - **`NotificationBell` (trong `src/components/`):** Lưu mốc thời gian đồng bộ gần nhất vào `localStorage` (`edp_notif_last_sync_at`, cooldown 15 phút); chỉ gắn `?sync=true` khi đã qua 15 phút (hoặc khi người dùng chủ động bấm làm mới) để tránh 205 thiết bị kích hoạt ~15 câu query đồng bộ thông báo mỗi lần mở/chuyển trang.
    - **`src/app/api/admin/reset-demo/route.ts`:** Chặn cứng trả `403` ngay đầu hàm nếu `isPostgresConfigured() || isSupabaseConfigured() || process.env.NODE_ENV === "production"` (tuyệt đối không bao giờ cho phép reset dữ liệu thật!).
+   - **Thay `.localeCompare()` trên chuỗi ngày/giờ chuẩn ISO bằng phép so sánh ASCII `<` / `>`:**
+     - Tạo helper nhỏ (ví dụ trong `src/lib/utils/iso-sort.ts` hoặc `src/lib/utils.ts`):
+       ```ts
+       export function compareIsoDesc(a: string, b: string): number {
+         return a === b ? 0 : b > a ? 1 : -1;
+       }
+       export function compareIsoAsc(a: string, b: string): number {
+         return a === b ? 0 : a > b ? 1 : -1;
+       }
+       ```
+     - Thay toàn bộ các lời gọi `.localeCompare()` đang dùng để sort chuỗi chuẩn ISO (`YYYY-MM-DD`, `YYYY-MM`, hoặc timestamp ISO `createdAt`, `updatedAt`, `incidentDate`, `markDate`, `feeDate`, `startDate`, `endDate`, `dueDate`, `sessionDate`, `eventDate`, `periodKey`) trong `OpsTrackerClient.tsx`, `FeeTrackerClient.tsx`, `BulletinManagerCard.tsx`, `fee-guest-report-builder.ts`, và các `repository.ts` sang `compareIsoDesc` / `compareIsoAsc` *(LƯU Ý: Giữ nguyên `.localeCompare(..., "vi")` đối với họ tên tiếng Việt `fullName` hoặc nhãn chữ tiếng Việt!)*. Trên `1 vCPU`, bỏ khởi tạo ICU collation của `localeCompare` trong vòng `.sort()` giúp tăng tốc sắp xếp danh sách 30–50 lần.
+   - **Dọn sạch cảnh báo ESLint về `0 warning`:** Rà và sửa cảnh báo ESLint còn tồn tại (kiểm tra các `useMemo` trong `src/components/admin/OpsTrackerClient.tsx` và toàn bộ repo) để `npm run lint` đạt chuẩn **`0` error và `0` warning**.
 
-3. **Kiểm toán Bảo mật 67 API Routes (Thay thế vai trò phòng tuyến sau của Supabase RLS):**
-   - Vì `PostgresQueryClient` kết nối DB bằng user ứng dụng (không qua PostgREST JWT RLS), hãy quét toàn bộ `src/app/api/**/route.ts` và xác minh:
-     - Mọi route nội bộ đều gọi `requireActiveApiSession()` (ngoại trừ `/api/auth/*`, `/api/avatars/*`, và `/api/public/caddies` — riêng `/api/public/caddies` phải trả `404`/`403` khi `NEXT_PUBLIC_ENABLE_PUBLIC_PORTAL !== "true"`).
-     - Không có route nào truyền trực tiếp dữ liệu nhạy cảm (`employee_private_details`, `audit_logs`, `users`) mà bỏ qua hàm kiểm tra quyền trong `src/lib/rbac/permissions.ts`.
-   - Ghi tóm tắt kết quả rà soát ngắn gọn khi báo cáo xong Task 5.
+5. **[P2-1b & RBAC Audit] Kiểm toán Bảo mật Toàn bộ 67 API Routes (Thay thế phòng tuyến sau của Supabase RLS):**
+   - Vì `PostgresQueryClient` kết nối DB bằng user ứng dụng (không qua PostgREST JWT RLS), hãy quét toàn bộ `src/app/api/**/route.ts` và xác minh 3 chốt chặn:
+     1. **Chốt phiên đăng nhập:** Mọi route nội bộ đều gọi `requireActiveApiSession()` (ngoại trừ `/api/auth/*`, `/api/avatars/*`, và `/api/public/caddies` — riêng `/api/public/caddies` phải trả `404`/`403` ngay khi `NEXT_PUBLIC_ENABLE_PUBLIC_PORTAL !== "true"`).
+     2. **Chốt cưỡng bức đổi mật khẩu lần đầu (`must_change_password = true`):** Thay thế cho việc kiểm tra trong hàm RLS Postgres `app.is_active_user()`, phải xác minh không có bất kỳ API nghiệp vụ nào dùng `getSessionUser()` / `requireSession()` trần mà bỏ qua kiểm tra `session.mustChangePassword` của `requireActiveApiSession()` (trả `403` `MUST_CHANGE_PASSWORD`). Chỉ duy nhất `/api/auth/change-password`, `/api/auth/logout`, `/api/auth/refresh` (và thông tin session tối thiểu nếu có) được phép gọi khi `mustChangePassword === true`.
+     3. **Chốt phân quyền & PII:** Không có route nào đọc/ghi trực tiếp dữ liệu nhạy cảm (`employee_private_details`, `audit_logs`, `users`, `user_roles`) mà bỏ qua hàm kiểm tra quyền trong `src/lib/rbac/permissions.ts` hoặc scope tổ (`scopedTeamIds`).
+   - Ghi bảng tóm tắt kết quả kiểm toán 67 API routes ngắn gọn khi báo cáo hoàn thành Task 5.
 
-- **Nghiệm thu Task 5:** `npm run typecheck`, `npm test`, `npm run lint` đều PASS, và chạy thử `npm run build:vps` tạo thành công `.next/standalone/server.js`.
+- **Nghiệm thu Task 5:**
+  - Viết/cập nhật unit test xác minh `saveAssignmentEvaluationForUser` / `carryForwardMonthlyScoresForUser` chạy đúng với snapshot tải hẹp và `bulkImportEmployeesForUser` / `bulkSyncHireDatesForUser` / `bulkTransferEmployeesForUser` gọi batch `upsert` đầy đủ cột (không gửi partial row thiếu cột `NOT NULL`).
+  - `npm run typecheck` PASS, `npm test` PASS 100%, `npm run lint` PASS (**`0` error, `0` warning**), và chạy thử `npm run build:vps` tạo thành công `.next/standalone/server.js`.
 
 ---
 
@@ -375,3 +435,21 @@ Sau khi 7 Task trên đã hoàn tất ở nhánh `feat/vps-postgres`:
 - **Giữ nguyên Supabase Cloud + Cloudflare Workers cũ ở trạng thái chờ trong 14 ngày** (không xóa). Nếu cần rollback khẩn cấp, chỉ cần đổi lại route trên Cloudflare Dashboard trong **1 phút**.
 - Kiểm tra `/var/backups/edp-caddie/` và bucket Cloudflare R2 sáng hôm sau để chắc chắn cron `02:30` đã sinh file `.sql.gz` thành công.
 - Sau 14 ngày vận hành êm ái: gộp nhánh `feat/vps-postgres` vào `main`, tải bản backup lưu trữ cuối từ Supabase rồi Pause/đóng project Supabase Cloud.
+
+---
+
+## 5. Đối Chiếu Toàn Bộ Hạng Mục P1 & P2 (`docs/BAO_CAO_KIEM_TRA_HE_THONG.md`)
+
+Để tránh bỏ sót hoặc làm thừa việc không còn áp dụng trên kiến trúc VPS, toàn bộ các mục từ **P1 trở đi** trong báo cáo kiểm tra hệ thống đã được phân bổ dứt điểm như sau:
+
+| Mã báo cáo | Nội dung tóm tắt | Trạng thái trong Kế hoạch VPS | Ghi chú kỹ thuật |
+| :--- | :--- | :--- | :--- |
+| **P1-1** | `SupabaseAssessmentRepository` tải full lịch sử `ops` & `assessment_responses` khi thao tác phiếu lẻ / kỳ lẻ | **Đã gộp vào Task 5 (Mục 2)** | Tách `loadAssignmentScopedSnapshot` (7 hàm) và `loadCycleScopedSnapshot` (5 hàm, giữ nguồn `includeCarryForwardSource`). Bảo vệ RAM 768 MB & `pg.Pool max=8`. |
+| **P1-2** | Vòng lặp N+1 `updateRowById` ở 3 hàm `bulk*ForUser` & `/api/admin/users/health` | **Đã gộp vào Task 3 & Task 5 (Mục 3)** | `users/health` chuyển sang đọc/ghi trực tiếp `public.users` ở Task 3; 3 hàm `bulk*ForUser` gom thành batch `upsertRows` đủ cột ở Task 5. |
+| **P1-3** | Đóng gói song song `exceljs` + `xlsx` (SheetJS tarball) nặng 2.85 MB | **Backlog Hậu Cutover (Không gấp)** | Lên VPS `standalone` không còn trần 3 MB bundle hay cold-start của Cloudflare Workers Free. Có thể chuyển 4 file `xlsx` sang `exceljs` sau khi lên VPS ổn định để bỏ phụ thuộc `cdn.sheetjs.com`. |
+| **P2-1a** | Tối ưu 2 RLS `auth_rls_initplan` & bật Leaked Password Protection trên Supabase | **Bỏ qua (Không áp dụng)** | Chỉ dành riêng cho PostgREST RLS & GoTrue trên Supabase Cloud; PostgreSQL 16 thuần trên VPS không dùng 2 cơ chế này. |
+| **P2-1b** | Chặn truy cập khi `must_change_password = true` | **Đã gộp vào Task 5 (Mục 5.2)** | Kiểm toán toàn bộ 67 API routes đảm bảo chặn qua `requireActiveApiSession()` (`403 MUST_CHANGE_PASSWORD`), thay thế hoàn toàn chốt RLS cũ. |
+| **P2-1c** | Đồng bộ mã `ACCOUNT_LOCKED` khi login bằng Mã CD & khóa cứng `/api/admin/reset-demo` | **Đã gộp vào Task 3 (Mục 4) & Task 5 (Mục 4)** | Chặn `403` cứng trên cả mode `postgres`, `supabase` và `NODE_ENV === "production"`. |
+| **P2-2a** | Nhẹ hóa `GET /api/search` (3 bảng) & cooldown 15 phút `NotificationBell` | **Đã gộp vào Task 5 (Mục 4)** | Giảm mạnh số query nền lặp lại từ 205 thiết bị di động. |
+| **P2-2b** | Thay `.localeCompare()` trên chuỗi ngày/giờ ISO bằng `<` / `>` & xử lý ESLint warning | **Đã gộp vào Task 5 (Mục 4)** | Dùng `compareIsoDesc`/`compareIsoAsc` tiết kiệm CPU sort trên `1 vCPU`; ép chuẩn nghiệm thu `0 error, 0 warning`. |
+| **P2-3** | Thêm `loading.tsx`, `error.tsx`, `not-found.tsx` tiếng Việt & dọn file rác trong `docs/` | **Backlog Hậu Cutover (Tùy chọn)** | Không ảnh hưởng quá trình cắt chuyển VPS (`pack-release.mjs` không đóng gói `docs/`). Có thể bổ sung UI `loading/error` bất kỳ lúc nào sau cutover để mượt hơn trên sóng 4G yếu. |
