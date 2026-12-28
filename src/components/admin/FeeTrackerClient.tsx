@@ -48,6 +48,7 @@ import {
   type OfflineFeeItem,
 } from "@/lib/offline/fee-queue";
 import {
+  compareIsoDesc,
   compareVietnamese,
   formatDateTimeVi,
   formatDateVi,
@@ -618,7 +619,7 @@ export function FeeTrackerClient({
         if (a.e.feeDate !== b.e.feeDate) {
           return b.e.feeDate > a.e.feeDate ? 1 : -1;
         }
-        return b.e.createdAt.localeCompare(a.e.createdAt);
+        return compareIsoDesc(a.e.createdAt, b.e.createdAt);
       });
     }
     return matched.map(({ e }) => e);

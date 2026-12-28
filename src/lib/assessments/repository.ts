@@ -23,7 +23,7 @@ import {
   resolveUserPrimaryTeamId,
   shouldDisplayCaddieStars,
 } from "@/lib/rbac/permissions";
-import { getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
+import { compareIsoDesc, getCdNameSearchRank, sortCdCodeAsc } from "@/lib/utils";
 import type {
   AssessmentAssignment,
   AssessmentAssignmentDetail,
@@ -462,7 +462,7 @@ export function listFrameworksForUser(actor: SessionUser): CompetencyFramework[]
   const db = loadSandboxDb();
   return clone(
     [...db.competencyFrameworks].sort((a, b) =>
-      a.isActive === b.isActive ? b.createdAt.localeCompare(a.createdAt) : a.isActive ? -1 : 1
+      a.isActive === b.isActive ? compareIsoDesc(a.createdAt, b.createdAt) : a.isActive ? -1 : 1
     )
   );
 }
@@ -660,7 +660,7 @@ export function listCyclesForUser(actor: SessionUser): AssessmentCycleView[] {
   const db = loadSandboxDb();
   return db.assessmentCycles
     .slice()
-    .sort((a, b) => b.startDate.localeCompare(a.startDate))
+    .sort((a, b) => compareIsoDesc(a.startDate, b.startDate))
     .map((cycle) => {
       const fw = db.competencyFrameworks.find((f) => f.id === cycle.frameworkId);
       const cycleAssignments = db.assessmentAssignments.filter(
@@ -741,9 +741,9 @@ function applyCarryForwardFromPreviousMonthInDb(params: {
     )
     .sort((a, b) => {
       if (a.periodKey && b.periodKey && a.periodKey !== b.periodKey) {
-        return b.periodKey.localeCompare(a.periodKey);
+        return compareIsoDesc(a.periodKey, b.periodKey);
       }
-      return b.endDate.localeCompare(a.endDate);
+      return compareIsoDesc(a.endDate, b.endDate);
     });
 
   // Chọn kỳ tháng trước gần nhất có ít nhất 1 phiếu đã chấm điểm
@@ -3426,7 +3426,7 @@ export function listMyAssessmentsForUser(actor: SessionUser): Array<{
       out.push({ cycle: clone(cycle), assignment: item });
     }
   }
-  return out.sort((a, b) => b.cycle.startDate.localeCompare(a.cycle.startDate));
+  return out.sort((a, b) => compareIsoDesc(a.cycle.startDate, b.cycle.startDate));
 }
 
 export function getActiveCycleDashboardSnippet(actor: SessionUser): {

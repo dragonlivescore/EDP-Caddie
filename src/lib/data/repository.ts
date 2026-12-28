@@ -31,6 +31,7 @@ import {
 } from "@/lib/rbac/permissions";
 import {
   calculateExperienceYears,
+  compareIsoDesc,
   formatMonthLabelVi,
   getCdNameSearchRank,
   getCurrentMonthKey,
@@ -609,7 +610,7 @@ export function getEmployeeDetailForUser(
 
   const history = db.history
     .filter((h) => h.employeeId === emp.id)
-    .sort((a, b) => b.eventDate.localeCompare(a.eventDate) || b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => compareIsoDesc(a.eventDate, b.eventDate) || compareIsoDesc(a.createdAt, b.createdAt));
 
   const lines = db.reportingLines
     .filter((rl) => rl.employeeId === emp.id && !rl.effectiveTo)
@@ -1620,8 +1621,8 @@ export function listPenaltiesForUser(
     .sort((a, b) => {
       if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
       return (
-        b.view.incidentDate.localeCompare(a.view.incidentDate) ||
-        b.view.createdAt.localeCompare(a.view.createdAt)
+        compareIsoDesc(a.view.incidentDate, b.view.incidentDate) ||
+        compareIsoDesc(a.view.createdAt, b.view.createdAt)
       );
     })
     .map(({ view }) => view);
@@ -2055,8 +2056,8 @@ export function getOpsStatisticsForUser(
   }
   penaltiesInRange.sort(
     (a, b) =>
-      b.incidentDate.localeCompare(a.incidentDate) ||
-      b.createdAt.localeCompare(a.createdAt)
+      compareIsoDesc(a.incidentDate, b.incidentDate) ||
+      compareIsoDesc(a.createdAt, b.createdAt)
   );
 
   const marksInRange: AttendanceMarkView[] = [];
@@ -2098,7 +2099,7 @@ export function getOpsStatisticsForUser(
   }
   marksInRange.sort(
     (a, b) =>
-      b.markDate.localeCompare(a.markDate) || b.createdAt.localeCompare(a.createdAt)
+      compareIsoDesc(a.markDate, b.markDate) || compareIsoDesc(a.createdAt, b.createdAt)
   );
 
   // Soft Alert evaluation
@@ -3073,7 +3074,7 @@ export function listProfileChangeRequestsForUser(
       if (!emp) return false;
       return canEditEmployee(user, emp);
     })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .sort((a, b) => compareIsoDesc(a.createdAt, b.createdAt))
     .map((req) => toProfileChangeRequestView(db, user, req));
 }
 

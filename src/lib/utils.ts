@@ -49,6 +49,18 @@ export function compareVietnamese(a: string, b: string): number {
   return cachedViCollator.compare(a, b);
 }
 
+/**
+ * So sánh chuỗi ngày/giờ chuẩn ISO (YYYY-MM-DD, YYYY-MM, ISO timestamp) bằng ASCII < / >
+ * để tránh khởi tạo ICU collation của localeCompare trên VPS 1 vCPU.
+ */
+export function compareIsoDesc(a: string, b: string): number {
+  return a === b ? 0 : b > a ? 1 : -1;
+}
+
+export function compareIsoAsc(a: string, b: string): number {
+  return a === b ? 0 : a > b ? 1 : -1;
+}
+
 export function sortCdCodeAsc(a: string | null, b: string | null): number {
   if (!a && !b) return 0;
   if (!a) return 1;

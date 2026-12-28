@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Megaphone, Pin, PinOff, Plus, Trash2 } from "lucide-react";
-import { cn, formatDateTimeVi } from "@/lib/utils";
+import { cn, compareIsoDesc, formatDateTimeVi } from "@/lib/utils";
 import type { AnnouncementPriority, BulletinAnnouncement } from "@/types/domain";
 
 function sortAnnouncementItems(
@@ -12,7 +12,7 @@ function sortAnnouncementItems(
   return [...list].sort((a, b) => {
     if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
     if (a.priority !== b.priority) return a.priority === "important" ? -1 : 1;
-    return b.createdAt.localeCompare(a.createdAt);
+    return compareIsoDesc(a.createdAt, b.createdAt);
   });
 }
 

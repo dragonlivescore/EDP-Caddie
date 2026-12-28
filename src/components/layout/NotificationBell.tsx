@@ -8,10 +8,32 @@ import {
   CheckCheck,
   Clock,
   Info,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { cn, formatDateTimeVi } from "@/lib/utils";
 import type { AppNotification } from "@/types/domain";
+
+const NOTIF_SYNC_KEY = "edp_notif_last_sync_at";
+const NOTIF_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
+
+function readLastSyncAt(): number {
+  try {
+    const raw = window.localStorage.getItem(NOTIF_SYNC_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeLastSyncAt(ts: number): void {
+  try {
+    window.localStorage.setItem(NOTIF_SYNC_KEY, String(ts));
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
 
 export function NotificationBell({
   surface = "light",
@@ -28,13 +50,21 @@ export function NotificationBell({
   const [markingAll, setMarkingAll] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const loadNotifications = useCallback(async () => {
+  const loadNotifications = useCallback(async (forceSync = false) => {
+    const shouldSync =
+      forceSync || Date.now() - readLastSyncAt() >= NOTIF_SYNC_COOLDOWN_MS;
     setLoading(true);
     try {
-      const res = await fetch("/api/notifications?limit=25", {
-        cache: "no-store",
-      });
+      const res = await fetch(
+        `/api/notifications?limit=25&sync=${shouldSync ? "true" : "false"}`,
+        {
+          cache: "no-store",
+        }
+      );
       if (!res.ok) return;
+      if (shouldSync) {
+        writeLastSyncAt(Date.now());
+      }
       const json = (await res.json()) as {
         data?: AppNotification[];
         unreadCount?: number;
@@ -169,6 +199,18 @@ export function NotificationBell({
               </p>
             </div>
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void loadNotifications(true)}
+                disabled={loading}
+                aria-label="Làm mới thông báo"
+                title="Làm mới thông báo"
+                className="p-1.5 rounded-lg text-[#54665f] hover:bg-stone-200/70 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={cn("w-4 h-4", loading && "animate-spin")}
+                />
+              </button>
               {unreadCount > 0 && (
                 <button
                   type="button"

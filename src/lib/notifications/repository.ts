@@ -14,7 +14,7 @@ import {
   isInPrimaryTeamScope,
   resolveUserPrimaryTeamId,
 } from "@/lib/rbac/permissions";
-import { formatDateVi, getTodayIsoLocal } from "@/lib/utils";
+import { compareIsoDesc, formatDateVi, getTodayIsoLocal } from "@/lib/utils";
 import type { AppNotification, SessionUser } from "@/types/domain";
 
 function clone<T>(v: T): T {
@@ -328,7 +328,7 @@ export function listNotificationsForUser(
   const list = Array.isArray(db.notifications) ? db.notifications : [];
   const own = list
     .filter((n) => n.userId === user.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => compareIsoDesc(a.createdAt, b.createdAt));
 
   const unreadCount = own.filter((n) => !n.isRead).length;
   const filtered = options?.unreadOnly ? own.filter((n) => !n.isRead) : own;

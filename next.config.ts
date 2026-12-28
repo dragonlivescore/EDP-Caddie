@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
+const isStandaloneBuild = process.env.EDP_BUILD_STANDALONE === "1";
+
 const nextConfig: NextConfig = {
+  ...(isStandaloneBuild ? { output: "standalone" as const, compress: false } : {}),
   serverExternalPackages: ["pg", "bcrypt", "bcryptjs"],
   images: {
     unoptimized: true,

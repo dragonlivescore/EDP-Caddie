@@ -51,14 +51,16 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const unreadOnly = searchParams.get("unreadOnly") === "true";
-    const forceSync = searchParams.get("sync") === "true";
+    const syncParam = searchParams.get("sync");
+    const skipSync = syncParam === "false";
+    const forceSync = syncParam === "true";
     const rawLimit = Number.parseInt(searchParams.get("limit") || "25", 10);
     const limit = Number.isFinite(rawLimit)
       ? Math.min(Math.max(rawLimit, 1), 100)
       : 25;
 
     const repo = getNotificationRepository();
-    if (!isSyncCooldownActive(session.id, forceSync)) {
+    if (!skipSync && !isSyncCooldownActive(session.id, forceSync)) {
       await repo.syncDynamicNotificationsForUser(session);
       recordSyncSuccess(session.id);
     }

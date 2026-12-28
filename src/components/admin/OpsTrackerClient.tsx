@@ -34,6 +34,7 @@ import type {
 } from "@/lib/data/repository-types";
 import {
   cn,
+  compareIsoDesc,
   formatDateVi,
   formatMonthLabelVi,
   getCdNameSearchRank,
@@ -975,8 +976,8 @@ export function OpsTrackerClient({
       matched.sort(
         (a, b) =>
           a.rank - b.rank ||
-          b.item.incidentDate.localeCompare(a.item.incidentDate) ||
-          b.item.createdAt.localeCompare(a.item.createdAt)
+          compareIsoDesc(a.item.incidentDate, b.item.incidentDate) ||
+          compareIsoDesc(a.item.createdAt, b.item.createdAt)
       );
     }
     return matched.map(({ item }) => item);
@@ -1005,8 +1006,8 @@ export function OpsTrackerClient({
       })
       .sort(
         (a, b) =>
-          b.incidentDate.localeCompare(a.incidentDate) ||
-          b.createdAt.localeCompare(a.createdAt)
+          compareIsoDesc(a.incidentDate, b.incidentDate) ||
+          compareIsoDesc(a.createdAt, b.createdAt)
       );
   }, [penaltiesMatchingName, penaltyStatusFilter]);
 
@@ -1030,7 +1031,7 @@ export function OpsTrackerClient({
 
   const filteredAttendance = useMemo(() => {
     const raw = search.trim();
-    const matched: Array<{ item: (typeof stats.attendanceMarks)[number]; rank: number }> = [];
+    const matched: Array<{ item: OpsStatisticsResult["attendanceMarks"][number]; rank: number }> = [];
     for (const m of stats.attendanceMarks) {
       if (attendanceSubFilter !== "all" && m.markType !== attendanceSubFilter) {
         continue;
@@ -1057,8 +1058,8 @@ export function OpsTrackerClient({
     matched.sort((a, b) => {
       if (raw && a.rank !== b.rank) return a.rank - b.rank;
       return (
-        b.item.markDate.localeCompare(a.item.markDate) ||
-        b.item.createdAt.localeCompare(a.item.createdAt)
+        compareIsoDesc(a.item.markDate, b.item.markDate) ||
+        compareIsoDesc(a.item.createdAt, b.item.createdAt)
       );
     });
     return matched.map(({ item }) => item);

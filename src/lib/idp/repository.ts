@@ -25,7 +25,13 @@ import {
   canManageTrainingSessions,
   canViewEmployee,
 } from "@/lib/rbac/permissions";
-import { getCdNameSearchRank, getTodayIsoLocal, sortCdCodeAsc } from "@/lib/utils";
+import {
+  compareIsoAsc,
+  compareIsoDesc,
+  getCdNameSearchRank,
+  getTodayIsoLocal,
+  sortCdCodeAsc,
+} from "@/lib/utils";
 import type {
   AssessmentCycle,
   CaddieTrainingHandoverSummary,
@@ -168,7 +174,7 @@ function toIdpGoalView(
     : null;
   const logs = db.idpProgressLogs
     .filter((l) => l.goalId === goal.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => compareIsoDesc(a.createdAt, b.createdAt));
 
   const isOverdue =
     goal.status !== "completed" &&
@@ -447,7 +453,7 @@ export function listIdpHubForUser(
   filteredWithRank.sort((a, b) => {
     if (rawSearch && a.rank !== b.rank) return a.rank - b.rank;
     if (a.view.isOverdue !== b.view.isOverdue) return a.view.isOverdue ? -1 : 1;
-    return a.view.dueDate.localeCompare(b.view.dueDate);
+    return compareIsoAsc(a.view.dueDate, b.view.dueDate);
   });
 
   const filteredGoals = filteredWithRank.map(({ view }) => view);
@@ -947,7 +953,7 @@ export function listCoursesAndEnrollmentsForUser(
       return true;
     })
     .map((enr) => toEnrollmentView(db, enr))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    .sort((a, b) => compareIsoDesc(a.updatedAt, b.updatedAt));
 
   return {
     courses: clone(courses),
@@ -1436,10 +1442,11 @@ export function listTrainingSessionsForUser(
   }
 
   visibleReportsAll.sort((a, b) => {
-    const dateDiff = b.sessionDate.localeCompare(a.sessionDate);
+    const dateDiff = compareIsoDesc(a.sessionDate, b.sessionDate);
     if (dateDiff !== 0) return dateDiff;
-    return (b.submittedAt ?? b.updatedAt).localeCompare(
-      a.submittedAt ?? a.updatedAt
+    return compareIsoDesc(
+      a.submittedAt ?? a.updatedAt,
+      b.submittedAt ?? b.updatedAt
     );
   });
 
@@ -1486,8 +1493,9 @@ export function listTrainingSessionsForUser(
     });
   }
   handoverQueue.sort((a, b) =>
-    (b.latestReport.submittedAt ?? b.latestReport.sessionDate).localeCompare(
-      a.latestReport.submittedAt ?? a.latestReport.sessionDate
+    compareIsoDesc(
+      a.latestReport.submittedAt ?? a.latestReport.sessionDate,
+      b.latestReport.submittedAt ?? b.latestReport.sessionDate
     )
   );
 
@@ -1538,9 +1546,9 @@ export function listTrainingSessionsForUser(
       toTrainingSessionView(db, sess, reportsBySessionId.get(sess.id) ?? [])
     )
     .sort((a, b) => {
-      const dateDiff = b.sessionDate.localeCompare(a.sessionDate);
+      const dateDiff = compareIsoDesc(a.sessionDate, b.sessionDate);
       if (dateDiff !== 0) return dateDiff;
-      return b.createdAt.localeCompare(a.createdAt);
+      return compareIsoDesc(a.createdAt, b.createdAt);
     });
 
   return {
@@ -2077,7 +2085,7 @@ function buildOnboardingSummaryForEmployee(
   const team = emp.teamId ? db.teams.find((t) => t.id === emp.teamId) : null;
   const items = db.onboardingChecklists
     .filter((i) => i.employeeId === emp.id)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    .sort((a, b) => compareIsoAsc(a.dueDate, b.dueDate));
   return {
     employeeId: emp.id,
     cdCode: emp.cdCode,
@@ -2283,6 +2291,6 @@ export function getTrainingEvidenceForEmployee(
   }
 
   return items.sort((a, b) =>
-    (b.completedAt ?? "").localeCompare(a.completedAt ?? "")
+    compareIsoDesc(a.completedAt ?? "", b.completedAt ?? "")
   );
 }

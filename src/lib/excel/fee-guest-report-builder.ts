@@ -6,6 +6,7 @@ import type {
   FeeGuestReportRosterItem,
 } from "@/lib/fees/interface";
 import { isBookingFeeCategory, isNightFeeCategory } from "@/lib/fees/period";
+import { compareIsoAsc } from "@/lib/utils";
 
 type WorkbookCtor = new () => ExcelJS.Workbook;
 
@@ -302,11 +303,11 @@ export async function buildFeeGuestReportWorkbookBytes(
     }
   } else {
     const sortedEntries = [...exportEntries].sort((a, b) => {
-      if (a.feeDate !== b.feeDate) return a.feeDate.localeCompare(b.feeDate);
+      if (a.feeDate !== b.feeDate) return compareIsoAsc(a.feeDate, b.feeDate);
       const orderA = rosterOrderMap.get(a.employeeId) ?? 999_999;
       const orderB = rosterOrderMap.get(b.employeeId) ?? 999_999;
       if (orderA !== orderB) return orderA - orderB;
-      return a.createdAt.localeCompare(b.createdAt);
+      return compareIsoAsc(a.createdAt, b.createdAt);
     });
 
     for (const entry of sortedEntries) {

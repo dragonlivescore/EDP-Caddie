@@ -27,7 +27,12 @@ import {
   canViewTalent9Box,
   canViewTotalScore,
 } from "@/lib/rbac/permissions";
-import { getCdNameSearchRank, getTodayIsoLocal, sortCdCodeAsc } from "@/lib/utils";
+import {
+  compareIsoDesc,
+  getCdNameSearchRank,
+  getTodayIsoLocal,
+  sortCdCodeAsc,
+} from "@/lib/utils";
 import type {
   AssessmentDeltaView,
   CareerPathProfile,
@@ -105,7 +110,7 @@ export function buildDeltaViewInDb(
         ? c.status === "published" || c.status === "locked"
         : true
     )
-    .sort((a, b) => b.endDate.localeCompare(a.endDate));
+    .sort((a, b) => compareIsoDesc(a.endDate, b.endDate));
 
   const scoredSnapshots: Array<{
     cycleId: string;
@@ -475,7 +480,7 @@ export function getNineBoxOverviewForUser(
     boxCounts,
     auditLogs: clone(
       [...db.nineBoxAuditLogs].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
+        compareIsoDesc(a.createdAt, b.createdAt)
       )
     ),
     potentialByEmployeeId,
@@ -971,7 +976,7 @@ export function getCaddieProfileReportDataForUser(
         ? c.status === "published" || c.status === "locked"
         : true
     )
-    .sort((a, b) => b.endDate.localeCompare(a.endDate))
+    .sort((a, b) => compareIsoDesc(a.endDate, b.endDate))
     .find((c) =>
       db.assessmentAssignments.some(
         (a) => a.cycleId === c.id && a.employeeId === employeeId

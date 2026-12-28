@@ -86,6 +86,7 @@ import {
   createSupabaseAdminClient,
   createSupabaseServerClient,
 } from "@/lib/supabase/server";
+import { compareIsoDesc } from "@/lib/utils";
 import type {
   AssessmentAssignmentDetail,
   AssessmentAssignmentListItem,
@@ -137,6 +138,400 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
       idp: Boolean(options?.includeIdp),
       history: Boolean(options?.includeHistory),
     });
+  }
+
+  private async loadAssignmentScopedSnapshot(
+    client: SupabaseLikeClient,
+    assignmentId: string,
+    options?: { includeMonthlyCyclesForLatestCheck?: boolean }
+  ): Promise<SandboxDatabase> {
+    const { data: asgRow, error: asgErr } = await client
+      .from("assessment_assignments")
+      .select("*")
+      .eq("id", assignmentId)
+      .maybeSingle();
+    if (asgErr) {
+      throw formatSupabaseError("Lỗi đọc phiếu đánh giá", asgErr);
+    }
+    if (!asgRow) {
+      throw new Error("NOT_FOUND");
+    }
+
+    const assignment = rowToAssessmentAssignment(asgRow as SqlRow);
+    const { data: cycleRow, error: cycleErr } = await client
+      .from("assessment_cycles")
+      .select("*")
+      .eq("id", assignment.cycleId)
+      .maybeSingle();
+    if (cycleErr) {
+      throw formatSupabaseError("Lỗi đọc kỳ đánh giá", cycleErr);
+    }
+    if (!cycleRow) {
+      throw new Error("NOT_FOUND");
+    }
+    const cycle = rowToAssessmentCycle(cycleRow as SqlRow);
+    const isMonthlyCycle = cycle.cycleType === "monthly";
+
+    const [
+      snapshot,
+      fwRows,
+      grpRows,
+      respRows,
+      evRows,
+      calRows,
+      appealRows,
+      userRows,
+      monthlyCycleRows,
+      courseRows,
+      enrollmentRows,
+      onboardingRows,
+      trainingReportRows,
+      idpGoalRows,
+    ] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        skipDepartments: true,
+        employees: true,
+        ops: true,
+        opsFilter: {
+          startDate: cycle.startDate,
+          endDate: cycle.endDate,
+          employeeId: assignment.employeeId,
+        },
+      }),
+      selectAllRows(client, "competency_frameworks", {
+        filters: [{ op: "eq", column: "id", value: cycle.frameworkId }],
+      }),
+      selectAllRows(client, "competency_groups", {
+        filters: [{ op: "eq", column: "framework_id", value: cycle.frameworkId }],
+        orderBy: { column: "display_order", ascending: true },
+      }),
+      selectAllRows(client, "assessment_responses", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "assessment_evidence", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "created_at", ascending: false },
+        secondaryOrderBy: { column: "id", ascending: true },
+      }),
+      selectAllRows(client, "calibration_records", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "created_at", ascending: false },
+      }),
+      selectAllRows(client, "assessment_appeals", {
+        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
+        orderBy: { column: "created_at", ascending: false },
+      }),
+      selectAllRows(client, "users", {
+        select: "id, full_name",
+      }),
+      options?.includeMonthlyCyclesForLatestCheck && isMonthlyCycle
+        ? selectAllRows(client, "assessment_cycles", {
+            filters: [{ op: "eq", column: "cycle_type", value: "monthly" }],
+          })
+        : Promise.resolve([]),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "training_courses", {
+            orderBy: { column: "code", ascending: true },
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "course_enrollments", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "onboarding_checklists", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "training_session_reports", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+            orderBy: { column: "updated_at", ascending: false },
+            secondaryOrderBy: { column: "id", ascending: true },
+          }),
+      isMonthlyCycle
+        ? Promise.resolve([])
+        : selectAllRows(client, "idp_goals", {
+            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
+            orderBy: { column: "due_date", ascending: true },
+          }),
+    ]);
+
+    const groupIds = grpRows
+      .map((g) => (typeof g.id === "string" ? g.id : ""))
+      .filter(Boolean);
+    const sessionIds = Array.from(
+      new Set(
+        trainingReportRows
+          .map((r) => (typeof r.session_id === "string" ? r.session_id : ""))
+          .filter(Boolean)
+      )
+    );
+    const goalIds = Array.from(
+      new Set(
+        idpGoalRows
+          .map((g) => (typeof g.id === "string" ? g.id : ""))
+          .filter(Boolean)
+      )
+    );
+
+    const [critRows, trainingSessionRows, idpLogRows] = await Promise.all([
+      groupIds.length > 0
+        ? selectAllRows(client, "competency_criteria", {
+            filters: [{ op: "in", column: "group_id", value: groupIds }],
+            orderBy: { column: "display_order", ascending: true },
+          })
+        : Promise.resolve([]),
+      sessionIds.length > 0
+        ? selectAllRows(client, "training_sessions", {
+            filters: [{ op: "in", column: "id", value: sessionIds }],
+          })
+        : Promise.resolve([]),
+      goalIds.length > 0
+        ? selectAllRows(client, "idp_progress_logs", {
+            filters: [{ op: "in", column: "goal_id", value: goalIds }],
+            orderBy: { column: "created_at", ascending: false },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const criteriaIds = critRows
+      .map((c) => (typeof c.id === "string" ? c.id : ""))
+      .filter(Boolean);
+    const indRows =
+      criteriaIds.length > 0
+        ? await selectAllRows(client, "behavior_indicators", {
+            filters: [{ op: "in", column: "criteria_id", value: criteriaIds }],
+            orderBy: { column: "level", ascending: true },
+          })
+        : [];
+
+    const userNamesById = new Map<string, string>();
+    for (const u of userRows) {
+      if (typeof u.id === "string" && typeof u.full_name === "string") {
+        userNamesById.set(u.id, u.full_name);
+      }
+    }
+
+    const cycleById = new Map<string, AssessmentCycle>();
+    for (const row of monthlyCycleRows) {
+      const mapped = rowToAssessmentCycle(row);
+      cycleById.set(mapped.id, mapped);
+    }
+    cycleById.set(cycle.id, cycle);
+
+    snapshot.competencyFrameworks = rowsToCompetencyFrameworks({
+      frameworks: fwRows,
+      groups: grpRows,
+      criteria: critRows,
+      indicators: indRows,
+    });
+    snapshot.assessmentCycles = Array.from(cycleById.values());
+    snapshot.assessmentAssignments = [assignment];
+    snapshot.assessmentResponses = respRows.map(rowToAssessmentResponse);
+    snapshot.assessmentEvidence = evRows.map((r) =>
+      rowToAssessmentEvidence(r, userNamesById)
+    );
+    snapshot.calibrationRecords = calRows.map(rowToCalibrationRecord);
+    snapshot.assessmentAppeals = appealRows.map(rowToAssessmentAppeal);
+    snapshot.trainingCourses = courseRows.map(rowToTrainingCourse);
+    snapshot.courseEnrollments = enrollmentRows.map(rowToCourseEnrollment);
+    snapshot.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
+    snapshot.trainingSessions = trainingSessionRows.map(rowToTrainingSession);
+    snapshot.trainingSessionReports = trainingReportRows.map(
+      rowToTrainingSessionReport
+    );
+    snapshot.idpGoals = idpGoalRows.map(rowToIdpGoal);
+    snapshot.idpProgressLogs = idpLogRows.map(rowToIdpProgressLog);
+
+    return snapshot;
+  }
+
+  private async loadCycleScopedSnapshot(
+    client: SupabaseLikeClient,
+    cycleId: string,
+    opts?: { includeCarryForwardSource?: boolean }
+  ): Promise<SandboxDatabase> {
+    const { data: cycleRow, error: cycleErr } = await client
+      .from("assessment_cycles")
+      .select("*")
+      .eq("id", cycleId)
+      .maybeSingle();
+    if (cycleErr) {
+      throw formatSupabaseError("Lỗi đọc kỳ đánh giá", cycleErr);
+    }
+    if (!cycleRow) {
+      throw new Error("NOT_FOUND");
+    }
+
+    const cycle = rowToAssessmentCycle(cycleRow as SqlRow);
+    const loadedCycles: AssessmentCycle[] = [cycle];
+    const targetCycleIds: string[] = [cycle.id];
+    const frameworkIds = new Set<string>([cycle.frameworkId]);
+
+    if (opts?.includeCarryForwardSource && cycle.cycleType === "monthly") {
+      const monthlyCycleRows = await selectAllRows(client, "assessment_cycles", {
+        filters: [{ op: "eq", column: "cycle_type", value: "monthly" }],
+      });
+      const prevCandidates = monthlyCycleRows
+        .map(rowToAssessmentCycle)
+        .filter(
+          (c) =>
+            c.id !== cycle.id &&
+            (c.periodKey && cycle.periodKey
+              ? c.periodKey < cycle.periodKey
+              : c.endDate < cycle.endDate)
+        )
+        .sort((a, b) => {
+          if (a.periodKey && b.periodKey && a.periodKey !== b.periodKey) {
+            return compareIsoDesc(a.periodKey, b.periodKey);
+          }
+          return compareIsoDesc(a.endDate, b.endDate);
+        });
+
+      if (prevCandidates.length > 0) {
+        const prevMetaRows = await selectAllRows(client, "assessment_assignments", {
+          select: "id, cycle_id, manager_total_score",
+          filters: [
+            { op: "in", column: "cycle_id", value: prevCandidates.map((c) => c.id) },
+          ],
+          orderBy: { column: "id", ascending: true },
+        });
+        const scoredCycleIds = new Set<string>();
+        for (const r of prevMetaRows) {
+          if (
+            typeof r.cycle_id === "string" &&
+            r.manager_total_score !== null &&
+            r.manager_total_score !== undefined
+          ) {
+            scoredCycleIds.add(r.cycle_id);
+          }
+        }
+        const prevMonthlyCycle = prevCandidates.find((c) =>
+          scoredCycleIds.has(c.id)
+        );
+        if (prevMonthlyCycle) {
+          loadedCycles.push(prevMonthlyCycle);
+          targetCycleIds.push(prevMonthlyCycle.id);
+          frameworkIds.add(prevMonthlyCycle.frameworkId);
+        }
+      }
+    }
+
+    const fwIdList = Array.from(frameworkIds);
+    const [snapshot, fwRows, grpRows, asgRows] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+        reportingLines: true,
+        ops: true,
+        opsFilter: {
+          startDate: cycle.startDate,
+          endDate: cycle.endDate,
+        },
+      }),
+      fwIdList.length > 0
+        ? selectAllRows(client, "competency_frameworks", {
+            filters: [{ op: "in", column: "id", value: fwIdList }],
+          })
+        : Promise.resolve([]),
+      fwIdList.length > 0
+        ? selectAllRows(client, "competency_groups", {
+            filters: [{ op: "in", column: "framework_id", value: fwIdList }],
+            orderBy: { column: "display_order", ascending: true },
+          })
+        : Promise.resolve([]),
+      selectAllRows(client, "assessment_assignments", {
+        filters: [{ op: "in", column: "cycle_id", value: targetCycleIds }],
+        orderBy: { column: "id", ascending: true },
+      }),
+    ]);
+
+    const groupIds = grpRows
+      .map((g) => (typeof g.id === "string" ? g.id : ""))
+      .filter(Boolean);
+    const loadedAssignmentIds = asgRows
+      .map((a) => (typeof a.id === "string" ? a.id : ""))
+      .filter(Boolean);
+
+    const [critRows, respRows, evRows, calRows, appealRows] = await Promise.all([
+      groupIds.length > 0
+        ? selectAllRows(client, "competency_criteria", {
+            filters: [{ op: "in", column: "group_id", value: groupIds }],
+            orderBy: { column: "display_order", ascending: true },
+          })
+        : Promise.resolve([]),
+      loadedAssignmentIds.length > 0
+        ? selectAllRows(client, "assessment_responses", {
+            filters: [{ op: "in", column: "assignment_id", value: loadedAssignmentIds }],
+            orderBy: { column: "id", ascending: true },
+          })
+        : Promise.resolve([]),
+      loadedAssignmentIds.length > 0
+        ? selectAllRows(client, "assessment_evidence", {
+            filters: [{ op: "in", column: "assignment_id", value: loadedAssignmentIds }],
+            orderBy: { column: "created_at", ascending: false },
+            secondaryOrderBy: { column: "id", ascending: true },
+          })
+        : Promise.resolve([]),
+      loadedAssignmentIds.length > 0
+        ? selectAllRows(client, "calibration_records", {
+            filters: [{ op: "in", column: "assignment_id", value: loadedAssignmentIds }],
+            orderBy: { column: "created_at", ascending: false },
+          })
+        : Promise.resolve([]),
+      loadedAssignmentIds.length > 0
+        ? selectAllRows(client, "assessment_appeals", {
+            filters: [{ op: "in", column: "assignment_id", value: loadedAssignmentIds }],
+            orderBy: { column: "created_at", ascending: false },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const criteriaIds = critRows
+      .map((c) => (typeof c.id === "string" ? c.id : ""))
+      .filter(Boolean);
+    const [indRows, userRows] = await Promise.all([
+      criteriaIds.length > 0
+        ? selectAllRows(client, "behavior_indicators", {
+            filters: [{ op: "in", column: "criteria_id", value: criteriaIds }],
+            orderBy: { column: "level", ascending: true },
+          })
+        : Promise.resolve([]),
+      evRows.length > 0
+        ? selectAllRows(client, "users", {
+            select: "id, full_name",
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const userNamesById = new Map<string, string>();
+    for (const u of userRows) {
+      if (typeof u.id === "string" && typeof u.full_name === "string") {
+        userNamesById.set(u.id, u.full_name);
+      }
+    }
+
+    snapshot.competencyFrameworks = rowsToCompetencyFrameworks({
+      frameworks: fwRows,
+      groups: grpRows,
+      criteria: critRows,
+      indicators: indRows,
+    });
+    snapshot.assessmentCycles = loadedCycles;
+    snapshot.assessmentAssignments = asgRows.map(rowToAssessmentAssignment);
+    snapshot.assessmentResponses = respRows.map(rowToAssessmentResponse);
+    snapshot.assessmentEvidence = evRows.map((r) =>
+      rowToAssessmentEvidence(r, userNamesById)
+    );
+    snapshot.calibrationRecords = calRows.map(rowToCalibrationRecord);
+    snapshot.assessmentAppeals = appealRows.map(rowToAssessmentAppeal);
+
+    return snapshot;
   }
 
   async getAssessmentsHubDataForUser(
@@ -678,7 +1073,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     assignments: AssessmentAssignmentListItem[];
   }> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadCycleScopedSnapshot(client, cycleId);
 
     const prevRespById = new Map(
       snapshot.assessmentResponses.map((r) => [r.id, JSON.stringify(r)])
@@ -730,7 +1125,9 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     opts?: { teamId?: string }
   ): Promise<MonthlyCarryForwardResult> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadCycleScopedSnapshot(client, cycleId, {
+      includeCarryForwardSource: true,
+    });
 
     const prevRespById = new Map(
       snapshot.assessmentResponses.map((r) => [r.id, JSON.stringify(r)])
@@ -788,7 +1185,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
   ) {
     // Tải snapshot ĐÚNG 1 LẦN duy nhất cho cả parse lẫn batch upsert (an toàn dưới trần 50 subrequests Cloudflare Workers)
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadCycleScopedSnapshot(client, cycleId);
 
     const cycle = runWithDbSnapshot(snapshot, () =>
       listCyclesForUser(actor).find((c) => c.id === cycleId)
@@ -1244,7 +1641,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     }
   ): Promise<AssessmentAssignmentListItem[]> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadCycleScopedSnapshot(client, cycleId);
     return runWithDbSnapshot(snapshot, () =>
       listAssignmentsForCycle(actor, cycleId, filters)
     );
@@ -1303,196 +1700,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     assignmentId: string
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const { data: asgRow, error: asgErr } = await client
-      .from("assessment_assignments")
-      .select("*")
-      .eq("id", assignmentId)
-      .maybeSingle();
-    if (asgErr) {
-      throw formatSupabaseError("Lỗi đọc phiếu đánh giá", asgErr);
-    }
-    if (!asgRow) {
-      throw new Error("NOT_FOUND");
-    }
-
-    const assignment = rowToAssessmentAssignment(asgRow as SqlRow);
-    const { data: cycleRow, error: cycleErr } = await client
-      .from("assessment_cycles")
-      .select("*")
-      .eq("id", assignment.cycleId)
-      .maybeSingle();
-    if (cycleErr) {
-      throw formatSupabaseError("Lỗi đọc kỳ đánh giá", cycleErr);
-    }
-    if (!cycleRow) {
-      throw new Error("NOT_FOUND");
-    }
-    const cycle = rowToAssessmentCycle(cycleRow as SqlRow);
-
-    const isMonthlyCycle = cycle.cycleType === "monthly";
-
-    const [
-      snapshot,
-      fwRows,
-      grpRows,
-      respRows,
-      evRows,
-      calRows,
-      appealRows,
-      userRows,
-      courseRows,
-      enrollmentRows,
-      onboardingRows,
-      trainingReportRows,
-      idpGoalRows,
-    ] = await Promise.all([
-      loadSnapshotFromSupabase(client, {
-        org: true,
-        skipDepartments: true,
-        employees: true,
-        ops: true,
-        opsFilter: {
-          startDate: cycle.startDate,
-          endDate: cycle.endDate,
-          employeeId: assignment.employeeId,
-        },
-      }),
-      selectAllRows(client, "competency_frameworks", {
-        filters: [{ op: "eq", column: "id", value: cycle.frameworkId }],
-      }),
-      selectAllRows(client, "competency_groups", {
-        filters: [{ op: "eq", column: "framework_id", value: cycle.frameworkId }],
-        orderBy: { column: "display_order", ascending: true },
-      }),
-      selectAllRows(client, "assessment_responses", {
-        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
-        orderBy: { column: "id", ascending: true },
-      }),
-      selectAllRows(client, "assessment_evidence", {
-        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
-        orderBy: { column: "created_at", ascending: false },
-        secondaryOrderBy: { column: "id", ascending: true },
-      }),
-      selectAllRows(client, "calibration_records", {
-        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
-        orderBy: { column: "created_at", ascending: false },
-      }),
-      selectAllRows(client, "assessment_appeals", {
-        filters: [{ op: "eq", column: "assignment_id", value: assignment.id }],
-        orderBy: { column: "created_at", ascending: false },
-      }),
-      selectAllRows(client, "users", {
-        select: "id, full_name",
-      }),
-      isMonthlyCycle
-        ? Promise.resolve([])
-        : selectAllRows(client, "training_courses", {
-            orderBy: { column: "code", ascending: true },
-          }),
-      isMonthlyCycle
-        ? Promise.resolve([])
-        : selectAllRows(client, "course_enrollments", {
-            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-          }),
-      isMonthlyCycle
-        ? Promise.resolve([])
-        : selectAllRows(client, "onboarding_checklists", {
-            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-          }),
-      isMonthlyCycle
-        ? Promise.resolve([])
-        : selectAllRows(client, "training_session_reports", {
-            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-            orderBy: { column: "updated_at", ascending: false },
-            secondaryOrderBy: { column: "id", ascending: true },
-          }),
-      isMonthlyCycle
-        ? Promise.resolve([])
-        : selectAllRows(client, "idp_goals", {
-            filters: [{ op: "eq", column: "employee_id", value: assignment.employeeId }],
-            orderBy: { column: "due_date", ascending: true },
-          }),
-    ]);
-
-    const groupIds = grpRows
-      .map((g) => (typeof g.id === "string" ? g.id : ""))
-      .filter(Boolean);
-    const sessionIds = Array.from(
-      new Set(
-        trainingReportRows
-          .map((r) => (typeof r.session_id === "string" ? r.session_id : ""))
-          .filter(Boolean)
-      )
-    );
-    const goalIds = Array.from(
-      new Set(
-        idpGoalRows
-          .map((g) => (typeof g.id === "string" ? g.id : ""))
-          .filter(Boolean)
-      )
-    );
-
-    const [critRows, trainingSessionRows, idpLogRows] = await Promise.all([
-      groupIds.length > 0
-        ? selectAllRows(client, "competency_criteria", {
-            filters: [{ op: "in", column: "group_id", value: groupIds }],
-            orderBy: { column: "display_order", ascending: true },
-          })
-        : Promise.resolve([]),
-      sessionIds.length > 0
-        ? selectAllRows(client, "training_sessions", {
-            filters: [{ op: "in", column: "id", value: sessionIds }],
-          })
-        : Promise.resolve([]),
-      goalIds.length > 0
-        ? selectAllRows(client, "idp_progress_logs", {
-            filters: [{ op: "in", column: "goal_id", value: goalIds }],
-            orderBy: { column: "created_at", ascending: false },
-          })
-        : Promise.resolve([]),
-    ]);
-
-    const criteriaIds = critRows
-      .map((c) => (typeof c.id === "string" ? c.id : ""))
-      .filter(Boolean);
-    const indRows =
-      criteriaIds.length > 0
-        ? await selectAllRows(client, "behavior_indicators", {
-            filters: [{ op: "in", column: "criteria_id", value: criteriaIds }],
-            orderBy: { column: "level", ascending: true },
-          })
-        : [];
-
-    const userNamesById = new Map<string, string>();
-    for (const u of userRows) {
-      if (typeof u.id === "string" && typeof u.full_name === "string") {
-        userNamesById.set(u.id, u.full_name);
-      }
-    }
-
-    snapshot.competencyFrameworks = rowsToCompetencyFrameworks({
-      frameworks: fwRows,
-      groups: grpRows,
-      criteria: critRows,
-      indicators: indRows,
-    });
-    snapshot.assessmentCycles = [cycle];
-    snapshot.assessmentAssignments = [assignment];
-    snapshot.assessmentResponses = respRows.map(rowToAssessmentResponse);
-    snapshot.assessmentEvidence = evRows.map((r) =>
-      rowToAssessmentEvidence(r, userNamesById)
-    );
-    snapshot.calibrationRecords = calRows.map(rowToCalibrationRecord);
-    snapshot.assessmentAppeals = appealRows.map(rowToAssessmentAppeal);
-    snapshot.trainingCourses = courseRows.map(rowToTrainingCourse);
-    snapshot.courseEnrollments = enrollmentRows.map(rowToCourseEnrollment);
-    snapshot.onboardingChecklists = onboardingRows.map(rowToOnboardingItem);
-    snapshot.trainingSessions = trainingSessionRows.map(rowToTrainingSession);
-    snapshot.trainingSessionReports = trainingReportRows.map(
-      rowToTrainingSessionReport
-    );
-    snapshot.idpGoals = idpGoalRows.map(rowToIdpGoal);
-    snapshot.idpProgressLogs = idpLogRows.map(rowToIdpProgressLog);
+    const snapshot = await this.loadAssignmentScopedSnapshot(client, assignmentId);
 
     return runWithDbSnapshot(snapshot, () =>
       getAssignmentDetailForUser(actor, assignmentId)
@@ -1519,7 +1727,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     }
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadAssignmentScopedSnapshot(client, assignmentId);
 
     const prevRespById = new Map(
       snapshot.assessmentResponses.map((r) => [r.id, JSON.stringify(r)])
@@ -1594,7 +1802,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     }
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadAssignmentScopedSnapshot(client, assignmentId);
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
     const detail = runWithDbSnapshot(snapshot, () =>
@@ -1628,7 +1836,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     note: string
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadAssignmentScopedSnapshot(client, assignmentId);
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
     const detail = runWithDbSnapshot(snapshot, () =>
@@ -1659,7 +1867,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     input: { calibratedScore: number; rationale: string }
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadAssignmentScopedSnapshot(client, assignmentId);
     const beforeCalIds = new Set(snapshot.calibrationRecords.map((c) => c.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
@@ -1699,7 +1907,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     cycleId: string
   ): Promise<CalibrationOverview> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadCycleScopedSnapshot(client, cycleId);
     return runWithDbSnapshot(snapshot, () =>
       getCalibrationOverviewForUser(actor, cycleId)
     );
@@ -1711,7 +1919,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     input: { action: "acknowledge" | "appeal"; reason?: string }
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const snapshot = await this.loadAssignmentScopedSnapshot(client, assignmentId);
     const beforeAppealIds = new Set(snapshot.assessmentAppeals.map((a) => a.id));
     const beforeAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
 
@@ -1757,7 +1965,29 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     }
   ): Promise<AssessmentAssignmentDetail> {
     const client = await this.getClient();
-    const snapshot = await this.loadSnapshot(client);
+    const { data: appealRow, error: appealErr } = await client
+      .from("assessment_appeals")
+      .select("id, assignment_id")
+      .eq("id", appealId)
+      .maybeSingle();
+    if (appealErr) {
+      throw formatSupabaseError("Lỗi đọc khiếu nại đánh giá", appealErr);
+    }
+    if (!appealRow || typeof appealRow.assignment_id !== "string") {
+      throw new Error("NOT_FOUND");
+    }
+    if (
+      input.expectedAssignmentId &&
+      appealRow.assignment_id !== input.expectedAssignmentId
+    ) {
+      throw new Error("NOT_FOUND");
+    }
+
+    const snapshot = await this.loadAssignmentScopedSnapshot(
+      client,
+      appealRow.assignment_id,
+      { includeMonthlyCyclesForLatestCheck: true }
+    );
     const prevEmpById = new Map(
       snapshot.employees.map((e) => [e.id, JSON.stringify(e)])
     );

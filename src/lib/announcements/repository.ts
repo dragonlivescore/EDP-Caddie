@@ -6,6 +6,7 @@ import type {
 } from "./interface";
 import { loadSandboxDb, saveSandboxDb } from "@/lib/data/repository";
 import { canManageAnnouncements } from "@/lib/rbac/permissions";
+import { compareIsoDesc } from "@/lib/utils";
 import type {
   AnnouncementPriority,
   BulletinAnnouncement,
@@ -33,7 +34,7 @@ export function sortAnnouncements(
   return [...list].sort((a, b) => {
     if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
     if (a.priority !== b.priority) return a.priority === "important" ? -1 : 1;
-    return b.createdAt.localeCompare(a.createdAt);
+    return compareIsoDesc(a.createdAt, b.createdAt);
   });
 }
 

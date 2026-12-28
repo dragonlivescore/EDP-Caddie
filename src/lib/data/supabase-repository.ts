@@ -1073,9 +1073,12 @@ export class SupabaseDataRepository implements DataRepository {
     );
 
     await insertRows(client, "employees", insertedEmps.map(employeeToRow));
-    for (const emp of updatedEmps) {
-      await updateRowById(client, "employees", emp.id, employeeToRow(emp));
-    }
+    await upsertRows(
+      client,
+      "employees",
+      updatedEmps.map(employeeToRow),
+      "id"
+    );
     await upsertRows(
       client,
       "employee_private_details",
@@ -1120,12 +1123,12 @@ export class SupabaseDataRepository implements DataRepository {
       (e) => prevHireById.has(e.id) && prevHireById.get(e.id) !== e.hireDate
     );
     const now = new Date().toISOString();
-    for (const emp of changedEmps) {
-      await updateRowById(client, "employees", emp.id, {
-        hire_date: emp.hireDate,
-        updated_at: now,
-      });
-    }
+    await upsertRows(
+      client,
+      "employees",
+      changedEmps.map((emp) => employeeToRow({ ...emp, updatedAt: now })),
+      "id"
+    );
 
     const newAudits = snapshot.auditLogs.filter(
       (a) => !prevAuditIds.has(a.id)
@@ -1159,17 +1162,21 @@ export class SupabaseDataRepository implements DataRepository {
       bulkTransferEmployeesForUser(user, input)
     );
 
-    for (const emp of snapshot.employees) {
-      if (prevEmpById.get(emp.id) !== JSON.stringify(emp)) {
-        await updateRowById(client, "employees", emp.id, employeeToRow(emp));
-      }
-    }
-    for (const line of snapshot.reportingLines) {
+    const changedEmps = snapshot.employees.filter(
+      (emp) => prevEmpById.get(emp.id) !== JSON.stringify(emp)
+    );
+    await upsertRows(client, "employees", changedEmps.map(employeeToRow), "id");
+
+    const changedLines = snapshot.reportingLines.filter((line) => {
       const prev = prevLineById.get(line.id);
-      if (prev && prev !== JSON.stringify(line)) {
-        await updateRowById(client, "reporting_lines", line.id, reportingLineToRow(line));
-      }
-    }
+      return Boolean(prev && prev !== JSON.stringify(line));
+    });
+    await upsertRows(
+      client,
+      "reporting_lines",
+      changedLines.map(reportingLineToRow),
+      "id"
+    );
     const newLines = snapshot.reportingLines.filter((r) => !prevLineById.has(r.id));
     await insertRows(client, "reporting_lines", newLines.map(reportingLineToRow));
     const newHistory = this.filterManualHistoryEvents(
