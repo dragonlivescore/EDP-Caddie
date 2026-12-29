@@ -4,6 +4,7 @@ import {
   API_MIDDLEWARE_REFRESH_WINDOW_MS,
   extractSupabaseSessionTokensFromCookies,
   getSupabaseTokenExpiryInfo,
+  isSupabaseAuthTokenCookieName,
 } from "@/lib/auth/jwt-expiry";
 import {
   applyCookiesToResponse,
@@ -294,6 +295,13 @@ export async function middleware(request: NextRequest) {
   const isProd = process.env.NODE_ENV === "production";
   const tokens = extractSupabaseSessionTokensFromCookies(allCookies);
   if (!tokens.refreshToken) {
+    // Dọn cookie Supabase hỏng/bị cắt chunk trên cả request lẫn response
+    // để tránh @supabase/ssr ném ngoại lệ 500 khi Server Component (/ hoặc /login) gọi getUser().
+    for (const cookie of allCookies) {
+      if (isSupabaseAuthTokenCookieName(cookie.name)) {
+        request.cookies.delete(cookie.name);
+      }
+    }
     if (isProtected && !isApiRoute) {
       const loginUrl = new URL("/login", request.url);
       loginUrl.searchParams.set("next", nextPath);
@@ -304,7 +312,12 @@ export async function middleware(request: NextRequest) {
       );
       return applySecurityHeaders(redirectRes);
     }
-    return applySecurityHeaders(NextResponse.next());
+    const clearedRes = clearSupabaseAuthCookies(
+      allCookies,
+      NextResponse.next({ request }),
+      isProd
+    );
+    return applySecurityHeaders(clearedRes);
   }
 
   const { url, anonKey } = getSupabaseEnv();
@@ -341,11 +354,20 @@ export async function middleware(request: NextRequest) {
           }
           return applySecurityHeaders(redirectRes);
         }
-        let passRes = NextResponse.next();
         if (isPermanentSessionGoneError(refreshError)) {
-          passRes = clearSupabaseAuthCookies(allCookies, passRes, isProd);
+          for (const cookie of allCookies) {
+            if (isSupabaseAuthTokenCookieName(cookie.name)) {
+              request.cookies.delete(cookie.name);
+            }
+          }
+          const passRes = clearSupabaseAuthCookies(
+            allCookies,
+            NextResponse.next({ request }),
+            isProd
+          );
+          return applySecurityHeaders(passRes);
         }
-        return applySecurityHeaders(passRes);
+        return applySecurityHeaders(NextResponse.next());
       }
 
       // Lỗi mạng thoáng qua / 5xx: giữ nguyên cookie để client hoặc RSC không mất refresh token.

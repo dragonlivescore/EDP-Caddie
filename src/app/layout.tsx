@@ -34,8 +34,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="vi" className={beVietnam.variable}>
-      <body className="min-h-screen bg-[#f7f8f5] text-[#13221d] antialiased">
+    <html lang="vi" className={beVietnam.variable} suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'if(typeof Object.hasOwn!=="function"){Object.hasOwn=function(o,k){return Object.prototype.hasOwnProperty.call(Object(o),k);};}',
+          }}
+        />
+      </head>
+      <body
+        className="min-h-screen bg-[#f7f8f5] text-[#13221d] antialiased"
+        suppressHydrationWarning
+      >
         <ServiceWorkerRegistrar />
         {children}
       </body>
