@@ -68,60 +68,65 @@ export function verifySessionToken(token: string): string | null {
 
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   if (isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    if (!supabase) return null;
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return null;
+    try {
+      const supabase = await createSupabaseServerClient();
+      if (!supabase) return null;
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return null;
 
-    const [{ data: profile, error: profileError }, { data: roleRows }, { data: empRow }] =
-      await Promise.all([
-        supabase
-          .from("users")
-          .select("id, email, full_name, is_active, must_change_password")
-          .eq("id", user.id)
-          .maybeSingle(),
-        supabase
-          .from("user_roles")
-          .select("scope_team_id, roles(code)")
-          .eq("user_id", user.id),
-        supabase
-          .from("employees")
-          .select("id, cd_code, team_id")
-          .eq("user_id", user.id)
-          .maybeSingle(),
-      ]);
+      const [{ data: profile, error: profileError }, { data: roleRows }, { data: empRow }] =
+        await Promise.all([
+          supabase
+            .from("users")
+            .select("id, email, full_name, is_active, must_change_password")
+            .eq("id", user.id)
+            .maybeSingle(),
+          supabase
+            .from("user_roles")
+            .select("scope_team_id, roles(code)")
+            .eq("user_id", user.id),
+          supabase
+            .from("employees")
+            .select("id, cd_code, team_id")
+            .eq("user_id", user.id)
+            .maybeSingle(),
+        ]);
 
-    // Fail-closed: nếu không đọc được hồ sơ hoặc tài khoản đã bị khóa -> từ chối phiên
-    if (profileError || !profile || profile.is_active === false) return null;
+      // Fail-closed: nếu không đọc được hồ sơ hoặc tài khoản đã bị khóa -> từ chối phiên
+      if (profileError || !profile || profile.is_active === false) return null;
 
-    const roles: RoleCode[] = [];
-    const scopedTeamIds: string[] = [];
-    for (const row of roleRows || []) {
-      const roleObj = row.roles as unknown as { code?: RoleCode } | null;
-      if (roleObj?.code && !roles.includes(roleObj.code)) {
-        roles.push(roleObj.code);
+      const roles: RoleCode[] = [];
+      const scopedTeamIds: string[] = [];
+      for (const row of roleRows || []) {
+        const roleObj = row.roles as unknown as { code?: RoleCode } | null;
+        if (roleObj?.code && !roles.includes(roleObj.code)) {
+          roles.push(roleObj.code);
+        }
+        if (row.scope_team_id && !scopedTeamIds.includes(row.scope_team_id)) {
+          scopedTeamIds.push(row.scope_team_id);
+        }
       }
-      if (row.scope_team_id && !scopedTeamIds.includes(row.scope_team_id)) {
-        scopedTeamIds.push(row.scope_team_id);
-      }
+      if (roles.length === 0) roles.push("caddy_employee");
+
+      return {
+        id: user.id,
+        email: profile?.email || user.email || "",
+        fullName: profile?.full_name || user.email || "Người dùng",
+        roles,
+        primaryRole: getPrimaryRole(roles),
+        scopedTeamIds,
+        primaryTeamId: (empRow?.team_id as string | null) ?? null,
+        employeeId: empRow?.id || null,
+        cdCode: (empRow?.cd_code as string | null) ?? null,
+        mustChangePassword: Boolean(profile?.must_change_password),
+        mode: "supabase",
+      };
+    } catch {
+      // Fail-closed: cookie Supabase hỏng/bị cắt chunk hoặc lỗi mạng tạm thời không được làm crash 500 trang
+      return null;
     }
-    if (roles.length === 0) roles.push("caddy_employee");
-
-    return {
-      id: user.id,
-      email: profile?.email || user.email || "",
-      fullName: profile?.full_name || user.email || "Người dùng",
-      roles,
-      primaryRole: getPrimaryRole(roles),
-      scopedTeamIds,
-      primaryTeamId: (empRow?.team_id as string | null) ?? null,
-      employeeId: empRow?.id || null,
-      cdCode: (empRow?.cd_code as string | null) ?? null,
-      mustChangePassword: Boolean(profile?.must_change_password),
-      mode: "supabase",
-    };
   }
 
   // Local Sandbox Mode (instant dev & verification before Supabase credentials)
