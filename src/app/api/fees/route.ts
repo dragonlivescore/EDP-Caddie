@@ -40,6 +40,119 @@ const SignFeeSchema = z.object({
   clientRequestId: z.string().trim().min(4).max(100).nullable().optional(),
 });
 
+const UpdateFeeSchema = z.object({
+  entryId: z.string().trim().min(1, "Thiếu mã lượt ký fee cần chỉnh sửa"),
+  feeDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày phục vụ không hợp lệ (YYYY-MM-DD)")
+    .refine((v) => isValidIsoCalendarDate(v), {
+      message: "Ngày phục vụ không tồn tại trên lịch dương.",
+    }),
+  feeCategory: z.enum(["daily", "booking", "night", "booking_night"]),
+  holes: z.coerce.number().refine((v) => VALID_FEE_HOLES.has(v), {
+    message:
+      "Số hố không hợp lệ (chỉ chấp nhận 9, 18, 27, 36, 45, 54, 63 hoặc 72 hố).",
+  }),
+  note: z.string().max(300).nullable().optional(),
+  guestName: z.string().trim().max(120).nullable().optional(),
+  bdcLast4: z
+    .string()
+    .trim()
+    .max(4, "4 số cuối BDC tối đa 4 chữ số")
+    .refine((v) => v === "" || /^\d{1,4}$/.test(v), {
+      message: "4 số cuối BDC chỉ gồm chữ số.",
+    })
+    .nullable()
+    .optional(),
+  cartNumber: z.string().trim().max(32).nullable().optional(),
+});
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(val: string): boolean {
+  return UUID_REGEX.test(val);
+}
+
+function classifyFeeMutationError(err: unknown, fallback: string): {
+  status: number;
+  message: string;
+} {
+  const msg = err instanceof Error ? err.message : fallback;
+  const isForbidden =
+    msg.startsWith("FORBIDDEN") ||
+    msg.includes("không có quyền") ||
+    msg.includes("42501") ||
+    msg.includes("row-level security");
+  if (isForbidden) {
+    return { status: 403, message: msg.replace(/^FORBIDDEN:\s*/, "") };
+  }
+  const isClientValidationOrDomain =
+    msg.includes("P0001") ||
+    msg.includes("23514") ||
+    msg.includes("22P02") ||
+    msg.includes("23503") ||
+    msg.includes("23505") ||
+    msg.includes("Không thể chỉnh sửa") ||
+    msg.includes("Không được phép chỉnh sửa") ||
+    msg.includes("Vui lòng nhập") ||
+    msg.includes("không hợp lệ");
+  if (isClientValidationOrDomain) {
+    return { status: 400, message: msg };
+  }
+  const isTransientServer =
+    msg.startsWith("Lỗi đọc dữ liệu") ||
+    msg.startsWith("Lỗi ghi dữ liệu") ||
+    msg.startsWith("Lỗi cập nhật") ||
+    msg.includes("Chưa xác thực phiên Supabase") ||
+    msg.includes("fetch failed") ||
+    msg.includes("ECONNREFUSED") ||
+    msg.includes("timeout");
+  if (isTransientServer) {
+    return {
+      status: 503,
+      message: "Hệ thống dữ liệu đang bận, vui lòng thử lại sau giây lát.",
+    };
+  }
+  return { status: 400, message: msg };
+}
+
+async function countDuplicateBdcOnDate(
+  repo: ReturnType<typeof getFeeRepository>,
+  feeDate: string,
+  bdcLast4: string,
+  excludeEntryId?: string
+): Promise<number> {
+  if (!bdcLast4) return 0;
+  if (repo.mode === "supabase") {
+    const dbClient = createSupabaseAdminClient();
+    if (!dbClient) return 0;
+    try {
+      let query = dbClient
+        .from("fee_entries")
+        .select("id", { count: "exact", head: true })
+        .eq("fee_date", feeDate)
+        .eq("bdc_last4", bdcLast4)
+        .eq("is_voided", false);
+      if (excludeEntryId && isUuid(excludeEntryId)) {
+        query = query.neq("id", excludeEntryId);
+      }
+      const { count } = await query;
+      return count ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+  const db = loadSandboxDb();
+  return db.feeEntries.filter(
+    (e) =>
+      !e.isVoided &&
+      (!excludeEntryId || e.id !== excludeEntryId) &&
+      e.feeDate === feeDate &&
+      (e.bdcLast4 ?? "").trim() === bdcLast4
+  ).length;
+}
+
 export async function GET(request: Request) {
   const auth = await requireActiveApiSession();
   if (!auth.session) return auth.errorResponse;
@@ -74,31 +187,23 @@ export async function GET(request: Request) {
           { status: 400 }
         );
       }
-      let duplicateCount = 0;
-      if (repo.mode === "supabase") {
-        const adminClient = createSupabaseAdminClient();
-        if (adminClient) {
-          try {
-            const { count } = await adminClient
-              .from("fee_entries")
-              .select("id", { count: "exact", head: true })
-              .eq("fee_date", feeDate)
-              .eq("bdc_last4", checkBdc)
-              .eq("is_voided", false);
-            duplicateCount = count ?? 0;
-          } catch {
-            duplicateCount = 0;
-          }
-        }
-      } else {
-        const db = loadSandboxDb();
-        duplicateCount = db.feeEntries.filter(
-          (e) =>
-            !e.isVoided &&
-            e.feeDate === feeDate &&
-            (e.bdcLast4 ?? "").trim() === checkBdc
-        ).length;
+      const excludeEntryId = (searchParams.get("excludeEntryId") || "").trim() || undefined;
+      if (
+        excludeEntryId &&
+        repo.mode === "supabase" &&
+        !isUuid(excludeEntryId)
+      ) {
+        return NextResponse.json(
+          { error: "Mã lượt ký loại trừ không hợp lệ." },
+          { status: 400 }
+        );
       }
+      const duplicateCount = await countDuplicateBdcOnDate(
+        repo,
+        feeDate,
+        checkBdc,
+        excludeEntryId
+      );
       return NextResponse.json(
         { data: { feeDate, bdcLast4: checkBdc, duplicateCount } },
         { status: 200 }
@@ -189,33 +294,12 @@ export async function POST(request: Request) {
     const warnings: string[] = [];
     const bdcTrimmed = (created.bdcLast4 ?? "").trim();
     if (bdcTrimmed) {
-      let otherBdcCount = 0;
-      if (repo.mode === "supabase") {
-        const adminClient = createSupabaseAdminClient();
-        if (adminClient) {
-          try {
-            const { count } = await adminClient
-              .from("fee_entries")
-              .select("id", { count: "exact", head: true })
-              .eq("fee_date", created.feeDate)
-              .eq("bdc_last4", bdcTrimmed)
-              .eq("is_voided", false)
-              .neq("id", created.id);
-            otherBdcCount = count ?? 0;
-          } catch {
-            // Non-blocking warning check
-          }
-        }
-      } else {
-        const db = loadSandboxDb();
-        otherBdcCount = db.feeEntries.filter(
-          (e) =>
-            !e.isVoided &&
-            e.id !== created.id &&
-            e.feeDate === created.feeDate &&
-            (e.bdcLast4 ?? "").trim() === bdcTrimmed
-        ).length;
-      }
+      const otherBdcCount = await countDuplicateBdcOnDate(
+        repo,
+        created.feeDate,
+        bdcTrimmed,
+        created.id
+      );
 
       if (otherBdcCount > 0) {
         warnings.push(
@@ -229,25 +313,61 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Không thể ghi nhận ký fee";
-    const isForbidden =
-      msg.startsWith("FORBIDDEN") || msg.includes("không có quyền");
-    const isTransientServer =
-      msg.startsWith("Lỗi đọc dữ liệu") ||
-      msg.startsWith("Lỗi ghi dữ liệu") ||
-      msg.startsWith("Lỗi cập nhật") ||
-      msg.includes("Chưa xác thực phiên Supabase") ||
-      msg.includes("fetch failed") ||
-      msg.includes("ECONNREFUSED") ||
-      msg.includes("timeout");
-    const status = isForbidden ? 403 : isTransientServer ? 503 : 400;
-    return NextResponse.json(
-      {
-        error: isTransientServer
-          ? "Hệ thống dữ liệu đang bận, vui lòng thử lại sau giây lát."
-          : msg.replace(/^FORBIDDEN:\s*/, ""),
-      },
-      { status }
+    const { status, message } = classifyFeeMutationError(
+      err,
+      "Không thể ghi nhận ký fee"
     );
+    return NextResponse.json({ error: message }, { status });
+  }
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireActiveApiSession();
+  if (!auth.session) return auth.errorResponse;
+  const session = auth.session;
+
+  try {
+    const body = await request.json();
+    const parsed = UpdateFeeSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ||
+            "Dữ liệu chỉnh sửa lượt ký fee không hợp lệ",
+        },
+        { status: 400 }
+      );
+    }
+
+    const repo = getFeeRepository();
+    const updated = await repo.updateFeeEntryForUser(session, parsed.data);
+
+    const warnings: string[] = [];
+    const bdcTrimmed = (updated.bdcLast4 ?? "").trim();
+    if (bdcTrimmed) {
+      const otherBdcCount = await countDuplicateBdcOnDate(
+        repo,
+        updated.feeDate,
+        bdcTrimmed,
+        updated.id
+      );
+      if (otherBdcCount > 0) {
+        warnings.push(
+          `Cảnh báo: Số BDC ${bdcTrimmed} đã xuất hiện ở ${otherBdcCount} lượt ký khác trong ngày ${formatDateVi(updated.feeDate)}. Vui lòng kiểm tra lại để tránh nhập trùng!`
+        );
+      }
+    }
+
+    return NextResponse.json(
+      warnings.length > 0 ? { data: updated, warnings } : { data: updated },
+      { status: 200 }
+    );
+  } catch (err) {
+    const { status, message } = classifyFeeMutationError(
+      err,
+      "Không thể chỉnh sửa lượt ký fee"
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

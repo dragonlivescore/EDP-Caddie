@@ -14,6 +14,7 @@ import {
   Layers,
   Lock,
   LockOpen,
+  Pencil,
   RefreshCw,
   Search,
   Sparkles,
@@ -24,15 +25,20 @@ import {
 import { CdCodeBadge } from "@/components/ui/CdCodeBadge";
 import { FeeExcelExportButton } from "@/components/admin/FeeExcelExportButton";
 import { FeeGuestReportExportButton } from "@/components/admin/FeeGuestReportExportButton";
+import { FeeEditModal } from "@/components/fees/FeeEditModal";
 import {
   FEE_CATEGORY_META,
   FEE_HOLE_OPTIONS,
   SELF_SIGN_LOOKBACK_DAYS,
+  SELF_VOID_WINDOW_MINUTES,
   addDaysIso,
   formatFeeNumber,
+  getFeePeriodForDate,
+  getRemainingSelfVoidMinutes,
   isBackdatedFeeSign,
   isBookingFeeCategory,
   isNightFeeCategory,
+  isWithinSelfVoidWindow,
   resolveDefaultFeeSelectedDate,
   shiftFeePeriodKey,
 } from "@/lib/fees/period";
@@ -175,10 +181,37 @@ export function FeeTrackerClient({
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [syncingQueue, setSyncingQueue] = useState<boolean>(false);
 
-  // Void modal state
+  // Void & Edit modal state
   const [voidTarget, setVoidTarget] = useState<FeeEntryView | null>(null);
   const [voidReason, setVoidReason] = useState<string>("");
   const [voidSubmitting, setVoidSubmitting] = useState<boolean>(false);
+  const [editTarget, setEditTarget] = useState<FeeEntryView | null>(null);
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
+
+  const hasActiveSelfEditCandidate = useMemo(
+    () =>
+      !canSignAny &&
+      nowMs !== null &&
+      overview.entries.some(
+        (e) =>
+          !e.isVoided &&
+          (e.canVoid || e.canEdit) &&
+          isWithinSelfVoidWindow(e.createdAt, nowMs)
+      ),
+    [canSignAny, nowMs, overview.entries]
+  );
+
+  useEffect(() => {
+    if (!hasActiveSelfEditCandidate) return undefined;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveSelfEditCandidate]);
 
   // Lock/Unlock modal state
   const [lockModalAction, setLockModalAction] = useState<"lock" | "unlock" | null>(
@@ -232,6 +265,7 @@ export function FeeTrackerClient({
         }
         const nextOverview = json.data as FeePeriodOverview;
         setOverview(nextOverview);
+        setNowMs(Date.now());
         if (targetSelectedDate === "all") {
           setViewAllDays(true);
         } else if (nextOverview.selectedDate) {
@@ -283,6 +317,7 @@ export function FeeTrackerClient({
           selectedDate: data.selectedDate,
           entries: data.entries,
         }));
+        setNowMs(Date.now());
       } catch (err) {
         if (seq !== dayFetchSeqRef.current) return;
         setFeedback({
@@ -2450,18 +2485,55 @@ export function FeeTrackerClient({
                             </span>
                           </div>
 
-                          {entry.canVoid && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setVoidTarget(entry);
-                                setVoidReason("");
-                              }}
-                              className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:underline"
-                            >
-                              <Ban className="w-3.5 h-3.5" /> Hủy lượt
-                            </button>
-                          )}
+                          {(() => {
+                            const withinWindow =
+                              nowMs === null ||
+                              isWithinSelfVoidWindow(entry.createdAt, nowMs);
+                            const canShowEdit =
+                              entry.canEdit && (canSignAny || withinWindow);
+                            const canShowVoid =
+                              entry.canVoid && (canSignAny || withinWindow);
+                            if (!canShowEdit && !canShowVoid) return null;
+                            const isSelfTimed =
+                              !canSignAny &&
+                              nowMs !== null &&
+                              entry.recordedBy === currentUserId &&
+                              isWithinSelfVoidWindow(entry.createdAt, nowMs);
+                            const remMin = isSelfTimed
+                              ? getRemainingSelfVoidMinutes(
+                                  entry.createdAt,
+                                  nowMs
+                                )
+                              : 0;
+                            return (
+                              <div className="inline-flex items-center gap-2.5">
+                                {canShowEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditTarget(entry)}
+                                    className="inline-flex items-center gap-1 text-[#08634e] font-semibold hover:underline cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" /> Sửa
+                                  </button>
+                                )}
+                                {canShowVoid && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVoidTarget(entry);
+                                      setVoidReason("");
+                                    }}
+                                    className="inline-flex items-center gap-1 text-rose-700 font-semibold hover:underline cursor-pointer"
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />{" "}
+                                    {isSelfTimed
+                                      ? `Hủy nhầm (${remMin}p)`
+                                      : "Hủy lượt"}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         {(entry.guestName ||
@@ -2694,20 +2766,57 @@ export function FeeTrackerClient({
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            {entry.canVoid ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setVoidTarget(entry);
-                                  setVoidReason("");
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 font-semibold hover:bg-rose-50"
-                              >
-                                <Ban className="w-3.5 h-3.5" /> Hủy
-                              </button>
-                            ) : (
-                              <span className="text-stone-300">—</span>
-                            )}
+                            {(() => {
+                              const withinWindow =
+                                nowMs === null ||
+                                isWithinSelfVoidWindow(entry.createdAt, nowMs);
+                              const canShowEdit =
+                                entry.canEdit && (canSignAny || withinWindow);
+                              const canShowVoid =
+                                entry.canVoid && (canSignAny || withinWindow);
+                              if (!canShowEdit && !canShowVoid) {
+                                return <span className="text-stone-300">—</span>;
+                              }
+                              const isSelfTimed =
+                                !canSignAny &&
+                                nowMs !== null &&
+                                entry.recordedBy === currentUserId &&
+                                isWithinSelfVoidWindow(entry.createdAt, nowMs);
+                              const remMin = isSelfTimed
+                                ? getRemainingSelfVoidMinutes(
+                                    entry.createdAt,
+                                    nowMs
+                                  )
+                                : 0;
+                              return (
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {canShowEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditTarget(entry)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#bfe3d1] bg-[#edf8f2] text-[#08634e] font-semibold hover:bg-[#dcf2e6] cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" /> Sửa
+                                    </button>
+                                  )}
+                                  {canShowVoid && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setVoidTarget(entry);
+                                        setVoidReason("");
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 font-semibold hover:bg-rose-50 cursor-pointer"
+                                    >
+                                      <Ban className="w-3.5 h-3.5" />{" "}
+                                      {isSelfTimed
+                                        ? `Hủy (${remMin}p)`
+                                        : "Hủy"}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                         );
@@ -3226,6 +3335,51 @@ export function FeeTrackerClient({
           </div>
         )}
       </section>
+
+      {/* EDIT FEE MODAL */}
+      {editTarget && (
+        <FeeEditModal
+          entry={editTarget}
+          todayIso={todayIso}
+          minDateIso={selfMinDate}
+          enforceSelfWindow={!canSignAny}
+          remainingMinutes={
+            nowMs !== null
+              ? getRemainingSelfVoidMinutes(editTarget.createdAt, nowMs)
+              : SELF_VOID_WINDOW_MINUTES
+          }
+          showEmployeeHeader
+          onClose={() => setEditTarget(null)}
+          onSaved={async (updated, warnings) => {
+            setEditTarget(null);
+            setFeedback({
+              type: warnings.length > 0 ? "info" : "success",
+              text:
+                warnings.length > 0
+                  ? `Đã cập nhật lượt ký fee của CD ${updated.employeeCdCode ?? updated.employeeCode} · ${updated.employeeName}. ${warnings.join(" ")}`
+                  : `Đã cập nhật lượt ký fee của CD ${updated.employeeCdCode ?? updated.employeeCode} · ${updated.employeeName} (Ngày ${formatDateVi(updated.feeDate)} · ${updated.holes} hố).`,
+            });
+            const targetPeriod = getFeePeriodForDate(updated.feeDate).periodCode;
+            if (targetPeriod !== periodCodeRef.current) {
+              setPeriodCode(targetPeriod);
+            }
+            const nextDate: string | "all" = viewAllDaysRef.current
+              ? "all"
+              : updated.feeDate;
+            if (
+              !viewAllDaysRef.current &&
+              updated.feeDate !== selectedDateRef.current
+            ) {
+              setSelectedDateFilter(updated.feeDate);
+            }
+            await fetchPeriodData(
+              targetPeriod,
+              filterTeamIdRef.current || undefined,
+              nextDate
+            );
+          }}
+        />
+      )}
 
       {/* SOFT VOID MODAL */}
       {voidTarget && (

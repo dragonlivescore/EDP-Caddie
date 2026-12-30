@@ -612,7 +612,7 @@ export function canSignAnyFeeForEmployee(
 }
 
 /**
- * Caddie tự hủy nhầm lượt ký fee của chính mình trong vòng 10 phút sau khi ký.
+ * Caddie tự sửa / hủy nhầm lượt ký fee của chính mình trong vòng 15 phút sau khi ký.
  * - Không áp dụng cho vai trò Thư ký Bộ phận thuần (chỉ xem/xuất Excel).
  * - Không áp dụng cho lượt do Tổ trưởng / Assistant / CD Master ký hộ.
  */
@@ -630,6 +630,18 @@ export function canSelfVoidOwnFeeRecord(
   if (!record.recordedBy || record.recordedBy !== user.id) return false;
   if (!record.createdAt) return false;
   return isWithinSelfVoidWindow(record.createdAt, nowMs);
+}
+
+export function canSelfEditOwnFeeRecord(
+  user: SessionUser | null,
+  record: {
+    employeeId: string;
+    recordedBy: string | null;
+    createdAt?: string | null;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  return canSelfVoidOwnFeeRecord(user, record, nowMs);
 }
 
 export function canVoidFeeRecord(
@@ -657,6 +669,19 @@ export function canVoidFeeRecord(
     }
   }
   return canSelfVoidOwnFeeRecord(user, record, nowMs);
+}
+
+export function canEditFeeRecord(
+  user: SessionUser | null,
+  record: {
+    employeeId: string;
+    recordedBy: string | null;
+    createdAt?: string | null;
+  },
+  employee: Pick<Employee, "id" | "teamId">,
+  nowMs: number = Date.now()
+): boolean {
+  return canVoidFeeRecord(user, record, employee, nowMs);
 }
 
 export function canManageFeePeriods(user: SessionUser | null): boolean {

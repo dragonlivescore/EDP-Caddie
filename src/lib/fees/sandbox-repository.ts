@@ -8,6 +8,7 @@ import type {
   FeeRepository,
   SetFeePeriodStatusInput,
   SignFeeInput,
+  UpdateFeeInput,
   VoidFeeInput,
 } from "./interface";
 import {
@@ -18,6 +19,7 @@ import {
   recordFeeExportAudit,
   setFeePeriodStatusForUser,
   signFeeForUser,
+  updateFeeEntryForUser,
   voidFeeEntryForUser,
 } from "./repository";
 import type {
@@ -71,6 +73,13 @@ export class SandboxFeeRepository implements FeeRepository {
     input: VoidFeeInput
   ): Promise<FeeEntryView> {
     return voidFeeEntryForUser(actor, input);
+  }
+
+  async updateFeeEntryForUser(
+    actor: SessionUser,
+    input: UpdateFeeInput
+  ): Promise<FeeEntryView> {
+    return updateFeeEntryForUser(actor, input);
   }
 
   async setFeePeriodStatusForUser(

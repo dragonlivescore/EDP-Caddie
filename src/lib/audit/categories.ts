@@ -1,5 +1,6 @@
 export const FEE_AUDIT_ACTIONS = [
   "FEE_ENTRY_SIGNED",
+  "FEE_ENTRY_UPDATED",
   "FEE_ENTRY_VOIDED",
   "FEE_PERIOD_LOCKED",
   "FEE_PERIOD_UNLOCKED",
@@ -11,6 +12,7 @@ export const FEE_AUDIT_ACTION_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "FEE_ENTRY_SIGNED", label: "FEE_ENTRY_SIGNED (Ký fee)" },
+  { value: "FEE_ENTRY_UPDATED", label: "FEE_ENTRY_UPDATED (Chỉnh sửa lượt ký fee)" },
   { value: "FEE_ENTRY_VOIDED", label: "FEE_ENTRY_VOIDED (Hủy lượt ký fee)" },
   { value: "FEE_PERIOD_LOCKED", label: "FEE_PERIOD_LOCKED (Khóa chốt kỳ fee)" },
   { value: "FEE_PERIOD_UNLOCKED", label: "FEE_PERIOD_UNLOCKED (Mở khóa kỳ fee)" },

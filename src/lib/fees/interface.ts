@@ -113,6 +113,17 @@ export interface VoidFeeInput {
   reason: string;
 }
 
+export interface UpdateFeeInput {
+  entryId: string;
+  feeDate: string; // YYYY-MM-DD
+  feeCategory: FeeCategory;
+  holes: number;
+  note?: string | null;
+  guestName?: string | null;
+  bdcLast4?: string | null;
+  cartNumber?: string | null;
+}
+
 export interface SetFeePeriodStatusInput {
   periodCode: string;
   status: FeePeriodStatus;
@@ -151,6 +162,11 @@ export interface FeeRepository {
   voidFeeEntryForUser(
     actor: SessionUser,
     input: VoidFeeInput
+  ): Promise<FeeEntryView>;
+
+  updateFeeEntryForUser(
+    actor: SessionUser,
+    input: UpdateFeeInput
   ): Promise<FeeEntryView>;
 
   setFeePeriodStatusForUser(

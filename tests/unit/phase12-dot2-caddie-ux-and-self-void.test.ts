@@ -17,6 +17,7 @@ import {
 import {
   SELF_VOID_WINDOW_MINUTES,
   SELF_VOID_WINDOW_MS,
+  addDaysIso,
   getRemainingSelfVoidMinutes,
   getTodayIsoVietnam,
   isWithinSelfVoidWindow,
@@ -24,10 +25,14 @@ import {
 import {
   setFeePeriodStatusForUser,
   signFeeForUser,
+  updateFeeEntryForUser,
   voidFeeEntryForUser,
 } from "@/lib/fees/repository";
 import { SupabaseFeeRepository } from "@/lib/fees/supabase-repository";
-import { canSelfVoidOwnFeeRecord } from "@/lib/rbac/permissions";
+import {
+  canSelfEditOwnFeeRecord,
+  canSelfVoidOwnFeeRecord,
+} from "@/lib/rbac/permissions";
 import type {
   SupabaseLikeClient,
   SupabaseQueryBuilder,
@@ -215,27 +220,27 @@ class SimpleFakeQueryBuilder implements SupabaseQueryBuilder<SqlRow> {
   }
 }
 
-describe("Phase 12 — Đợt 2: CD tự hủy nhầm 10 phút & UX Caddie", () => {
+describe("Phase 12 — Đợt 2: CD tự sửa / hủy nhầm 15 phút & UX Caddie", () => {
   beforeEach(() => {
     resetSandboxDatabase(GOM_USER);
   });
 
-  it("validates exact 10-minute self-void window boundaries and remaining minutes", () => {
-    expect(SELF_VOID_WINDOW_MINUTES).toBe(10);
+  it("validates exact 15-minute self-void/self-edit window boundaries and remaining minutes", () => {
+    expect(SELF_VOID_WINDOW_MINUTES).toBe(15);
     const createdMs = Date.parse("2026-12-24T08:00:00.000Z");
     const createdIso = "2026-12-24T08:00:00.000Z";
 
     expect(isWithinSelfVoidWindow(createdIso, createdMs)).toBe(true);
-    expect(getRemainingSelfVoidMinutes(createdIso, createdMs)).toBe(10);
+    expect(getRemainingSelfVoidMinutes(createdIso, createdMs)).toBe(15);
 
     expect(isWithinSelfVoidWindow(createdIso, createdMs + 5 * 60_000)).toBe(true);
-    expect(getRemainingSelfVoidMinutes(createdIso, createdMs + 5 * 60_000)).toBe(5);
+    expect(getRemainingSelfVoidMinutes(createdIso, createdMs + 5 * 60_000)).toBe(10);
 
-    // Exactly 10:00 -> allowed (1 min remaining display)
+    // Exactly 15:00 -> allowed (1 min remaining display)
     expect(isWithinSelfVoidWindow(createdIso, createdMs + SELF_VOID_WINDOW_MS)).toBe(true);
     expect(getRemainingSelfVoidMinutes(createdIso, createdMs + SELF_VOID_WINDOW_MS)).toBe(1);
 
-    // 10:01 -> expired
+    // 15:01 -> expired
     expect(isWithinSelfVoidWindow(createdIso, createdMs + SELF_VOID_WINDOW_MS + 1000)).toBe(false);
     expect(getRemainingSelfVoidMinutes(createdIso, createdMs + SELF_VOID_WINDOW_MS + 1000)).toBe(0);
 
@@ -244,7 +249,7 @@ describe("Phase 12 — Đợt 2: CD tự hủy nhầm 10 phút & UX Caddie", () 
     expect(isWithinSelfVoidWindow("not-a-date", createdMs)).toBe(false);
   });
 
-  it("enforces 3-layer RBAC for 10-minute self-void: own sign OK, expired blocked, proxy-sign blocked, locked blocked, secretary blocked", () => {
+  it("enforces 3-layer RBAC for 15-minute self-void: own sign OK, expired blocked, proxy-sign blocked, locked blocked, secretary blocked", () => {
     const all = listEmployeesForUser(GOM_USER);
     const cd1 = all.find((e) => Boolean(e.cdCode) && e.teamCode === "T1")!;
     const cd2 = all.find(
@@ -295,9 +300,9 @@ describe("Phase 12 — Đợt 2: CD tự hủy nhầm 10 phút & UX Caddie", () 
       (a) => a.action === "FEE_ENTRY_VOIDED" && a.entityId === ownEntry.id
     );
     expect(voidAudit).toBeTruthy();
-    expect(voidAudit?.reason).toContain("10 phút");
+    expect(voidAudit?.reason).toContain("15 phút");
 
-    // 2. Expired after 10 min 1 sec -> blocked with clear message
+    // 2. Expired after 15 min 1 sec -> blocked with clear message
     const expiredEntry = signFeeForUser(caddie1, {
       feeDate: today,
       feeCategory: "booking",
@@ -311,9 +316,9 @@ describe("Phase 12 — Đợt 2: CD tự hủy nhầm 10 phút & UX Caddie", () 
     expect(() =>
       voidFeeEntryForUser(caddie1, {
         entryId: expiredEntry.id,
-        reason: "Bấm nhầm sau 11 phút",
+        reason: "Bấm nhầm sau 16 phút",
       })
-    ).toThrow(/10 phút/);
+    ).toThrow(/15 phút/);
 
     // 3. Entry signed by Caddie Master for CD -> CD CANNOT self-void even immediately
     const proxyEntry = signFeeForUser(MASTER_USER, {
@@ -381,7 +386,7 @@ describe("Phase 12 — Đợt 2: CD tự hủy nhầm 10 phút & UX Caddie", () 
     ).toThrow(/khóa chốt/);
   });
 
-  it("persists CD 10-minute self-void cleanly via SupabaseFeeRepository", async () => {
+  it("persists CD 15-minute self-void cleanly via SupabaseFeeRepository", async () => {
     const seed = generateSandboxDatabase();
     const cd1 = seed.employees.find((e) => e.cdCode === "01")!;
     const today = getTodayIsoVietnam();
@@ -452,5 +457,372 @@ describe("Phase 12 — Đợt 2: CD tự hủy nhầm 10 phút & UX Caddie", () 
     expect(sql).toContain("recorded_by = auth.uid()");
     expect(sql).toContain("fn_fee_entries_protect_immutable_on_void");
     expect(sql).toContain("OLD.is_voided = true");
+  });
+
+  it("supports editing fee entries within 15-min window for CD and anytime for managers, with strict RBAC & lock checks", () => {
+    const all = listEmployeesForUser(GOM_USER);
+    const cd1 = all.find((e) => Boolean(e.cdCode) && e.teamCode === "T1")!;
+    const cd2 = all.find(
+      (e) => Boolean(e.cdCode) && e.teamCode === "T1" && e.id !== cd1.id
+    )!;
+    const today = getTodayIsoVietnam();
+    const yesterday = addDaysIso(today, -1);
+    const tooOldDate = addDaysIso(today, -10);
+
+    const caddie1: SessionUser = {
+      id: "usr-cd-edit-1",
+      email: "cdedit01@dgl.vn",
+      fullName: cd1.fullName,
+      roles: ["caddy_employee"],
+      primaryRole: "caddy_employee",
+      scopedTeamIds: cd1.teamId ? [cd1.teamId] : [],
+      employeeId: cd1.id,
+      cdCode: cd1.cdCode,
+      mode: "sandbox",
+    };
+
+    const caddie2: SessionUser = {
+      ...caddie1,
+      id: "usr-cd-edit-2",
+      email: "cdedit02@dgl.vn",
+      employeeId: cd2.id,
+      cdCode: cd2.cdCode,
+    };
+
+    const secretaryUser: SessionUser = {
+      id: "usr-sec-edit-1",
+      email: "thuky@dgl.vn",
+      fullName: "Thư ký Bộ phận",
+      roles: ["department_secretary"],
+      primaryRole: "department_secretary",
+      scopedTeamIds: [],
+      employeeId: cd1.id,
+      cdCode: cd1.cdCode,
+      mode: "sandbox",
+    };
+
+    // 1. CD self-signs and edits all fields within 15 minutes
+    const signed = signFeeForUser(caddie1, {
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+      guestName: "Mr. Old",
+      bdcLast4: "1111",
+      cartNumber: "01",
+      note: "Ghi chú cũ",
+    });
+    expect(signed.canEdit).toBe(true);
+
+    const edited = updateFeeEntryForUser(caddie1, {
+      entryId: signed.id,
+      feeDate: yesterday,
+      feeCategory: "booking_night",
+      holes: 36,
+      guestName: "Mr. New",
+      bdcLast4: "2468",
+      cartNumber: "B12",
+      note: "Đã sửa lại đúng thông tin",
+    });
+    expect(edited.feeDate).toBe(yesterday);
+    expect(edited.feeCategory).toBe("booking_night");
+    expect(edited.holes).toBe(36);
+    expect(edited.feeValue).toBe(2);
+    expect(edited.guestName).toBe("Mr. New");
+    expect(edited.bdcLast4).toBe("2468");
+    expect(edited.cartNumber).toBe("B12");
+    expect(edited.note).toBe("Đã sửa lại đúng thông tin");
+    expect(edited.createdAt).toBe(signed.createdAt);
+
+    const audits = listAuditLogsForUser(GOM_USER, { limit: 20 });
+    const editAudit = audits.find(
+      (a) => a.action === "FEE_ENTRY_UPDATED" && a.entityId === signed.id
+    );
+    expect(editAudit).toBeTruthy();
+    expect(editAudit?.reason).toContain("15 phút");
+
+    // 2. CD cannot move feeDate outside 7-day lookback window or to a future date
+    expect(() =>
+      updateFeeEntryForUser(caddie1, {
+        entryId: signed.id,
+        feeDate: tooOldDate,
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/7 ngày/);
+
+    expect(() =>
+      updateFeeEntryForUser(caddie1, {
+        entryId: signed.id,
+        feeDate: addDaysIso(today, 1),
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/tương lai/);
+
+    // 3. Another CD or caddy_assistant cannot edit cd1's entry
+    expect(() =>
+      updateFeeEntryForUser(caddie2, {
+        entryId: signed.id,
+        feeDate: today,
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/FORBIDDEN/);
+
+    const assistantUser: SessionUser = {
+      id: "usr-asst-edit-1",
+      email: "asst@dgl.vn",
+      fullName: "Hỗ trợ 1",
+      roles: ["caddy_assistant"],
+      primaryRole: "caddy_assistant",
+      scopedTeamIds: [],
+      employeeId: cd2.id,
+      cdCode: cd2.cdCode,
+      mode: "sandbox",
+    };
+    expect(() =>
+      updateFeeEntryForUser(assistantUser, {
+        entryId: signed.id,
+        feeDate: today,
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/FORBIDDEN/);
+
+    // 3b. CD cannot edit a proxy-signed entry by Master even within 15 minutes
+    const proxyEntry = signFeeForUser(MASTER_USER, {
+      employeeId: cd1.id,
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
+    expect(() =>
+      updateFeeEntryForUser(caddie1, {
+        entryId: proxyEntry.id,
+        feeDate: today,
+        feeCategory: "booking",
+        holes: 18,
+      })
+    ).toThrow(/FORBIDDEN/);
+
+    // 3c. Supervisor can edit in-scope team entry (even past 15m & >7d), but blocked on out-of-scope team
+    const cdOtherTeam = all.find((e) => Boolean(e.cdCode) && e.teamCode === "T2")!;
+    const supervisorT1: SessionUser = {
+      id: "usr-sup-t1",
+      email: "tl1@dgl.vn",
+      fullName: "Tổ trưởng T1",
+      roles: ["caddy_supervisor"],
+      primaryRole: "caddy_supervisor",
+      scopedTeamIds: cd1.teamId ? [cd1.teamId] : [],
+      employeeId: null,
+      cdCode: null,
+      mode: "sandbox",
+    };
+    const otherTeamEntry = signFeeForUser(MASTER_USER, {
+      employeeId: cdOtherTeam.id,
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
+    expect(() =>
+      updateFeeEntryForUser(supervisorT1, {
+        entryId: otherTeamEntry.id,
+        feeDate: today,
+        feeCategory: "booking",
+        holes: 18,
+      })
+    ).toThrow(/FORBIDDEN/);
+
+    const supEdited = updateFeeEntryForUser(supervisorT1, {
+      entryId: proxyEntry.id,
+      feeDate: tooOldDate,
+      feeCategory: "night",
+      holes: 27,
+    });
+    expect(supEdited.feeDate).toBe(tooOldDate);
+    expect(supEdited.feeCategory).toBe("night");
+    expect(supEdited.holes).toBe(27);
+
+    // 4. Pure secretary cannot self-edit
+    expect(
+      canSelfEditOwnFeeRecord(secretaryUser, {
+        employeeId: cd1.id,
+        recordedBy: secretaryUser.id,
+        createdAt: new Date().toISOString(),
+      })
+    ).toBe(false);
+
+    // 5. After 15 min 1 sec -> CD blocked, but MASTER_USER can still edit
+    const db = loadSandboxDb();
+    const row = db.feeEntries.find((e) => e.id === signed.id)!;
+    row.createdAt = new Date(Date.now() - SELF_VOID_WINDOW_MS - 1000).toISOString();
+    saveSandboxDb(db);
+
+    expect(() =>
+      updateFeeEntryForUser(caddie1, {
+        entryId: signed.id,
+        feeDate: today,
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/15 phút/);
+
+    const masterEdited = updateFeeEntryForUser(MASTER_USER, {
+      entryId: signed.id,
+      feeDate: today,
+      feeCategory: "booking",
+      holes: 27,
+      guestName: "VIP Guest",
+      bdcLast4: "9876",
+      cartNumber: "09",
+      note: "Master sửa giúp",
+    });
+    expect(masterEdited.holes).toBe(27);
+    expect(masterEdited.feeValue).toBe(1.5);
+    expect(masterEdited.feeCategory).toBe("booking");
+
+    // 6. Voided entry cannot be edited even by MASTER_USER
+    voidFeeEntryForUser(MASTER_USER, {
+      entryId: signed.id,
+      reason: "Hủy thử kiểm tra",
+    });
+    expect(() =>
+      updateFeeEntryForUser(MASTER_USER, {
+        entryId: signed.id,
+        feeDate: today,
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/đã bị hủy/);
+
+    // 7. Locked period blocks edit (both editing inside locked period and moving into a locked period)
+    const freshEntry = signFeeForUser(caddie1, {
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
+    const prevLockedDate = "2025-11-10";
+    setFeePeriodStatusForUser(MASTER_USER, {
+      periodCode: "2025-11",
+      status: "locked",
+    });
+    expect(() =>
+      updateFeeEntryForUser(MASTER_USER, {
+        entryId: freshEntry.id,
+        feeDate: prevLockedDate,
+        feeCategory: "daily",
+        holes: 18,
+      })
+    ).toThrow(/khóa chốt/);
+
+    const day = Number(today.slice(8, 10));
+    const effectivePeriodCode =
+      day >= 26
+        ? (() => {
+            const dt = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 1));
+            return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+          })()
+        : today.slice(0, 7);
+    setFeePeriodStatusForUser(MASTER_USER, {
+      periodCode: effectivePeriodCode,
+      status: "locked",
+    });
+    expect(() =>
+      updateFeeEntryForUser(caddie1, {
+        entryId: freshEntry.id,
+        feeDate: today,
+        feeCategory: "booking",
+        holes: 18,
+      })
+    ).toThrow(/khóa chốt/);
+  });
+
+  it("persists fee edit cleanly via SupabaseFeeRepository and includes migration 0034", async () => {
+    const seed = generateSandboxDatabase();
+    const cd1 = seed.employees.find((e) => e.cdCode === "01")!;
+    const today = getTodayIsoVietnam();
+    const yesterday = addDaysIso(today, -1);
+    const caddieUser: SessionUser = {
+      id: "usr-cd-01-edit-supa",
+      email: "cd01@dgl.vn",
+      fullName: cd1.fullName,
+      roles: ["caddy_employee"],
+      primaryRole: "caddy_employee",
+      scopedTeamIds: cd1.teamId ? [cd1.teamId] : [],
+      employeeId: cd1.id,
+      cdCode: cd1.cdCode,
+      mode: "supabase",
+    };
+
+    const tables: TableStore = new Map();
+    tables.set(
+      "teams",
+      seed.teams.map((t) => ({
+        id: t.id,
+        department_id: t.departmentId,
+        code: t.code,
+        name: t.name,
+        team_type: t.teamType,
+        lead_employee_id: t.leadEmployeeId,
+      }))
+    );
+    tables.set("employees", seed.employees.map(employeeToRow));
+    tables.set("employee_private_details", seed.privateDetails.map(privateDetailsToRow));
+    tables.set("fee_periods", []);
+    tables.set("fee_entries", []);
+    tables.set("audit_logs", []);
+
+    const client: SupabaseLikeClient = {
+      from(table: string) {
+        return new SimpleFakeQueryBuilder(tables, table);
+      },
+    };
+    const repo = new SupabaseFeeRepository(async () => client);
+
+    const signed = await repo.signFeeForUser(caddieUser, {
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+    });
+    expect(signed.canEdit).toBe(true);
+
+    const updated = await repo.updateFeeEntryForUser(caddieUser, {
+      entryId: signed.id,
+      feeDate: yesterday,
+      feeCategory: "booking_night",
+      holes: 27,
+      guestName: "Anh Hùng",
+      bdcLast4: "4321",
+      cartNumber: "08",
+      note: "Sửa lại ngày & booking",
+    });
+
+    expect(updated.feeDate).toBe(yesterday);
+    expect(updated.feeCategory).toBe("booking_night");
+    expect(updated.holes).toBe(27);
+    expect(updated.feeValue).toBe(1.5);
+    const persisted = (tables.get("fee_entries") ?? [])[0];
+    expect(persisted?.fee_date).toBe(yesterday);
+    expect(persisted?.fee_category).toBe("booking_night");
+    expect(persisted?.holes).toBe(27);
+    expect(persisted?.fee_value).toBe(1.5);
+    expect(persisted?.guest_name).toBe("Anh Hùng");
+    expect(persisted?.bdc_last4).toBe("4321");
+    expect(persisted?.cart_number).toBe("08");
+    expect(
+      (tables.get("audit_logs") ?? []).some((a) => a.action === "FEE_ENTRY_UPDATED")
+    ).toBe(true);
+
+    const sqlPath = path.resolve(
+      process.cwd(),
+      "supabase/migrations/0034_fee_edit_and_15min_window.sql"
+    );
+    expect(fs.existsSync(sqlPath)).toBe(true);
+    const sql = fs.readFileSync(sqlPath, "utf8");
+    expect(sql).toContain("fee_entries_void_authorized");
+    expect(sql).toContain("interval '15 minutes'");
+    expect(sql).toContain("NEW.fee_value := ROUND(NEW.holes::numeric / 18.0, 2)");
+    expect(sql).toContain("NEW.id IS DISTINCT FROM OLD.id");
+    expect(sql).toContain("NEW.created_at IS DISTINCT FROM OLD.created_at");
   });
 });

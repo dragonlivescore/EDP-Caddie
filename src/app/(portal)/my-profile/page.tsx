@@ -31,6 +31,7 @@ import {
 } from "@/components/portal/SelfAssessmentBanner";
 import {
   canAccessAdminPortal,
+  canSignAnyFeeForEmployee,
   canSignSelfFee,
   ROLE_META,
 } from "@/lib/rbac/permissions";
@@ -272,6 +273,10 @@ export default async function MyProfilePage({
                       cdCode={detail.employee.cdCode}
                       fullName={detail.employee.fullName}
                       canSignSelf={canSignSelfFee(session)}
+                      canManageFees={canSignAnyFeeForEmployee(
+                        session,
+                        detail.employee
+                      )}
                       isSecretary={session.primaryRole === "department_secretary"}
                       todayIso={todayIso}
                       minDateIso={minSelfFeeDate}

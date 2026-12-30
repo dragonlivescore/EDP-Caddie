@@ -103,6 +103,7 @@ function makeEntry(overrides: Partial<FeeEntryView>): FeeEntryView {
     teamCode: overrides.teamCode ?? "T1",
     teamName: overrides.teamName ?? "Tổ 1",
     canVoid: overrides.canVoid ?? false,
+    canEdit: overrides.canEdit ?? false,
   };
 }
 

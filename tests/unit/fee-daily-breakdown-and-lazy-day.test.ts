@@ -171,6 +171,7 @@ describe("Daily Fee Breakdown (26->25), Lazy Single-Day Loading, Backdate Indica
       teamCode: "T1",
       teamName: "Tổ 1",
       canVoid: false,
+      canEdit: false,
     };
     const report = detectFeeAnomalies([
       { ...baseEntry, id: "a", feeDate: "2026-12-26" },
