@@ -8,6 +8,7 @@ import type {
   FeeRepository,
   SetFeePeriodStatusInput,
   SignFeeInput,
+  UpdateFeeInput,
   VoidFeeInput,
 } from "./interface";
 import {
@@ -23,6 +24,7 @@ import {
   recordFeeExportAudit,
   setFeePeriodStatusForUser,
   signFeeForUser,
+  updateFeeEntryForUser,
   validateGuestReportDateRange,
   voidFeeEntryForUser,
 } from "./repository";
@@ -494,6 +496,122 @@ export class SupabaseFeeRepository implements FeeRepository {
         );
       } catch (err) {
         console.warn("[notifications] fee-void insert skipped:", err);
+      }
+    }
+
+    return result;
+  }
+
+  async updateFeeEntryForUser(
+    actor: SessionUser,
+    input: UpdateFeeInput
+  ): Promise<FeeEntryView> {
+    const client = await this.getClient();
+    const entryRow = await this.fetchSingleByEq(
+      client,
+      "fee_entries",
+      "id",
+      input.entryId
+    );
+    const snapshot = createEmptySandboxDatabase();
+
+    if (entryRow) {
+      const entry = rowToFeeEntry(entryRow);
+      snapshot.feeEntries.push(entry);
+      const oldPeriodCode = getFeePeriodForDate(entry.feeDate).periodCode;
+      const newFeeDate = (input.feeDate ?? "").trim();
+      const newPeriodCode = isValidIsoCalendarDate(newFeeDate)
+        ? getFeePeriodForDate(newFeeDate).periodCode
+        : null;
+
+      const [empRow, oldPeriodRow, newPeriodRow] = await Promise.all([
+        this.fetchSingleByEq(client, "employees", "id", entry.employeeId),
+        this.fetchSingleByEq(
+          client,
+          "fee_periods",
+          "period_code",
+          oldPeriodCode
+        ),
+        newPeriodCode && newPeriodCode !== oldPeriodCode
+          ? this.fetchSingleByEq(
+              client,
+              "fee_periods",
+              "period_code",
+              newPeriodCode
+            )
+          : Promise.resolve(null),
+      ]);
+      if (oldPeriodRow) {
+        snapshot.feePeriods.push(rowToFeePeriod(oldPeriodRow));
+      }
+      if (newPeriodRow) {
+        snapshot.feePeriods.push(rowToFeePeriod(newPeriodRow));
+      }
+      if (empRow) {
+        const emp = rowToEmployee(empRow);
+        snapshot.employees.push(emp);
+        if (emp.teamId) {
+          const teamRow = await this.fetchSingleByEq(
+            client,
+            "teams",
+            "id",
+            emp.teamId
+          );
+          if (teamRow) {
+            snapshot.teams.push(rowToTeam(teamRow));
+          }
+        }
+      }
+    }
+
+    const prevEntryById = new Map(
+      snapshot.feeEntries.map((e) => [e.id, JSON.stringify(e)])
+    );
+    const prevAuditIds = new Set(snapshot.auditLogs.map((a) => a.id));
+    const prevNotifIds = new Set(snapshot.notifications.map((n) => n.id));
+
+    const result = runWithDbSnapshot(snapshot, () =>
+      updateFeeEntryForUser(actor, input)
+    );
+
+    for (const entry of snapshot.feeEntries) {
+      const prev = prevEntryById.get(entry.id);
+      if (prev && prev !== JSON.stringify(entry)) {
+        await updateRowById(
+          client,
+          "fee_entries",
+          entry.id,
+          {
+            fee_date: entry.feeDate,
+            fee_category: entry.feeCategory,
+            holes: entry.holes,
+            fee_value: entry.feeValue,
+            note: entry.note,
+            guest_name: entry.guestName ?? null,
+            bdc_last4: entry.bdcLast4 ?? null,
+            cart_number: entry.cartNumber ?? null,
+            updated_at: entry.updatedAt,
+          },
+          { is_voided: false }
+        );
+      }
+    }
+
+    const newAudits = snapshot.auditLogs.filter((a) => !prevAuditIds.has(a.id));
+    await insertRows(client, "audit_logs", newAudits.map(auditLogToRow));
+
+    const newNotifs = snapshot.notifications.filter(
+      (n) => !prevNotifIds.has(n.id)
+    );
+    if (newNotifs.length > 0) {
+      try {
+        await insertRows(
+          client,
+          "notifications",
+          newNotifs.map(notificationToRow)
+        );
+      } catch (err) {
+        console.warn("[notifications] fee-edit insert skipped:", err);
       }
     }
 

@@ -360,6 +360,7 @@ export interface FeeEntryView extends FeeEntry {
   teamCode: string | null;
   teamName: string | null;
   canVoid: boolean;
+  canEdit: boolean;
 }
 
 export interface FeePeriodRecord {

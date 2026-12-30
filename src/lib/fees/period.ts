@@ -6,7 +6,8 @@ import {
 } from "@/lib/utils";
 
 export const SELF_SIGN_LOOKBACK_DAYS = 7;
-export const SELF_VOID_WINDOW_MINUTES = 10;
+export const SELF_VOID_WINDOW_MINUTES = 15;
+export const SELF_EDIT_WINDOW_MINUTES = SELF_VOID_WINDOW_MINUTES;
 export const SELF_VOID_WINDOW_MS = SELF_VOID_WINDOW_MINUTES * 60 * 1000;
 /**
  * Quy ước tính phí Booking & Đèn đêm:

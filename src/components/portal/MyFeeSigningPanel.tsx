@@ -14,6 +14,7 @@ import {
   CloudOff,
   Layers,
   Lock,
+  Pencil,
   ReceiptText,
   RefreshCw,
   ShieldAlert,
@@ -27,6 +28,7 @@ import {
   SELF_VOID_WINDOW_MINUTES,
   addDaysIso,
   formatFeeNumber,
+  getFeePeriodForDate,
   getRemainingSelfVoidMinutes,
   isBackdatedFeeSign,
   isBookingFeeCategory,
@@ -47,6 +49,7 @@ import {
   type OfflineFeeItem,
 } from "@/lib/offline/fee-queue";
 import { formatDateTimeVi, formatDateVi } from "@/lib/utils";
+import { FeeEditModal } from "@/components/fees/FeeEditModal";
 import type {
   FeeCategory,
   FeeEntryView,
@@ -61,6 +64,7 @@ interface Props {
   cdCode: string | null;
   fullName: string;
   canSignSelf: boolean;
+  canManageFees?: boolean;
   isSecretary: boolean;
   todayIso: string;
   minDateIso: string;
@@ -89,6 +93,7 @@ export function MyFeeSigningPanel({
   cdCode,
   fullName,
   canSignSelf,
+  canManageFees = false,
   isSecretary,
   todayIso,
   minDateIso,
@@ -136,6 +141,7 @@ export function MyFeeSigningPanel({
   const [voidTarget, setVoidTarget] = useState<FeeEntryView | null>(null);
   const [voidReason, setVoidReason] = useState<string>("");
   const [voidSubmitting, setVoidSubmitting] = useState<boolean>(false);
+  const [editTarget, setEditTarget] = useState<FeeEntryView | null>(null);
 
   const [offlineQueue, setOfflineQueue] = useState<OfflineFeeItem[]>([]);
   const [isOnline, setIsOnline] = useState(true);
@@ -183,12 +189,12 @@ export function MyFeeSigningPanel({
     () =>
       nowMs !== null &&
       activeEntries.some(
-        (e) => e.canVoid && isWithinSelfVoidWindow(e.createdAt, nowMs)
+        (e) => (e.canVoid || e.canEdit) && isWithinSelfVoidWindow(e.createdAt, nowMs)
       ),
     [activeEntries, nowMs]
   );
 
-  // Refresh remaining minutes counter only while at least one entry is within the 10-min window
+  // Refresh remaining minutes counter only while at least one entry is within the 15-min window
   useEffect(() => {
     if (!hasActiveSelfVoidCandidate) return undefined;
     const timer = window.setInterval(() => {
@@ -577,7 +583,7 @@ export function MyFeeSigningPanel({
         text:
           serverWarnings.length > 0
             ? `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. ${serverWarnings.join(" ")}`
-            : `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. Nếu bấm nhầm, bạn có thể tự hủy trong vòng ${SELF_VOID_WINDOW_MINUTES} phút.`,
+            : `Đã ký ${signedDesc} · ${selectedOpt.label} (${selectedOpt.shortFee} fee) ngày ${formatDateVi(feeDate)}. Nếu bấm nhầm, bạn có thể tự sửa hoặc hủy trong vòng ${SELF_VOID_WINDOW_MINUTES} phút.`,
       });
       await refreshOverview(periodCodeRef.current);
     } catch (err) {
@@ -1261,14 +1267,14 @@ export function MyFeeSigningPanel({
           <p className="text-[11px] text-[#536d64] flex items-start gap-1.5">
             <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
             <span>
-              Bạn có thể <strong>tự hủy lượt vừa ký nhầm trong vòng {SELF_VOID_WINDOW_MINUTES} phút</strong> (khi kỳ chưa khóa). Quá {SELF_VOID_WINDOW_MINUTES} phút, vui lòng báo Tổ trưởng hoặc CD Master hủy giúp.
+              Bạn có thể <strong>tự sửa hoặc hủy lượt vừa ký nhầm trong vòng {SELF_VOID_WINDOW_MINUTES} phút</strong> (khi kỳ chưa khóa). Quá {SELF_VOID_WINDOW_MINUTES} phút, vui lòng báo Tổ trưởng hoặc CD Master hỗ trợ.
             </span>
           </p>
         </form>
       ) : isLocked ? (
         <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center gap-2">
           <Lock className="w-4 h-4 shrink-0" />
-          Kỳ fee {overview.periodLabel} đã được khóa chốt, không thể ký bổ sung hoặc hủy lượt ký.
+          Kỳ fee {overview.periodLabel} đã được khóa chốt, không thể ký bổ sung, sửa hoặc hủy lượt ký.
         </div>
       ) : null}
 
@@ -1358,16 +1364,28 @@ export function MyFeeSigningPanel({
 
             {/* Server Entries */}
             {visibleEntries.map((entry) => {
+              const isOwnEntry = Boolean(
+                currentUserId && entry.recordedBy === currentUserId
+              );
+              const withinWindow =
+                nowMs !== null && isWithinSelfVoidWindow(entry.createdAt, nowMs);
               const isOwnWithinWindow =
-                nowMs !== null &&
                 !entry.isVoided &&
-                entry.canVoid &&
-                Boolean(currentUserId && entry.recordedBy === currentUserId) &&
-                isWithinSelfVoidWindow(entry.createdAt, nowMs);
+                (entry.canVoid || entry.canEdit) &&
+                isOwnEntry &&
+                withinWindow;
               const remainingMin =
                 isOwnWithinWindow && nowMs !== null
                   ? getRemainingSelfVoidMinutes(entry.createdAt, nowMs)
                   : 0;
+              const canShowEdit =
+                !entry.isVoided &&
+                entry.canEdit &&
+                (canManageFees || nowMs === null || withinWindow);
+              const canShowVoid =
+                !entry.isVoided &&
+                entry.canVoid &&
+                (canManageFees || nowMs === null || withinWindow);
               const backdated = isBackdatedFeeSign(entry.feeDate, entry.createdAt);
               return (
                 <div
@@ -1469,27 +1487,41 @@ export function MyFeeSigningPanel({
                         )}
                       </div>
                     )}
-                    {!entry.isVoided && entry.canVoid && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setVoidTarget(entry);
-                          setVoidReason("");
-                        }}
-                        className="mt-0.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100 cursor-pointer"
-                      >
-                        {isOwnWithinWindow ? (
-                          <>
-                            <Clock className="w-3 h-3" />
-                            Hủy nhầm (còn {remainingMin}p)
-                          </>
-                        ) : (
-                          <>
-                            <Ban className="w-3 h-3" />
-                            Hủy lượt
-                          </>
+                    {(canShowEdit || canShowVoid) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {canShowEdit && (
+                          <button
+                            type="button"
+                            onClick={() => setEditTarget(entry)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#bfe3d1] bg-[#edf8f2] text-[#08634e] text-[11px] font-bold hover:bg-[#dcf2e6] cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Sửa
+                          </button>
                         )}
-                      </button>
+                        {canShowVoid && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVoidTarget(entry);
+                              setVoidReason("");
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100 cursor-pointer"
+                          >
+                            {isOwnWithinWindow && !canManageFees ? (
+                              <>
+                                <Clock className="w-3 h-3" />
+                                Hủy nhầm (còn {remainingMin}p)
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="w-3 h-3" />
+                                Hủy lượt
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   <span
@@ -1648,6 +1680,43 @@ export function MyFeeSigningPanel({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Edit Fee Modal */}
+      {editTarget && (
+        <FeeEditModal
+          entry={editTarget}
+          todayIso={todayIso}
+          minDateIso={minDateIso}
+          enforceSelfWindow={!canManageFees}
+          remainingMinutes={
+            nowMs !== null
+              ? getRemainingSelfVoidMinutes(editTarget.createdAt, nowMs)
+              : SELF_VOID_WINDOW_MINUTES
+          }
+          onClose={() => setEditTarget(null)}
+          onSaved={async (updated, warnings) => {
+            setEditTarget(null);
+            setFeedback({
+              type: warnings.length > 0 ? "info" : "success",
+              text:
+                warnings.length > 0
+                  ? `Đã cập nhật lượt ký Fee ngày ${formatDateVi(updated.feeDate)} (${updated.holes} hố · ${formatFeeNumber(updated.feeValue)} fee). ${warnings.join(" ")}`
+                  : `Đã cập nhật lượt ký Fee ngày ${formatDateVi(updated.feeDate)} (${updated.holes} hố · ${formatFeeNumber(updated.feeValue)} fee).`,
+            });
+            const targetPeriod = getFeePeriodForDate(updated.feeDate).periodCode;
+            if (targetPeriod !== periodCodeRef.current) {
+              setPeriodCode(targetPeriod);
+            }
+            const nextDate: string | "all" = viewAllDaysRef.current
+              ? "all"
+              : updated.feeDate;
+            if (!viewAllDaysRef.current && updated.feeDate !== selectedDateRef.current) {
+              setSelectedDate(updated.feeDate);
+            }
+            await refreshOverview(targetPeriod, nextDate);
+          }}
+        />
       )}
 
       {/* Self-Void Modal */}

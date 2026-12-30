@@ -64,6 +64,7 @@ export default async function AdminFeesPage() {
             cdCode={session.cdCode ?? null}
             fullName={session.fullName}
             canSignSelf={canSignSelfFee(session)}
+            canManageFees={false}
             isSecretary={false}
             todayIso={todayIso}
             minDateIso={selfMinDate}

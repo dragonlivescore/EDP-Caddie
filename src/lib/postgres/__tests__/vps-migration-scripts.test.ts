@@ -38,7 +38,7 @@ afterEach(async () => {
 });
 
 describe("Task 6 — _pg-helpers & apply-schema.mjs", () => {
-  it("orders 0013 before 001301 before 0014 and collects all 35 SQL files with postgres/0033 last", () => {
+  it("orders 0013 before 001301 before 0014 and collects all 36 SQL files with postgres/0033 last", () => {
     expect(
       compareMigrationVersion(
         "0013_department_secretary_role.sql",
@@ -53,7 +53,7 @@ describe("Task 6 — _pg-helpers & apply-schema.mjs", () => {
     ).toBeLessThan(0);
 
     const files = collectMigrationFiles(process.cwd());
-    expect(files.length).toBe(35);
+    expect(files.length).toBe(36);
 
     const idx0013 = files.findIndex(
       (f: { filename: string }) => f.filename === "0013_department_secretary_role.sql"

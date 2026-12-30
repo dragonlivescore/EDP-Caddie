@@ -11,6 +11,7 @@ import type {
   FeePeriodQueryFilters,
   SetFeePeriodStatusInput,
   SignFeeInput,
+  UpdateFeeInput,
   VoidFeeInput,
 } from "./interface";
 import {
@@ -35,6 +36,7 @@ import {
 import { appendSystemAlertNotification } from "@/lib/notifications/system-alerts";
 import type { SandboxDatabase } from "@/lib/data/seed-200";
 import {
+  canEditFeeRecord,
   canManageFeePeriods,
   canReadFeesForEmployee,
   canSignAnyFeeForEmployee,
@@ -186,6 +188,10 @@ function toFeeEntryView(
     !periodLocked &&
     !entry.isVoided &&
     Boolean(emp && canVoidFeeRecord(actor, entry, emp));
+  const canEdit =
+    !periodLocked &&
+    !entry.isVoided &&
+    Boolean(emp && canEditFeeRecord(actor, entry, emp));
 
   return {
     ...entry,
@@ -195,6 +201,7 @@ function toFeeEntryView(
     teamCode: team?.code ?? null,
     teamName: team?.name ?? null,
     canVoid,
+    canEdit,
   };
 }
 
@@ -848,6 +855,163 @@ export function voidFeeEntryForUser(
     reason: isSelfVoid
       ? `CD tự hủy nhầm trong ${SELF_VOID_WINDOW_MINUTES} phút: ${entry.voidReason}`
       : entry.voidReason,
+  });
+
+  return toFeeEntryView(db, actor, entry, false);
+}
+
+export function updateFeeEntryForUser(
+  actor: SessionUser,
+  input: UpdateFeeInput
+): FeeEntryView {
+  const db = loadSandboxDb();
+
+  const feeDate = (input.feeDate ?? "").trim();
+  if (!isValidIsoCalendarDate(feeDate)) {
+    throw new Error("Ngày phục vụ không hợp lệ (định dạng YYYY-MM-DD).");
+  }
+  if (!VALID_CATEGORIES.has(input.feeCategory)) {
+    throw new Error(
+      "Loại fee không hợp lệ (chỉ chấp nhận Hàng ngày, Booking hoặc Đèn đêm)."
+    );
+  }
+  const feeValue = holesToFeeValue(Number(input.holes));
+  const holes = Number(input.holes) as FeeHoles;
+
+  const bdcLast4Raw = input.bdcLast4?.trim() || "";
+  if (bdcLast4Raw && !/^\d{1,4}$/.test(bdcLast4Raw)) {
+    throw new Error("4 số cuối BDC chỉ gồm tối đa 4 chữ số.");
+  }
+
+  const entry = db.feeEntries.find((e) => e.id === input.entryId);
+  if (!entry) {
+    throw new Error("Không tìm thấy lượt ký fee cần chỉnh sửa.");
+  }
+  if (entry.isVoided) {
+    throw new Error("Không thể chỉnh sửa lượt ký fee đã bị hủy.");
+  }
+
+  const emp = db.employees.find((e) => e.id === entry.employeeId);
+  if (!emp || !canEditFeeRecord(actor, entry, emp)) {
+    const isOwnExpiredSelfSign =
+      emp &&
+      actor.employeeId === entry.employeeId &&
+      entry.recordedBy === actor.id &&
+      canSignSelfFee(actor) &&
+      !isWithinSelfVoidWindow(entry.createdAt);
+    if (isOwnExpiredSelfSign) {
+      throw new Error(
+        `FORBIDDEN: Đã quá thời hạn ${SELF_VOID_WINDOW_MINUTES} phút tự sửa lượt ký fee. Vui lòng báo Tổ trưởng hoặc Caddie Master để hỗ trợ.`
+      );
+    }
+    throw new Error(
+      `FORBIDDEN: Bạn không có quyền chỉnh sửa lượt ký fee này (CD chỉ tự sửa lượt do chính mình ký trong vòng ${SELF_VOID_WINDOW_MINUTES} phút; Tổ trưởng sửa trong tổ; CD Master / GOM sửa toàn bộ).`
+    );
+  }
+
+  const hasManagerEditPerm =
+    actor.roles.includes("gom") ||
+    actor.roles.includes("caddy_master") ||
+    actor.roles.includes("system_admin") ||
+    (actor.roles.includes("caddy_supervisor") &&
+      canSignAnyFeeForEmployee(actor, emp));
+
+  if (!hasManagerEditPerm) {
+    const windowCheck = isWithinSelfSignWindow(feeDate);
+    if (!windowCheck.ok) {
+      throw new Error(
+        windowCheck.reason ?? "Ngày phục vụ nằm ngoài giới hạn cho phép."
+      );
+    }
+  }
+
+  const oldLockInfo = isDateInLockedPeriod(db, entry.feeDate);
+  if (oldLockInfo.locked) {
+    throw new Error(
+      `Kỳ fee ${oldLockInfo.periodLabel} đã được khóa chốt, không thể chỉnh sửa lượt ký.`
+    );
+  }
+
+  const newLockInfo = isDateInLockedPeriod(db, feeDate);
+  if (newLockInfo.locked) {
+    throw new Error(
+      `Kỳ fee ${newLockInfo.periodLabel} (${newLockInfo.rangeLabel}) đã được khóa chốt, không thể chuyển lượt ký sang ngày này.`
+    );
+  }
+
+  const oldData = {
+    employeeId: entry.employeeId,
+    cdCode: entry.cdCodeSnapshot,
+    feeDate: entry.feeDate,
+    feeCategory: entry.feeCategory,
+    holes: entry.holes,
+    feeValue: entry.feeValue,
+    note: entry.note ?? null,
+    guestName: entry.guestName ?? null,
+    bdcLast4: entry.bdcLast4 ?? null,
+    cartNumber: entry.cartNumber ?? null,
+  };
+
+  const now = new Date().toISOString();
+  entry.feeDate = feeDate;
+  entry.feeCategory = input.feeCategory;
+  entry.holes = holes;
+  entry.feeValue = feeValue;
+  entry.note = input.note?.trim() ? input.note.trim().slice(0, 300) : null;
+  entry.guestName = input.guestName?.trim()
+    ? input.guestName.trim().slice(0, 120)
+    : null;
+  entry.bdcLast4 = bdcLast4Raw || null;
+  entry.cartNumber = input.cartNumber?.trim()
+    ? input.cartNumber.trim().slice(0, 32)
+    : null;
+  entry.updatedAt = now;
+
+  const isSelfEdit =
+    Boolean(actor.employeeId && actor.employeeId === entry.employeeId) &&
+    entry.recordedBy === actor.id &&
+    !hasManagerEditPerm;
+
+  if (emp.userId && emp.userId !== actor.id) {
+    const feeLabel = FEE_CATEGORY_META[entry.feeCategory].label;
+    appendSystemAlertNotification(db, {
+      recipientUserId: emp.userId,
+      actorUserId: actor.id,
+      severity: "info",
+      title: "Một lượt ký fee của bạn đã được chỉnh sửa",
+      message: `${actor.fullName} đã chỉnh sửa lượt ${feeLabel} (${entry.holes} hố · ${entry.feeValue} fee) ngày ${entry.feeDate}.`,
+      linkUrl: "/my-profile",
+      entityType: "fee_entry",
+      entityId: entry.id,
+      dedupeKey: `fee-edit:${entry.id}:${now}`,
+    });
+  }
+  saveSandboxDb(db);
+
+  appendAuditLog({
+    actor,
+    action: "FEE_ENTRY_UPDATED",
+    entityType: "fee_entry",
+    entityId: entry.id,
+    oldData,
+    newData: {
+      employeeId: entry.employeeId,
+      cdCode: entry.cdCodeSnapshot,
+      feeDate: entry.feeDate,
+      feeCategory: entry.feeCategory,
+      feeCategoryLabel: FEE_CATEGORY_META[entry.feeCategory].label,
+      holes: entry.holes,
+      feeValue: entry.feeValue,
+      periodCode: newLockInfo.periodCode,
+      note: entry.note,
+      guestName: entry.guestName ?? null,
+      bdcLast4: entry.bdcLast4 ?? null,
+      cartNumber: entry.cartNumber ?? null,
+      selfEdit: isSelfEdit,
+    },
+    reason: isSelfEdit
+      ? `CD tự sửa lượt ký trong ${SELF_VOID_WINDOW_MINUTES} phút`
+      : "Quản lý chỉnh sửa lượt ký fee",
   });
 
   return toFeeEntryView(db, actor, entry, false);
