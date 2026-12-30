@@ -1,0 +1,34 @@
+=======================================================================
+  EDP CADDIE — HƯỚNG DẪN NHANH BỘ CÔNG CỤ TỰ ĐỘNG HÓA VPS (VPS-TOOLS)
+=======================================================================
+
+1. CHUẨN BỊ CẤU HÌNH (1 lần duy nhất)
+   - Copy file ".env.vps.example" ở thư mục gốc dự án thành ".env.vps.local".
+   - Điền thông tin của bạn vào ".env.vps.local" (file này tự động bị bỏ qua
+     bởi Git nên không bao giờ bị lộ mật khẩu khi commit/push).
+
+2. THỨ TỰ BẤM CÁC FILE .BAT
+   [0-TAO-KHOA-SSH.bat]
+     -> Tự tạo khóa SSH Ed25519 và copy sẵn Public Key vào Clipboard.
+     -> Khi mua Cloud VPS VN Ubuntu 24.04 (1 vCPU / 2 GB RAM / 20 GB SSD),
+        chỉ cần Ctrl+V dán khóa đó vào ô SSH Key, rồi gửi IP cho AI làm hết.
+
+   [1-BUILD-VA-DONG-GOI.bat]
+     -> Build bản Next.js standalone và nén thành dist-vps\edp-caddie-release.tar.gz.
+
+   [2-TEST-LOCAL.bat] (Tùy chọn - diễn tập tại máy trước khi thuê VPS)
+     -> Áp dụng schema lên Postgres 16 local, copy thử dữ liệu thật từ Supabase,
+        đối soát 100%, và mở web chạy thử tại http://127.0.0.1:3000/login.
+
+   [3-DEPLOY-LEN-VPS.bat]
+     -> Tự đẩy gói release lên VPS qua SSH và chạy deploy-release.sh (~5 giây).
+
+   [4-CAT-CHUYEN-CHINH-THUC.bat] (Đêm cắt chuyển 00:30 - 01:30 sáng)
+     -> Bật Maintenance Rule trên Cloudflare trước, sau đó chạy file này.
+     -> Gõ CAT-CHUYEN để xác nhận. Script tự copy dữ liệu lần cuối lên VPS
+        và đối soát 100% 44 bảng + mật khẩu + avatar. Nếu lệch dù 1 dòng sẽ
+        TỰ DỪNG NGAY. Khi báo PASS 100% thì đổi route sang VPS.
+
+   [5-ROLLBACK-BAN-CU.bat]
+     -> Quay nhanh VPS về bản release liền trước nếu phát sinh lỗi sau cập nhật.
+=======================================================================

@@ -13,6 +13,7 @@
 .env
 .env.*
 !.env.example
+!.env.vps.example
 .edp-sandbox-data/
 .edp-avatars/
 /.vitest/
