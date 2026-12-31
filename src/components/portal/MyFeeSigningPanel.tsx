@@ -130,6 +130,7 @@ export function MyFeeSigningPanel({
   const [cartNumber, setCartNumber] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmBdcChecking, setConfirmBdcChecking] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error" | "info";
     text: string;
@@ -244,8 +245,8 @@ export function MyFeeSigningPanel({
 
   // Kiểm tra trùng mã BDC xuyên toàn sân trong đúng ngày feeDate (không bao giờ báo trùng khác ngày)
   useEffect(() => {
+    setRemoteBdcDuplicateCount(0);
     if (!bdcTrimmed || !/^\d{1,4}$/.test(bdcTrimmed) || !feeDate || !isOnline) {
-      setRemoteBdcDuplicateCount(0);
       return undefined;
     }
     const controller = new AbortController();
@@ -263,7 +264,9 @@ export function MyFeeSigningPanel({
         const json = (await res.json()) as {
           data?: { duplicateCount?: number };
         };
-        setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+        if (!controller.signal.aborted) {
+          setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+        }
       } catch {
         // Ignore aborted or offline
       }
@@ -273,6 +276,57 @@ export function MyFeeSigningPanel({
       controller.abort();
     };
   }, [bdcTrimmed, feeDate, isOnline]);
+
+  // Quét trực tiếp 1 lượt trùng BDC xuyên toàn sân ngay khi mở modal Xác nhận ký fee
+  // để không bỏ sót lượt vừa ký từ CD khác hoặc trường hợp bấm Ký ngay sau khi gõ BDC.
+  useEffect(() => {
+    if (
+      !confirmOpen ||
+      !bdcTrimmed ||
+      !/^\d{1,4}$/.test(bdcTrimmed) ||
+      !feeDate ||
+      !isOnline
+    ) {
+      setConfirmBdcChecking(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 2500);
+    setConfirmBdcChecking(true);
+    (async () => {
+      try {
+        const params = new URLSearchParams({
+          checkBdc: bdcTrimmed,
+          feeDate,
+        });
+        const res = await fetch(`/api/fees?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          data?: { duplicateCount?: number };
+        };
+        if (!cancelled) {
+          setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+        }
+      } catch {
+        // Fail-open: mạng chậm / timeout / offline không chặn CD xác nhận ký fee
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (!cancelled) {
+          setConfirmBdcChecking(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+      setConfirmBdcChecking(false);
+    };
+  }, [confirmOpen, bdcTrimmed, feeDate, isOnline]);
 
   const duplicateBdcMatchesCount = useMemo(() => {
     if (!bdcTrimmed) return 0;
@@ -1638,13 +1692,27 @@ export function MyFeeSigningPanel({
               </div>
             )}
 
-            {duplicateBdcMatchesCount > 0 && (
+            {confirmBdcChecking && (
+              <div className="p-2.5 rounded-xl bg-stone-50 border border-[#dce9e1] text-xs text-[#536d64] flex items-center gap-2">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#08634e] shrink-0" />
+                <span>
+                  Đang quét kiểm tra trùng số BDC{" "}
+                  <strong className="font-mono">{bdcTrimmed}</strong> trong ngày{" "}
+                  {formatDateVi(feeDate)}...
+                </span>
+              </div>
+            )}
+
+            {!confirmBdcChecking && duplicateBdcMatchesCount > 0 && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
                 <span>
                   <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
-                  <strong className="font-mono">{bdcTrimmed}</strong> đã tồn tại
-                  trong ngày {formatDateVi(feeDate)}. Vui lòng kiểm tra lại!
+                  <strong className="font-mono">{bdcTrimmed}</strong> đã có{" "}
+                  <strong>{duplicateBdcMatchesCount} lượt ký khác</strong> trong
+                  ngày {formatDateVi(feeDate)}. Vui lòng kiểm tra lại hoặc báo
+                  quản lý kiểm tra (có thể người trước nhập nhầm, đổi CD hoặc 2
+                  CD đi chung số BDC) — bạn vẫn có thể bấm xác nhận để ký.
                 </span>
               </div>
             )}
@@ -1671,11 +1739,15 @@ export function MyFeeSigningPanel({
               </button>
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || confirmBdcChecking}
                 onClick={() => void executeSign()}
                 className="min-h-[46px] rounded-xl bg-[#08634e] text-white text-sm font-bold hover:bg-[#0f4c3a] disabled:opacity-60 cursor-pointer"
               >
-                {submitting ? "Đang lưu..." : "Đồng ý ký ngay"}
+                {submitting
+                  ? "Đang lưu..."
+                  : confirmBdcChecking
+                    ? "Đang kiểm tra BDC..."
+                    : "Đồng ý ký ngay"}
               </button>
             </div>
           </div>

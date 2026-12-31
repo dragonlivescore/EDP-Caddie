@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   listEmployeesForUser,
   resetSandboxDatabase,
 } from "@/lib/data/repository";
+import { getTodayIsoVietnam, addDaysIso } from "@/lib/fees/period";
+import { signFeeForUser, voidFeeEntryForUser } from "@/lib/fees/repository";
 import { SupabaseFeeRepository } from "@/lib/fees/supabase-repository";
 import type {
   SupabaseLikeClient,
@@ -258,5 +260,132 @@ describe("CD-first search priority (no employeeCode) & Supabase assistant team f
 
     expect(overview.byCaddie.map((c) => c.cdCode)).toEqual(["59"]);
     expect(overview.entries.map((e) => e.id)).toEqual(["fe-59"]);
+  });
+
+  it("scans same-day cross-caddie duplicate BDC via GET /api/fees?checkBdc without blocking signing", async () => {
+    const all = listEmployeesForUser(GOM_USER);
+    const cd1 = all.find((e) => Boolean(e.cdCode) && e.teamCode === "T1")!;
+    const cd2 = all.find(
+      (e) => Boolean(e.cdCode) && e.teamCode === "T1" && e.id !== cd1.id
+    )!;
+    const today = getTodayIsoVietnam();
+    const yesterday = addDaysIso(today, -1);
+
+    const caddie1: SessionUser = {
+      id: "usr-bdc-cd1",
+      email: "cd1@dgl.vn",
+      fullName: cd1.fullName,
+      roles: ["caddy_employee"],
+      primaryRole: "caddy_employee",
+      scopedTeamIds: cd1.teamId ? [cd1.teamId] : [],
+      employeeId: cd1.id,
+      cdCode: cd1.cdCode,
+      mode: "sandbox",
+    };
+    const caddie2: SessionUser = {
+      ...caddie1,
+      id: "usr-bdc-cd2",
+      email: "cd2@dgl.vn",
+      fullName: cd2.fullName,
+      employeeId: cd2.id,
+      cdCode: cd2.cdCode,
+    };
+
+    // CD1 signs BDC 7788 today and BDC 9900 yesterday
+    const e1 = signFeeForUser(caddie1, {
+      feeDate: today,
+      feeCategory: "daily",
+      holes: 18,
+      bdcLast4: "7788",
+    });
+    signFeeForUser(caddie1, {
+      feeDate: yesterday,
+      feeCategory: "daily",
+      holes: 18,
+      bdcLast4: "9900",
+    });
+
+    const sessionMod = await import("@/lib/auth/session");
+    const spy = vi
+      .spyOn(sessionMod, "requireActiveApiSession")
+      .mockResolvedValue({ session: caddie2, errorResponse: null });
+    try {
+      const { GET } = await import("@/app/api/fees/route");
+
+      // Same-day cross-caddie check returns duplicateCount = 1 with zero PII fields
+      const resSame = await GET(
+        new Request(
+          `http://localhost:3000/api/fees?checkBdc=7788&feeDate=${today}`
+        )
+      );
+      expect(resSame.status).toBe(200);
+      const bodySame = (await resSame.json()) as {
+        data: Record<string, unknown> & { duplicateCount: number };
+      };
+      expect(bodySame.data.duplicateCount).toBe(1);
+      expect(Object.keys(bodySame.data).sort()).toEqual([
+        "bdcLast4",
+        "duplicateCount",
+        "feeDate",
+      ]);
+
+      // Different-day BDC does not count as duplicate
+      const resDiffDay = await GET(
+        new Request(
+          `http://localhost:3000/api/fees?checkBdc=9900&feeDate=${today}`
+        )
+      );
+      const bodyDiffDay = (await resDiffDay.json()) as {
+        data: { duplicateCount: number };
+      };
+      expect(bodyDiffDay.data.duplicateCount).toBe(0);
+
+      // CD2 can still sign with the same BDC while CD1's entry is active (non-blocking)
+      const cd2Signed = signFeeForUser(caddie2, {
+        feeDate: today,
+        feeCategory: "daily",
+        holes: 18,
+        bdcLast4: "7788",
+      });
+      expect(cd2Signed.bdcLast4).toBe("7788");
+
+      // Now both CD1 and CD2 have active entries -> duplicateCount = 2
+      const resBoth = await GET(
+        new Request(
+          `http://localhost:3000/api/fees?checkBdc=7788&feeDate=${today}`
+        )
+      );
+      const bodyBoth = (await resBoth.json()) as {
+        data: { duplicateCount: number };
+      };
+      expect(bodyBoth.data.duplicateCount).toBe(2);
+
+      // Voiding CD1's entry reduces duplicateCount to 1, and excluding CD2's entry yields 0
+      voidFeeEntryForUser(caddie1, {
+        entryId: e1.id,
+        reason: "Nhập nhầm số BDC",
+      });
+      const resAfterVoid = await GET(
+        new Request(
+          `http://localhost:3000/api/fees?checkBdc=7788&feeDate=${today}`
+        )
+      );
+      const bodyAfterVoid = (await resAfterVoid.json()) as {
+        data: { duplicateCount: number };
+      };
+      expect(bodyAfterVoid.data.duplicateCount).toBe(1);
+
+      const resExcluded = await GET(
+        new Request(
+          `http://localhost:3000/api/fees?checkBdc=7788&feeDate=${today}&excludeEntryId=${cd2Signed.id}`
+        )
+      );
+      const bodyExcluded = (await resExcluded.json()) as {
+        data: { duplicateCount: number };
+      };
+      expect(bodyExcluded.data.duplicateCount).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
