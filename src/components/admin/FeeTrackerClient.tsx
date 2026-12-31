@@ -290,6 +290,14 @@ export function FeeTrackerClient({
     []
   );
 
+  const handleRefresh = useCallback(() => {
+    void fetchPeriodData(
+      periodCodeRef.current,
+      filterTeamIdRef.current || undefined,
+      viewAllDaysRef.current ? "all" : selectedDateRef.current
+    );
+  }, [fetchPeriodData]);
+
   const fetchSingleDayEntries = useCallback(
     async (targetPeriod: string, targetDate: string, teamId?: string) => {
       const seq = ++dayFetchSeqRef.current;
@@ -1333,6 +1341,19 @@ export function FeeTrackerClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={loadingPeriod}
+              title="Làm mới dữ liệu bảng Ký fee"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] disabled:opacity-60 transition cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${loadingPeriod ? "animate-spin" : ""}`}
+              />
+              {loadingPeriod ? "Đang tải..." : "Làm mới"}
+            </button>
+
             {canExport && (
               <>
                 <FeeExcelExportButton
