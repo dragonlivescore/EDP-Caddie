@@ -1,0 +1,97 @@
+name: Deploy EDP Caddie to VN VPS
+
+on:
+  push:
+    branches:
+      - feat/vps-postgres
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "VPS-TOOLS/**"
+      - ".env.vps.example"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps-edp-caddie
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    name: Build standalone on GitHub & Deploy to VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build Next.js standalone (runs on GitHub runner, 0% VPS RAM)
+        env:
+          NEXT_PUBLIC_ENABLE_PUBLIC_PORTAL: "false"
+        run: npm run build:vps
+
+      - name: Pack release archive
+        run: npm run pack:vps
+
+      - name: Prepare SSH key
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Upload release & deploy to VPS (~5s downtime/restart)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER || 'root' }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/id_deploy -p ${VPS_PORT} -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
+          scp -i ~/.ssh/id_deploy -P "${VPS_PORT}" -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+            dist-vps/edp-caddie-release.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/edp-caddie-release.tar.gz"
+          ssh ${SSH_OPTS} "${VPS_USER}@${VPS_HOST}" \
+            "sudo /usr/local/sbin/edp-deploy-release.sh /tmp/edp-caddie-release.tar.gz && rm -f /tmp/edp-caddie-release.tar.gz"
+
+      - name: Smoke check live production URL
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 6); do
+            CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://caddie.dragonlivescore.com/login || echo 000)"
+            echo "Attempt ${i}: HTTP ${CODE}"
+            if [[ "${CODE}" == "200" ]]; then
+              echo "LIVE OK"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "ERROR: https://caddie.dragonlivescore.com/login did not return HTTP 200" >&2
+          exit 1
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy
