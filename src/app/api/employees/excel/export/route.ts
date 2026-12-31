@@ -40,7 +40,7 @@ export async function GET(request: Request) {
     "assessment_total_score:read"
   );
 
-  const buffer = buildEmployeeExportWorkbook(employees, {
+  const buffer = await buildEmployeeExportWorkbook(employees, {
     includePii,
     includeTotalScore,
   });

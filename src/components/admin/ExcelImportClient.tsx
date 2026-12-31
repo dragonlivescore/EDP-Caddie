@@ -136,7 +136,7 @@ export function ExcelImportClient() {
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#13221d] mb-2">
-              Bước 2: Chọn file danh sách (.xlsx / .xls / .csv)
+              Bước 2: Chọn file danh sách (.xlsx / .csv)
             </label>
             <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#cdd6cc] hover:border-[#0f4c3a] rounded-2xl p-6 cursor-pointer bg-[#f7f8f5]/70 transition text-center">
               <FileSpreadsheet className="w-8 h-8 text-[#0f4c3a] mb-2" />
@@ -150,7 +150,7 @@ export function ExcelImportClient() {
               </span>
               <input
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv,text/csv"
                 className="hidden"
                 onChange={(e) => {
                   const chosen = e.target.files?.[0] || null;

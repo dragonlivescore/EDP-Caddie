@@ -8,27 +8,15 @@ import {
 } from "@/lib/data/account-admin-service";
 import { getDataRepository } from "@/lib/data/provider";
 import {
+  isOle2Buffer,
+  isZipBuffer,
+  LEGACY_XLS_ERROR_MESSAGE,
+} from "@/lib/excel/exceljs-helpers";
+import {
   parseAndValidateUsersExcel,
   stripPasswordsFromPreview,
 } from "@/lib/excel/users-excel";
 import { canManageUserAccounts } from "@/lib/rbac/permissions";
-
-function hasValidExcelMagicBytes(buffer: Buffer): boolean {
-  if (buffer.length < 4) return false;
-  // ZIP (.xlsx): PK\x03\x04
-  const isZip =
-    buffer[0] === 0x50 &&
-    buffer[1] === 0x4b &&
-    buffer[2] === 0x03 &&
-    buffer[3] === 0x04;
-  // OLE2 (.xls): D0 CF 11 E0
-  const isOle2 =
-    buffer[0] === 0xd0 &&
-    buffer[1] === 0xcf &&
-    buffer[2] === 0x11 &&
-    buffer[3] === 0xe0;
-  return isZip || isOle2;
-}
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store, private" };
 
@@ -80,7 +68,7 @@ export async function POST(request: Request) {
 
     if (!(file instanceof File)) {
       return NextResponse.json(
-        { error: "Vui lòng chọn tệp Excel (.xlsx hoặc .xls)." },
+        { error: "Vui lòng chọn tệp Excel (.xlsx)." },
         { status: 400 }
       );
     }
@@ -91,17 +79,29 @@ export async function POST(request: Request) {
       );
     }
     const lowerName = file.name.toLowerCase();
-    if (!lowerName.endsWith(".xlsx") && !lowerName.endsWith(".xls")) {
+    if (lowerName.endsWith(".xls")) {
       return NextResponse.json(
-        { error: "Chỉ hỗ trợ định dạng Excel (.xlsx hoặc .xls)." },
+        { error: LEGACY_XLS_ERROR_MESSAGE },
+        { status: 400 }
+      );
+    }
+    if (!lowerName.endsWith(".xlsx")) {
+      return NextResponse.json(
+        { error: "Chỉ hỗ trợ định dạng Excel (.xlsx)." },
         { status: 400 }
       );
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    if (!hasValidExcelMagicBytes(buffer)) {
+    if (isOle2Buffer(buffer)) {
       return NextResponse.json(
-        { error: "Nội dung tệp không phải file Excel (.xlsx/.xls) hợp lệ." },
+        { error: LEGACY_XLS_ERROR_MESSAGE },
+        { status: 400 }
+      );
+    }
+    if (!isZipBuffer(buffer)) {
+      return NextResponse.json(
+        { error: "Nội dung tệp không phải file Excel (.xlsx) hợp lệ." },
         { status: 400 }
       );
     }
@@ -112,7 +112,7 @@ export async function POST(request: Request) {
       repo.getOrgMetadata(),
     ]);
 
-    const preview = parseAndValidateUsersExcel(buffer, {
+    const preview = await parseAndValidateUsersExcel(buffer, {
       existingUsers,
       employees,
       teams,

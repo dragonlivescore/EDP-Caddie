@@ -14,7 +14,13 @@ import {
   buildMonthlyAssessmentTemplateWorkbook,
   parseMonthlyAssessmentExcel,
 } from "@/lib/excel/monthly-assessment-excel";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
+import {
+  addAoaWorksheet,
+  loadExcelJsWorkbook,
+  workbookToBuffer,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import {
   getCurrentMonthlyPeriodKey,
   getMonthlyAssessmentPeriod,
@@ -630,18 +636,18 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
     });
     expect(templateBuffer.byteLength).toBeGreaterThan(3000);
 
-    // Đọc lại bằng XLSX để kiểm tra cấu trúc cột & thông tin caddie (Số CD, Tổ, Full-time/Part-time)
-    const wb = XLSX.read(templateBuffer, { type: "buffer" });
-    expect(wb.SheetNames).toContain("Đánh giá tháng");
-    const ws = wb.Sheets["Đánh giá tháng"];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1 });
+    // Đọc lại bằng ExcelJS để kiểm tra cấu trúc cột & thông tin caddie (Số CD, Tổ, Full-time/Part-time)
+    const wb = await loadExcelJsWorkbook(templateBuffer);
+    expect(wb.worksheets.map((ws) => ws.name)).toContain("Đánh giá tháng");
+    const ws = wb.getWorksheet("Đánh giá tháng")!;
+    const rows = worksheetToMatrix(ws);
     const headerRow = rows[2] as string[];
     expect(headerRow.some((h) => String(h).includes("Số CD"))).toBe(true);
     expect(headerRow.some((h) => String(h).includes("Hình thức"))).toBe(true);
     expect(headerRow.some((h) => String(h).includes("Ghi chú"))).toBe(true);
 
     // File mẫu chưa điền điểm -> parse phải đánh dấu toàn bộ là skipped_empty (0 lỗi)
-    const emptyPreview = parseMonthlyAssessmentExcel(templateBuffer, t1Assignments);
+    const emptyPreview = await parseMonthlyAssessmentExcel(templateBuffer, t1Assignments);
     expect(emptyPreview.errorCount).toBe(0);
     expect(emptyPreview.validCount).toBe(0);
     expect(emptyPreview.skippedEmptyCount).toBe(5);
@@ -650,8 +656,8 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
     const cdA = t1Assignments[0]!;
     const cdB = t1Assignments[1]!;
     const cdC = t1Assignments[2]!;
-    const customWb = XLSX.utils.book_new();
-    const customWs = XLSX.utils.aoa_to_sheet([
+    const customWb = new ExcelJS.Workbook();
+    addAoaWorksheet(customWb, "Đánh giá tháng", [
       [
         "STT",
         "Số CD",
@@ -672,10 +678,9 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
       [2, cdB.cdCode, cdB.employeeCode, cdB.employeeName, cdB.teamName, "Part-time", 3, 4, 3, 3, 4, "Không", "", "Ổn định"],
       [3, cdC.cdCode, cdC.employeeCode, cdC.employeeName, cdC.teamName, "Full-time", "", "", "", "", "", "Không", "", ""],
     ]);
-    XLSX.utils.book_append_sheet(customWb, customWs, "Đánh giá tháng");
-    const validBuf = XLSX.write(customWb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const validBuf = await workbookToBuffer(customWb);
 
-    const previewOk = parseMonthlyAssessmentExcel(validBuf, t1Assignments);
+    const previewOk = await parseMonthlyAssessmentExcel(validBuf, t1Assignments);
     expect(previewOk.errorCount).toBe(0);
     expect(previewOk.validCount).toBe(2);
     expect(previewOk.skippedEmptyCount).toBe(1);
@@ -696,8 +701,8 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
     expect(afterA.status).toBe("manager_submitted");
 
     // 3. Kiểm tra bắt lỗi Excel: khen thưởng Có nhưng trống lý do + điểm > 5 + trùng CD + lệch cặp CD/Mã NV + cột đảo thứ tự
-    const badWb = XLSX.utils.book_new();
-    const badWs = XLSX.utils.aoa_to_sheet([
+    const badWb = new ExcelJS.Workbook();
+    addAoaWorksheet(badWb, "Đánh giá tháng", [
       [
         "Số CD",
         "Mã NV",
@@ -715,17 +720,16 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
       [cdA.cdCode, cdA.employeeCode, "Tổ 1", 6, 4, 4, 4, 4, "", "Không", "Trùng + điểm 6"],
       [cdB.cdCode, cdC.employeeCode, "Tổ 1", 4, 4, 4, 4, 4, "", "Không", "Lệch CD và Mã NV"],
     ]);
-    XLSX.utils.book_append_sheet(badWb, badWs, "Đánh giá tháng");
-    const badBuf = XLSX.write(badWb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const badBuf = await workbookToBuffer(badWb);
 
-    const previewBad = parseMonthlyAssessmentExcel(badBuf, t1Assignments);
+    const previewBad = await parseMonthlyAssessmentExcel(badBuf, t1Assignments);
     expect(previewBad.errorCount).toBe(3);
     expect(previewBad.validCount).toBe(0);
 
     // 4. Dòng trống của nhân sự ngoài quyền chấm (!canEditManager) được bỏ qua nhẹ nhàng, không làm kẹt file
     const readonlyRow = { ...cdC, canEditManager: false };
-    const skipReadonlyWb = XLSX.utils.book_new();
-    const skipReadonlyWs = XLSX.utils.aoa_to_sheet([
+    const skipReadonlyWb = new ExcelJS.Workbook();
+    addAoaWorksheet(skipReadonlyWb, "Đánh giá tháng", [
       [
         "Số CD",
         "Mã NV",
@@ -740,9 +744,8 @@ describe("Monthly Assessment System (6 groups, 26->25, +5% bonus, 3-step workflo
       [cdA.cdCode, cdA.employeeCode, 4, 4, 4, 4, 4, "Có (+5%)", "Khen thưởng khách VIP"],
       [readonlyRow.cdCode, readonlyRow.employeeCode, "", "", "", "", "", "Không", ""],
     ]);
-    XLSX.utils.book_append_sheet(skipReadonlyWb, skipReadonlyWs, "Đánh giá tháng");
-    const skipBuf = XLSX.write(skipReadonlyWb, { type: "buffer", bookType: "xlsx" }) as Buffer;
-    const previewSkip = parseMonthlyAssessmentExcel(skipBuf, [cdA, readonlyRow]);
+    const skipBuf = await workbookToBuffer(skipReadonlyWb);
+    const previewSkip = await parseMonthlyAssessmentExcel(skipBuf, [cdA, readonlyRow]);
     expect(previewSkip.errorCount).toBe(0);
     expect(previewSkip.validCount).toBe(1);
     expect(previewSkip.skippedEmptyCount).toBe(1);

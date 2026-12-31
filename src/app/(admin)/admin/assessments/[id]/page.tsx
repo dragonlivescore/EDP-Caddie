@@ -22,8 +22,16 @@ export default async function AdminAssessmentEvaluatePage({
   const repo = getAssessmentRepository();
   try {
     detail = await repo.getAssignmentDetailForUser(session, id);
-  } catch {
-    notFound();
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message === "NOT_FOUND" ||
+        err.message === "FORBIDDEN" ||
+        err.message.startsWith("FORBIDDEN:"))
+    ) {
+      notFound();
+    }
+    throw err;
   }
 
   if (detail.cycle.cycleType === "monthly") {

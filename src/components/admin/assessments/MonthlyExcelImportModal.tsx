@@ -237,7 +237,7 @@ export function MonthlyExcelImportModal({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".xlsx,.xls"
+                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   disabled={busy}
                   onChange={(e) =>
                     void handleFileSelected(e.target.files?.[0] ?? null)

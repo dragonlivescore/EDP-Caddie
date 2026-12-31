@@ -13,7 +13,7 @@ export async function GET() {
       { status: 403 }
     );
   }
-  const buffer = buildEmployeeTemplateWorkbook();
+  const buffer = await buildEmployeeTemplateWorkbook();
   return new NextResponse(new Uint8Array(buffer), {
     status: 200,
     headers: {

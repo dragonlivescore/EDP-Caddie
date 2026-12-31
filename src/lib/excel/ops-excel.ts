@@ -1,5 +1,9 @@
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
+import {
+  addAoaWorksheet,
+  workbookToBuffer,
+} from "@/lib/excel/exceljs-helpers";
 import { PENALTY_STATUS_META, normalizePenaltyStatus } from "@/lib/ops/penalty-status";
 import { formatDateVi } from "@/lib/utils";
 import type { OpsStatisticsResult } from "@/types/domain";
@@ -10,8 +14,10 @@ import type { OpsStatisticsResult } from "@/types/domain";
  * 2. ChiTiet_Phat (Ngày mắc lỗi, Nội dung lỗi, Số ngày bị phạt)
  * 3. ChiTiet_Nghi_DoiCa (Ngày đánh dấu, Loại, CD đổi cùng)
  */
-export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
-  const wb = XLSX.utils.book_new();
+export async function buildOpsStatisticsWorkbook(
+  stats: OpsStatisticsResult
+): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
 
   // Sheet 1: Tổng hợp theo từng CD
   const summaryHeader = [
@@ -44,29 +50,19 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
     sanitizeSpreadsheetCell(c.alerts.join("; ")),
   ]);
 
-  const sheetSummary = XLSX.utils.aoa_to_sheet([
+  addAoaWorksheet(
+    wb,
+    "TongHop_TheoCD",
     [
-      `THỐNG KÊ PHẠT, XIN NGHỈ, ĐỔI CA & ĐỔI CD (${formatDateVi(stats.fromDate)} → ${formatDateVi(stats.toDate)})`,
+      [
+        `THỐNG KÊ PHẠT, XIN NGHỈ, ĐỔI CA & ĐỔI CD (${formatDateVi(stats.fromDate)} → ${formatDateVi(stats.toDate)})`,
+      ],
+      [],
+      summaryHeader,
+      ...summaryRows,
     ],
-    [],
-    summaryHeader,
-    ...summaryRows,
-  ]);
-  sheetSummary["!cols"] = [
-    { wch: 12 },
-    { wch: 26 },
-    { wch: 10 },
-    { wch: 10 },
-    { wch: 22 },
-    { wch: 20 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 20 },
-    { wch: 24 },
-    { wch: 30 },
-  ];
-  XLSX.utils.book_append_sheet(wb, sheetSummary, "TongHop_TheoCD");
+    [12, 26, 10, 10, 22, 20, 16, 18, 16, 20, 24, 30]
+  );
 
   // Sheet 2: Chi tiết Phạt
   const penaltyHeader = [
@@ -108,20 +104,12 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
         sanitizeSpreadsheetCell(p.recordedByName),
       ];
     });
-  const sheetPenalty = XLSX.utils.aoa_to_sheet([penaltyHeader, ...penaltyRows]);
-  sheetPenalty["!cols"] = [
-    { wch: 12 },
-    { wch: 24 },
-    { wch: 10 },
-    { wch: 14 },
-    { wch: 42 },
-    { wch: 22 },
-    { wch: 20 },
-    { wch: 44 },
-    { wch: 24 },
-    { wch: 26 },
-  ];
-  XLSX.utils.book_append_sheet(wb, sheetPenalty, "ChiTiet_Phat");
+  addAoaWorksheet(
+    wb,
+    "ChiTiet_Phat",
+    [penaltyHeader, ...penaltyRows],
+    [12, 24, 10, 14, 42, 22, 20, 44, 24, 26]
+  );
 
   // Sheet 3: Chi tiết Xin nghỉ & Xin đổi ca
   const markHeader = [
@@ -156,18 +144,12 @@ export function buildOpsStatisticsWorkbook(stats: OpsStatisticsResult): Buffer {
       sanitizeSpreadsheetCell(m.note ?? ""),
       sanitizeSpreadsheetCell(m.recordedByName),
     ]);
-  const sheetMark = XLSX.utils.aoa_to_sheet([markHeader, ...markRows]);
-  sheetMark["!cols"] = [
-    { wch: 12 },
-    { wch: 24 },
-    { wch: 10 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 26 },
-    { wch: 30 },
-    { wch: 28 },
-  ];
-  XLSX.utils.book_append_sheet(wb, sheetMark, "ChiTiet_Nghi_DoiCa");
+  addAoaWorksheet(
+    wb,
+    "ChiTiet_Nghi_DoiCa",
+    [markHeader, ...markRows],
+    [12, 24, 10, 14, 16, 26, 30, 28]
+  );
 
-  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  return workbookToBuffer(wb);
 }

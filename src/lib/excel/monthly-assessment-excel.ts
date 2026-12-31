@@ -1,6 +1,10 @@
 import ExcelJS from "exceljs";
-import * as XLSX from "xlsx";
 import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
+import {
+  excelCellToString,
+  loadExcelJsWorkbook,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import {
   formatDateVi,
   normalizeCdCode,
@@ -378,8 +382,7 @@ function parseBonusToggle(raw: unknown): {
 }
 
 function cellText(raw: unknown): string {
-  if (raw === null || raw === undefined) return "";
-  return String(raw).trim();
+  return excelCellToString(raw);
 }
 
 interface DetectedColumns {
@@ -484,29 +487,25 @@ function detectMonthlyExcelColumns(rows: unknown[][]): DetectedColumns | null {
 /**
  * Đọc và kiểm tra file Excel đánh giá hàng loạt theo kỳ tháng hiện hành.
  */
-export function parseMonthlyAssessmentExcel(
+export async function parseMonthlyAssessmentExcel(
   buffer: Buffer | Uint8Array,
   assignments: AssessmentAssignmentListItem[]
-): MonthlyExcelImportPreview {
-  const workbook = XLSX.read(buffer, { type: "buffer" });
-  const sheetName =
-    workbook.SheetNames.find((n) =>
-      normalizeVietnamese(n).includes("danh gia")
-    ) ?? workbook.SheetNames[0];
+): Promise<MonthlyExcelImportPreview> {
+  const workbook = await loadExcelJsWorkbook(buffer);
+  const sheet =
+    workbook.worksheets.find((ws) =>
+      normalizeVietnamese(ws.name).includes("danh gia")
+    ) ?? workbook.worksheets[0];
 
-  if (!sheetName) {
+  if (!sheet) {
     throw new Error("File Excel không có trang tính (sheet) nào.");
   }
 
-  const sheet = workbook.Sheets[sheetName];
-  const sheetRef = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
-  const startRowOffset = sheetRef ? sheetRef.s.r : 0;
-  // Giữ blankrows: true để rowNumber khớp chính xác 100% số dòng hiển thị trên Excel
-  const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: "",
-    blankrows: true,
+  // Giữ đủ dòng rỗng đầu/giữa để excelRowNum = r + 1 khớp chính xác 100% số dòng hiển thị trên Excel
+  const rawRows = worksheetToMatrix(sheet, {
+    maxRows: EXCEL_MAX_SCAN_ROWS + 20,
   });
+  const startRowOffset = 0;
 
   const cols = detectMonthlyExcelColumns(rawRows);
   if (!cols) {

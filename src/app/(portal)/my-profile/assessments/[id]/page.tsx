@@ -24,8 +24,16 @@ export default async function MyProfileAssessmentPage({
       session,
       id
     );
-  } catch {
-    notFound();
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message === "NOT_FOUND" ||
+        err.message === "FORBIDDEN" ||
+        err.message.startsWith("FORBIDDEN:"))
+    ) {
+      notFound();
+    }
+    throw err;
   }
 
   if (

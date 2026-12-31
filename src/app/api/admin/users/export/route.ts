@@ -39,7 +39,7 @@ export async function GET(request: Request) {
       filters: { role, status, teamId, search },
     });
 
-    const buffer = buildUsersExportWorkbook({
+    const buffer = await buildUsersExportWorkbook({
       users: filteredUsers,
       employees,
       teams,

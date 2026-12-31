@@ -1,5 +1,18 @@
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
+import {
+  addAoaWorksheet,
+  dateToIsoUtc,
+  excelCellToString,
+  excelSerialToIsoDate,
+  isOle2Buffer,
+  isZipBuffer,
+  LEGACY_XLS_ERROR_MESSAGE,
+  loadExcelJsWorkbook,
+  parseCsvToMatrix,
+  workbookToBuffer,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import {
   isValidIsoCalendarDate,
   normalizeCdCode,
@@ -56,11 +69,11 @@ const EXCEL_MAX_SCAN_ROWS = 1500;
 
 function parseExcelDate(raw: unknown): string | null {
   if (raw === null || raw === undefined || raw === "") return null;
+  if (raw instanceof Date) {
+    return dateToIsoUtc(raw);
+  }
   if (typeof raw === "number") {
-    const parsed = XLSX.SSF.parse_date_code(raw);
-    if (!parsed) return null;
-    const iso = `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
-    return isValidIsoCalendarDate(iso) ? iso : null;
+    return excelSerialToIsoDate(raw);
   }
   const str = String(raw).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
@@ -161,36 +174,39 @@ function resolvePosition(
   return positions.find((p) => p.code === "CADDIE_C") ?? positions[0] ?? null;
 }
 
-export function parseAndValidateEmployeeExcel(
+export async function parseAndValidateEmployeeExcel(
   buffer: Buffer,
   existingEmployees: Employee[],
   teams: Team[],
   positions: Position[]
-): ExcelImportPreview {
-  const workbook = XLSX.read(buffer, {
-    type: "buffer",
-    cellFormula: false,
-    sheetRows: EXCEL_MAX_SCAN_ROWS,
-  });
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) {
-    return {
-      totalRows: 0,
-      validInsertCount: 0,
-      validUpdateCount: 0,
-      errorCount: 0,
-      rows: [],
-    };
+): Promise<ExcelImportPreview> {
+  let matrix: unknown[][] = [];
+  if (isOle2Buffer(buffer)) {
+    throw new Error(LEGACY_XLS_ERROR_MESSAGE);
+  }
+  if (isZipBuffer(buffer)) {
+    const workbook = await loadExcelJsWorkbook(buffer, {
+      maxRows: EXCEL_MAX_SCAN_ROWS + 50,
+    });
+    const sheet = workbook.worksheets[0];
+    if (!sheet) {
+      return {
+        totalRows: 0,
+        validInsertCount: 0,
+        validUpdateCount: 0,
+        errorCount: 0,
+        rows: [],
+      };
+    }
+    matrix = worksheetToMatrix(sheet, { maxRows: EXCEL_MAX_SCAN_ROWS });
+  } else {
+    matrix = parseCsvToMatrix(buffer, EXCEL_MAX_SCAN_ROWS);
   }
 
-  const sheet = workbook.Sheets[sheetName];
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-    header: 1,
-    defval: "",
-    blankrows: false,
-  });
-
-  if (matrix.length <= 1) {
+  const headerIdx = matrix.findIndex((row) =>
+    row.some((c) => excelCellToString(c) !== "")
+  );
+  if (headerIdx === -1 || headerIdx + 1 >= matrix.length) {
     return {
       totalRows: 0,
       validInsertCount: 0,
@@ -213,12 +229,12 @@ export function parseAndValidateEmployeeExcel(
   const seenCdCodes = new Set<string>();
   const results: ExcelRowValidationResult[] = [];
 
-  for (let i = 1; i < matrix.length; i++) {
+  for (let i = headerIdx + 1; i < matrix.length; i++) {
     const cols = matrix[i] as unknown[];
     const rowNumber = i + 1;
-    const str = (idx: number) => String(cols[idx] ?? "").trim();
+    const str = (idx: number) => excelCellToString(cols[idx]);
 
-    if (cols.every((c) => String(c ?? "").trim() === "")) continue;
+    if (cols.every((c) => excelCellToString(c) === "")) continue;
 
     const errors: string[] = [];
     const cdCode = normalizeCdCode(str(0));
@@ -354,8 +370,8 @@ export function parseAndValidateEmployeeExcel(
   };
 }
 
-export function buildEmployeeTemplateWorkbook(): Buffer {
-  const wb = XLSX.utils.book_new();
+export async function buildEmployeeTemplateWorkbook(): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
   const sampleRows = [
     [...EXCEL_TEMPLATE_HEADERS],
     [
@@ -408,52 +424,44 @@ export function buildEmployeeTemplateWorkbook(): Buffer {
     ],
   ];
 
-  const ws = XLSX.utils.aoa_to_sheet(sampleRows);
-  ws["!cols"] = [
-    { wch: 24 },
-    { wch: 24 },
-    { wch: 22 },
-    { wch: 24 },
-    { wch: 18 },
-    { wch: 26 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 26 },
-    { wch: 30 },
-    { wch: 24 },
-    { wch: 10 },
-    { wch: 20 },
-    { wch: 16 },
-  ];
-  XLSX.utils.book_append_sheet(wb, ws, "DanhSachCD");
+  addAoaWorksheet(
+    wb,
+    "DanhSachCD",
+    sampleRows,
+    [24, 24, 22, 24, 18, 26, 16, 16, 26, 30, 24, 10, 20, 16],
+    [1, 3, 14]
+  );
 
-  const guideSheet = XLSX.utils.aoa_to_sheet([
-    ["HƯỚNG DẪN NHẬP FILE EXCEL HỒ SƠ CADDIE (CD) — EDP CADDIE v3.0"],
+  addAoaWorksheet(
+    wb,
+    "HuongDan",
     [
-      "1. Định dạng Mã số CD: 1 chữ số tự thêm tiền tố 0 (VD: nhập 3 -> 03), 2 số giữ nguyên (78), 3 số giữ nguyên (212).",
+      ["HƯỚNG DẪN NHẬP FILE EXCEL HỒ SƠ CADDIE (CD) — EDP CADDIE v3.0"],
+      [
+        "1. Định dạng Mã số CD: 1 chữ số tự thêm tiền tố 0 (VD: nhập 3 -> 03), 2 số giữ nguyên (78), 3 số giữ nguyên (212).",
+      ],
+      [
+        "2. Nếu bỏ trống cột Mã NV nội bộ, hệ thống tự sinh theo Mã số CD (VD: CD03, CD78, CD212).",
+      ],
+      ["3. Cột Tổ chấp nhận: T1, T2, T3, T4 (hoặc Tổ 1, Tổ 2, Tổ 3, Tổ 4)."],
+      ["4. Cột Hình thức chấp nhận: Full-time hoặc Part-time."],
+      ["5. Cột Hạng CD chấp nhận: A, B hoặc C (để trống nếu là quản lý/trainer)."],
+      ["6. Định dạng ngày chuẩn: YYYY-MM-DD (VD: 2024-03-15) hoặc DD/MM/YYYY."],
+      [
+        "7. Trạng thái: active (Đang làm việc), probation (Thử việc), on_leave (Tạm nghỉ), resigned (Nghỉ việc).",
+      ],
     ],
-    [
-      "2. Nếu bỏ trống cột Mã NV nội bộ, hệ thống tự sinh theo Mã số CD (VD: CD03, CD78, CD212).",
-    ],
-    ["3. Cột Tổ chấp nhận: T1, T2, T3, T4 (hoặc Tổ 1, Tổ 2, Tổ 3, Tổ 4)."],
-    ["4. Cột Hình thức chấp nhận: Full-time hoặc Part-time."],
-    ["5. Cột Hạng CD chấp nhận: A, B hoặc C (để trống nếu là quản lý/trainer)."],
-    ["6. Định dạng ngày chuẩn: YYYY-MM-DD (VD: 2024-03-15) hoặc DD/MM/YYYY."],
-    [
-      "7. Trạng thái: active (Đang làm việc), probation (Thử việc), on_leave (Tạm nghỉ), resigned (Nghỉ việc).",
-    ],
-  ]);
-  guideSheet["!cols"] = [{ wch: 90 }];
-  XLSX.utils.book_append_sheet(wb, guideSheet, "HuongDan");
+    [90]
+  );
 
-  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  return workbookToBuffer(wb);
 }
 
-export function buildEmployeeExportWorkbook(
+export async function buildEmployeeExportWorkbook(
   employees: EmployeeViewModel[],
   options: { includePii: boolean; includeTotalScore: boolean }
-): Buffer {
-  const wb = XLSX.utils.book_new();
+): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
   const headers = [
     "Mã số CD",
     "Họ và tên",
@@ -514,11 +522,14 @@ export function buildEmployeeExportWorkbook(
     return base;
   });
 
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-  ws["!cols"] = headers.map((h) => ({ wch: Math.max(h.length + 4, 15) }));
-  XLSX.utils.book_append_sheet(wb, ws, "DanhSach_CD");
+  addAoaWorksheet(
+    wb,
+    "DanhSach_CD",
+    [headers, ...rows],
+    headers.map((h) => Math.max(h.length + 4, 15))
+  );
 
-  return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  return workbookToBuffer(wb);
 }
 
 export interface HireDateSyncRow {
@@ -551,11 +562,17 @@ export interface HireDateSyncPreview {
 
 function parseFlexibleExcelDate(raw: unknown): string | null {
   if (raw === null || raw === undefined || raw === "") return null;
+  if (raw instanceof Date) {
+    const iso = dateToIsoUtc(raw);
+    if (!iso) return null;
+    const year = Number(iso.slice(0, 4));
+    return year >= 1990 && year <= 2100 ? iso : null;
+  }
   if (typeof raw === "number") {
-    const parsed = XLSX.SSF.parse_date_code(raw);
-    if (!parsed || parsed.y < 1990 || parsed.y > 2100) return null;
-    const iso = `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
-    return isValidIsoCalendarDate(iso) ? iso : null;
+    const iso = excelSerialToIsoDate(raw);
+    if (!iso) return null;
+    const year = Number(iso.slice(0, 4));
+    return year >= 1990 && year <= 2100 ? iso : null;
   }
   const str = String(raw).trim();
   if (!str) return null;
@@ -653,59 +670,57 @@ function detectHireDateHeaderColumns(matrix: unknown[][]): {
   return null;
 }
 
-export function parseAndValidateHireDateExcel(
+export async function parseAndValidateHireDateExcel(
   buffer: Buffer,
   existingEmployees: Employee[]
-): HireDateSyncPreview {
-  const workbook = XLSX.read(buffer, {
-    type: "buffer",
-    cellFormula: false,
-    sheetRows: EXCEL_MAX_SCAN_ROWS,
-  });
-  const sheetNames = workbook.SheetNames;
-  if (sheetNames.length === 0) {
-    return {
-      sheetName: null,
-      headerRowNumber: null,
-      totalRows: 0,
-      updateCount: 0,
-      unchangedCount: 0,
-      notFoundCount: 0,
-      errorCount: 0,
-      rows: [],
-    };
+): Promise<HireDateSyncPreview> {
+  if (isOle2Buffer(buffer)) {
+    throw new Error(LEGACY_XLS_ERROR_MESSAGE);
   }
-
-  const wbMeta = workbook.Workbook as
-    | { WBView?: Array<{ activeTab?: number }> }
-    | undefined;
-  const activeIdx = wbMeta?.WBView?.[0]?.activeTab;
-  const candidateOrder =
-    typeof activeIdx === "number" && sheetNames[activeIdx]
-      ? [
-          sheetNames[activeIdx],
-          ...sheetNames.filter((_, idx) => idx !== activeIdx),
-        ]
-      : sheetNames;
 
   let chosenSheet: string | null = null;
   let chosenMatrix: unknown[][] = [];
   let cols: ReturnType<typeof detectHireDateHeaderColumns> = null;
 
-  for (const name of candidateOrder) {
-    const ws = workbook.Sheets[name];
-    if (!ws) continue;
-    const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-      header: 1,
-      defval: "",
-      blankrows: true,
-    });
+  if (isZipBuffer(buffer)) {
+    const workbook = await loadExcelJsWorkbook(buffer);
+    const sheets = workbook.worksheets;
+    if (sheets.length === 0) {
+      return {
+        sheetName: null,
+        headerRowNumber: null,
+        totalRows: 0,
+        updateCount: 0,
+        unchangedCount: 0,
+        notFoundCount: 0,
+        errorCount: 0,
+        rows: [],
+      };
+    }
+
+    const activeIdx = workbook.views?.[0]?.activeTab;
+    const candidateOrder =
+      typeof activeIdx === "number" && sheets[activeIdx]
+        ? [sheets[activeIdx], ...sheets.filter((_, idx) => idx !== activeIdx)]
+        : sheets;
+
+    for (const ws of candidateOrder) {
+      const matrix = worksheetToMatrix(ws, { maxRows: EXCEL_MAX_SCAN_ROWS });
+      const detected = detectHireDateHeaderColumns(matrix);
+      if (detected) {
+        chosenSheet = ws.name;
+        chosenMatrix = matrix;
+        cols = detected;
+        break;
+      }
+    }
+  } else {
+    const matrix = parseCsvToMatrix(buffer, EXCEL_MAX_SCAN_ROWS);
     const detected = detectHireDateHeaderColumns(matrix);
     if (detected) {
-      chosenSheet = name;
+      chosenSheet = "CSV";
       chosenMatrix = matrix;
       cols = detected;
-      break;
     }
   }
 
@@ -759,12 +774,12 @@ export function parseAndValidateHireDateExcel(
   const rows: HireDateSyncRow[] = [];
   for (let r = cols.headerIndex + 1; r < chosenMatrix.length; r++) {
     const line = (chosenMatrix[r] ?? []) as unknown[];
-    const msnvInput = cols.msnvCol >= 0 ? String(line[cols.msnvCol] ?? "").trim().toUpperCase() : "";
-    const cdInput = cols.cdCol >= 0 ? String(line[cols.cdCol] ?? "").trim() : "";
+    const msnvInput = cols.msnvCol >= 0 ? excelCellToString(line[cols.msnvCol]).toUpperCase() : "";
+    const cdInput = cols.cdCol >= 0 ? excelCellToString(line[cols.cdCol]) : "";
     const fullNameInput =
-      cols.nameCol >= 0 ? String(line[cols.nameCol] ?? "").replace(/\s+/g, " ").trim() : "";
+      cols.nameCol >= 0 ? excelCellToString(line[cols.nameCol]).replace(/\s+/g, " ") : "";
     const rawDateVal = line[cols.hireDateCol];
-    const hireDateRaw = rawDateVal == null ? "" : String(rawDateVal).trim();
+    const hireDateRaw = excelCellToString(rawDateVal);
 
     if (!msnvInput && !cdInput && !fullNameInput) continue;
 

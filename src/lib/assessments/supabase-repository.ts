@@ -1207,7 +1207,7 @@ export class SupabaseAssessmentRepository implements AssessmentRepository {
     const currentAssignments = runWithDbSnapshot(snapshot, () =>
       listAssignmentsForCycle(actor, cycleId)
     );
-    const preview = parseMonthlyAssessmentExcel(input.buffer, currentAssignments);
+    const preview = await parseMonthlyAssessmentExcel(input.buffer, currentAssignments);
     if (preview.errorCount > 0) {
       return {
         ok: false as const,

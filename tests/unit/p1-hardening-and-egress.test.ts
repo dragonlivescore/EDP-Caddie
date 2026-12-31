@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
-import * as XLSX from "xlsx";
+import {
+  loadExcelJsWorkbook,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import { middleware } from "@/middleware";
 import {
   checkLoginRateLimit,
@@ -487,7 +490,7 @@ describe("Đợt P1 — Bảo mật Auth/CSRF/RBAC, Múi giờ VN, Offline Queue
     ).toThrow(/FORBIDDEN/);
   });
 
-  it("P1-RBAC & Excel: blocks supervisor admin-field escalation, hides unpublished scores, blocks IDP self-cancel/complete, blocks published cycle delete & sanitizes Excel formulas", () => {
+  it("P1-RBAC & Excel: blocks supervisor admin-field escalation, hides unpublished scores, blocks IDP self-cancel/complete, blocks published cycle delete & sanitizes Excel formulas", async () => {
     const db = loadSandboxDb();
     const gomPos = db.positions.find((p) => p.code === "GOM")!;
 
@@ -572,7 +575,7 @@ describe("Đợt P1 — Bảo mật Auth/CSRF/RBAC, Múi giờ VN, Offline Queue
 
     // 5. Excel export neutralizes formula injection (=, +, -, @)
     const maliciousEmp = loadSandboxDb().employees.find((e) => e.id === "emp-cd-01")!;
-    const wbBuf = buildEmployeeExportWorkbook(
+    const wbBuf = await buildEmployeeExportWorkbook(
       [
         {
           ...maliciousEmp,
@@ -595,11 +598,8 @@ describe("Đợt P1 — Bảo mật Auth/CSRF/RBAC, Múi giờ VN, Offline Queue
       ],
       { includePii: false, includeTotalScore: false }
     );
-    const parsedWb = XLSX.read(wbBuf, { type: "buffer" });
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(
-      parsedWb.Sheets[parsedWb.SheetNames[0]],
-      { header: 1 }
-    );
+    const parsedWb = await loadExcelJsWorkbook(wbBuf);
+    const rows = worksheetToMatrix(parsedWb.worksheets[0]!);
     expect(String(rows[1]?.[1])).toMatch(/^'=CMD/);
     expect(String(rows[1]?.[3])).toMatch(/^'\+T1/);
   });

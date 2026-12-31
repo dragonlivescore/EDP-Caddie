@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
+import {
+  addAoaWorksheet,
+  loadExcelJsWorkbook,
+  workbookToBuffer,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import {
   buildUsersExportWorkbook,
   buildUsersImportTemplateWorkbook,
@@ -52,33 +58,32 @@ describe("Phase 10 Part 3: Users Excel Export/Template/Import & Formula Safety",
     expect(sanitizeSpreadsheetCell("Nguyễn Văn A")).toBe("Nguyễn Văn A");
   });
 
-  it("exports users workbook without any password column or value", () => {
+  it("exports users workbook without any password column or value", async () => {
     const users = listUsersForAdmin(ADMIN_USER);
     const employees = getRawEmployeesSnapshotForValidation();
     const { teams } = getOrgMetadata();
 
-    const buf = buildUsersExportWorkbook({ users, employees, teams });
-    const wb = XLSX.read(buf, { type: "buffer" });
-    expect(wb.SheetNames).toContain("TaiKhoanHeThong");
+    const buf = await buildUsersExportWorkbook({ users, employees, teams });
+    const wb = await loadExcelJsWorkbook(buf);
+    expect(wb.worksheets.map((ws) => ws.name)).toContain("TaiKhoanHeThong");
 
-    const rows = XLSX.utils.sheet_to_json<string[]>(wb.Sheets["TaiKhoanHeThong"], {
-      header: 1,
-    });
+    const rows = worksheetToMatrix(wb.getWorksheet("TaiKhoanHeThong")!);
     const header = rows[0].map((h) => String(h).toLowerCase());
     expect(header.some((h) => h.includes("mật khẩu") && !h.includes("đổi mk"))).toBe(false);
     expect(JSON.stringify(rows)).not.toContain("Demo@123");
     expect(rows.length).toBe(users.length + 1);
   });
 
-  it("builds template workbook with DanhSachTaiKhoan and HuongDan sheets", () => {
+  it("builds template workbook with DanhSachTaiKhoan and HuongDan sheets", async () => {
     const { teams } = getOrgMetadata();
-    const buf = buildUsersImportTemplateWorkbook(teams);
-    const wb = XLSX.read(buf, { type: "buffer" });
-    expect(wb.SheetNames).toContain("DanhSachTaiKhoan");
-    expect(wb.SheetNames).toContain("HuongDan");
+    const buf = await buildUsersImportTemplateWorkbook(teams);
+    const wb = await loadExcelJsWorkbook(buf);
+    const names = wb.worksheets.map((ws) => ws.name);
+    expect(names).toContain("DanhSachTaiKhoan");
+    expect(names).toContain("HuongDan");
   });
 
-  it("validates import rows, blocks caddy_master from importing system_admin, and strips passwords in preview", () => {
+  it("validates import rows, blocks caddy_master from importing system_admin, and strips passwords in preview", async () => {
     const existingUsers = listUsersForAdmin(ADMIN_USER);
     const employees = getRawEmployeesSnapshotForValidation();
     const { teams } = getOrgMetadata();
@@ -98,12 +103,11 @@ describe("Phase 10 Part 3: Users Excel Export/Template/Import & Formula Safety",
       ["bad-email", "Sai Email", "", "", "caddy_employee", "", "active", ""],
       ["escalate@edpcaddie.vn", "Leo Thang", "", "", "system_admin", "", "active", ""],
     ];
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "DanhSachTaiKhoan");
-    const buf = Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+    const wb = new ExcelJS.Workbook();
+    addAoaWorksheet(wb, "DanhSachTaiKhoan", aoa);
+    const buf = await workbookToBuffer(wb);
 
-    const preview = parseAndValidateUsersExcel(buf, {
+    const preview = await parseAndValidateUsersExcel(buf, {
       existingUsers,
       employees,
       teams,

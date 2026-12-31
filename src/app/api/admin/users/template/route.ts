@@ -17,7 +17,7 @@ export async function GET() {
 
   try {
     const { teams } = await getDataRepository().getOrgMetadata();
-    const buffer = buildUsersImportTemplateWorkbook(teams);
+    const buffer = await buildUsersImportTemplateWorkbook(teams);
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {

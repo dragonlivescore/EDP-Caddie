@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     search: searchParams.get("search") || undefined,
   });
 
-  const buffer = buildOpsStatisticsWorkbook(stats);
+  const buffer = await buildOpsStatisticsWorkbook(stats);
 
   await repo.appendAuditLog({
     actor: session,

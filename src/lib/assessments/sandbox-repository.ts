@@ -184,7 +184,7 @@ export class SandboxAssessmentRepository implements AssessmentRepository {
       };
     }
     const assignments = listAssignmentsForCycle(actor, cycleId);
-    const preview = parseMonthlyAssessmentExcel(input.buffer, assignments);
+    const preview = await parseMonthlyAssessmentExcel(input.buffer, assignments);
     if (preview.errorCount > 0) {
       return {
         ok: false as const,

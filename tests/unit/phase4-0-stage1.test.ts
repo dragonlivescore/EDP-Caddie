@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
+import {
+  addAoaWorksheet,
+  loadExcelJsWorkbook,
+  workbookToBuffer,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import { POST as loginPost } from "@/app/api/auth/login/route";
 import {
   checkLoginRateLimit,
@@ -218,14 +224,14 @@ describe("Phase 4.0 Chặng 1 — Production Guards, Rate Limit & Excel/Zod", ()
     expect(body.error).toBe("Vui lòng nhập mật khẩu");
   });
 
-  it("supports full Excel round-trip for templates, date parsing, employee export, and ops 3-sheet export", () => {
+  it("supports full Excel round-trip for templates, date parsing, employee export, and ops 3-sheet export", async () => {
     resetSandboxDatabase(MASTER_USER);
     const { teams, positions } = getOrgMetadata();
     const existing = getRawEmployeesSnapshotForValidation();
 
     // 1. Template workbook -> parseAndValidateEmployeeExcel
-    const templateBuf = buildEmployeeTemplateWorkbook();
-    const templatePreview = parseAndValidateEmployeeExcel(
+    const templateBuf = await buildEmployeeTemplateWorkbook();
+    const templatePreview = await parseAndValidateEmployeeExcel(
       templateBuf,
       existing,
       teams,
@@ -244,8 +250,8 @@ describe("Phase 4.0 Chặng 1 — Production Guards, Rate Limit & Excel/Zod", ()
     expect(templatePreview.rows[0].parsed?.languages.length).toBe(3);
 
     // 2. Custom workbook: single-digit normalization, DD/MM/YYYY, numeric Excel serial date (45366 = 2024-03-15)
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([
+    const wb = new ExcelJS.Workbook();
+    addAoaWorksheet(wb, "RoundTrip", [
       [...EXCEL_TEMPLATE_HEADERS],
       [
         "301",
@@ -280,13 +286,9 @@ describe("Phase 4.0 Chặng 1 — Production Guards, Rate Limit & Excel/Zod", ()
         "",
       ],
     ]);
-    XLSX.utils.book_append_sheet(wb, ws, "RoundTrip");
-    const customBuf = XLSX.write(wb, {
-      type: "buffer",
-      bookType: "xlsx",
-    }) as Buffer;
+    const customBuf = await workbookToBuffer(wb);
 
-    const customPreview = parseAndValidateEmployeeExcel(
+    const customPreview = await parseAndValidateEmployeeExcel(
       customBuf,
       existing,
       teams,
@@ -303,24 +305,21 @@ describe("Phase 4.0 Chặng 1 — Production Guards, Rate Limit & Excel/Zod", ()
 
     // 3. Employee export workbook (with & without PII/TotalScore)
     const employees = listEmployeesForUser(MASTER_USER, { onlyCaddies: true });
-    const fullExport = buildEmployeeExportWorkbook(employees, {
+    const fullExport = await buildEmployeeExportWorkbook(employees, {
       includePii: true,
       includeTotalScore: true,
     });
-    const parsedFull = XLSX.read(fullExport, { type: "buffer" });
-    expect(parsedFull.SheetNames).toEqual(["DanhSach_CD"]);
-    const fullHeaders = XLSX.utils.sheet_to_json<string[]>(
-      parsedFull.Sheets[parsedFull.SheetNames[0]],
-      { header: 1 }
-    )[0];
+    const parsedFull = await loadExcelJsWorkbook(fullExport);
+    expect(parsedFull.worksheets.map((ws) => ws.name)).toEqual(["DanhSach_CD"]);
+    const fullHeaders = worksheetToMatrix(parsedFull.worksheets[0]!)[0] as string[];
     expect(fullHeaders).toContain("Điểm tổng EDP");
     expect(fullHeaders).toContain("Số điện thoại");
 
     // 4. Ops 3-sheet export
     const stats = getOpsStatisticsForUser(MASTER_USER, { month: "2026-12" });
-    const opsBuf = buildOpsStatisticsWorkbook(stats);
-    const parsedOps = XLSX.read(opsBuf, { type: "buffer" });
-    expect(parsedOps.SheetNames).toEqual([
+    const opsBuf = await buildOpsStatisticsWorkbook(stats);
+    const parsedOps = await loadExcelJsWorkbook(opsBuf);
+    expect(parsedOps.worksheets.map((ws) => ws.name)).toEqual([
       "TongHop_TheoCD",
       "ChiTiet_Phat",
       "ChiTiet_Nghi_DoiCa",

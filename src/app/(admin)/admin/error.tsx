@@ -1,0 +1,86 @@
+"use client";
+
+import { useEffect, useTransition } from "react";
+import { useRouter } from "next/navigation";
+
+export default function AdminError({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    console.error("[EDP-Caddie][Admin] Page error:", error);
+  }, [error]);
+
+  function handleRetry() {
+    startTransition(() => {
+      router.refresh();
+      reset();
+    });
+  }
+
+  return (
+    <div role="alert" className="py-10 px-4 flex items-center justify-center">
+      <div className="w-full max-w-md bg-white rounded-2xl border border-[#dce9e1] shadow-sm p-6 space-y-4">
+        <div className="space-y-1.5">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#0f4c3a]">
+            Cổng quản trị · EDP Caddie
+          </p>
+          <h1 className="text-lg font-bold text-[#13221d]">
+            Không thể tải dữ liệu trang quản trị
+          </h1>
+          <p className="text-sm text-[#4b5d56] leading-relaxed">
+            Kết nối mạng 4G/Wi-Fi hoặc máy chủ vừa gặp gián đoạn tạm thời. Bạn
+            hãy bấm thử lại để tải lại dữ liệu mới nhất.
+          </p>
+          {error.digest && (
+            <p className="text-[11px] font-mono text-[#6a7c75] pt-0.5">
+              Mã lỗi: {error.digest}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={handleRetry}
+            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0f4c3a] text-white font-semibold text-sm hover:bg-[#145a44] cursor-pointer disabled:opacity-60"
+          >
+            {isPending ? "Đang thử lại..." : "Thử lại"}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#f3f9f6] text-[#0f4c3a] border border-[#cfe0d7] font-semibold text-sm hover:bg-[#e7f3ee] cursor-pointer"
+          >
+            Tải lại trang
+          </button>
+        </div>
+
+        <div className="pt-2 border-t border-[#e3e8e2] flex items-center justify-center gap-2 text-xs">
+          <a
+            href="/admin"
+            className="inline-flex items-center justify-center min-h-[44px] px-2 font-semibold text-[#0f4c3a] hover:underline"
+          >
+            Về Tổng quan Bộ phận
+          </a>
+          <span className="text-[#c5d1ca]" aria-hidden="true">
+            •
+          </span>
+          <a
+            href="/login"
+            className="inline-flex items-center justify-center min-h-[44px] px-2 font-semibold text-[#54665f] hover:underline"
+          >
+            Đăng nhập lại
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}

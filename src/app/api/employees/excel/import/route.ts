@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { requireActiveApiSession } from "@/lib/auth/session";
 import { getDataRepository } from "@/lib/data/provider";
 import {
+  isOle2Buffer,
+  isZipBuffer,
+  LEGACY_XLS_ERROR_MESSAGE,
+} from "@/lib/excel/exceljs-helpers";
+import {
   parseAndValidateEmployeeExcel,
   parseAndValidateHireDateExcel,
 } from "@/lib/excel/employees-excel";
@@ -20,19 +25,7 @@ function isSupportedSpreadsheetBytes(buffer: Buffer, fileName: string): boolean 
     }
     return true;
   }
-  if (buffer.length < 4) return false;
-  // ZIP (.xlsx): 50 4B 03 04 or OLE2 (.xls): D0 CF 11 E0
-  const isZip =
-    buffer[0] === 0x50 &&
-    buffer[1] === 0x4b &&
-    (buffer[2] === 0x03 || buffer[2] === 0x05 || buffer[2] === 0x07) &&
-    (buffer[3] === 0x04 || buffer[3] === 0x06 || buffer[3] === 0x08);
-  const isOle2 =
-    buffer[0] === 0xd0 &&
-    buffer[1] === 0xcf &&
-    buffer[2] === 0x11 &&
-    buffer[3] === 0xe0;
-  return isZip || isOle2;
+  return isZipBuffer(buffer);
 }
 
 export async function POST(request: Request) {
@@ -80,11 +73,17 @@ export async function POST(request: Request) {
 
     const arrayBuf = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuf);
+    if (isOle2Buffer(buffer) || (file.name || "").toLowerCase().endsWith(".xls")) {
+      return NextResponse.json(
+        { error: LEGACY_XLS_ERROR_MESSAGE },
+        { status: 400 }
+      );
+    }
     if (!isSupportedSpreadsheetBytes(buffer, file.name || "")) {
       return NextResponse.json(
         {
           error:
-            "Định dạng tệp không hợp lệ. Vui lòng tải lên tệp Excel (.xlsx/.xls) hoặc .csv chuẩn.",
+            "Định dạng tệp không hợp lệ. Vui lòng tải lên tệp Excel (.xlsx) hoặc .csv chuẩn.",
         },
         { status: 400 }
       );
@@ -96,7 +95,7 @@ export async function POST(request: Request) {
     ]);
 
     if (mode === "hire_date_sync") {
-      const hirePreview = parseAndValidateHireDateExcel(buffer, existing);
+      const hirePreview = await parseAndValidateHireDateExcel(buffer, existing);
       if (action === "preview") {
         return NextResponse.json({ data: hirePreview, mode });
       }
@@ -138,7 +137,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const preview = parseAndValidateEmployeeExcel(
+    const preview = await parseAndValidateEmployeeExcel(
       buffer,
       existing,
       teams,

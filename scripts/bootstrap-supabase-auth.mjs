@@ -19,7 +19,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 import { createClient } from "@supabase/supabase-js";
 
 function loadEnvLocal() {
@@ -120,12 +120,93 @@ function normalizeViText(input) {
     .trim();
 }
 
+function extractCellVal(raw) {
+  if (raw === null || raw === undefined) return "";
+  if (raw instanceof Date) return raw;
+  if (typeof raw === "object") {
+    if ("richText" in raw && Array.isArray(raw.richText)) {
+      return raw.richText.map((p) => p.text ?? "").join("");
+    }
+    if ("hyperlink" in raw && "text" in raw) {
+      return extractCellVal(raw.text);
+    }
+    if ("formula" in raw || "sharedFormula" in raw) {
+      if (raw.result == null || (typeof raw.result === "object" && "error" in raw.result)) {
+        return "";
+      }
+      return extractCellVal(raw.result);
+    }
+    if ("error" in raw) return "";
+    return "";
+  }
+  return raw;
+}
+
+function readCellSafe(cell) {
+  let val;
+  if (Number(cell.type) === 6) {
+    const res = cell.result;
+    if (res === null || res === undefined) return "";
+    if (typeof res === "object" && "error" in res) return "";
+    val = extractCellVal(res);
+  } else {
+    val = extractCellVal(cell.value);
+  }
+  if (
+    typeof val === "number" &&
+    Number.isInteger(val) &&
+    val >= 0 &&
+    typeof cell.numFmt === "string" &&
+    /^0+$/.test(cell.numFmt)
+  ) {
+    return String(val).padStart(cell.numFmt.length, "0");
+  }
+  return val;
+}
+
+function sheetToMatrix(sheet) {
+  const rowMap = new Map();
+  let maxRow = 0;
+  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+    const arr = [];
+    row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      if (colNumber > 200) return;
+      if (cell.isMerged && cell.master !== cell) return;
+      arr[colNumber - 1] = readCellSafe(cell);
+    });
+    for (let c = 0; c < arr.length; c += 1) {
+      if (arr[c] === undefined) arr[c] = "";
+    }
+    rowMap.set(rowNumber, arr);
+    if (rowNumber > maxRow) maxRow = rowNumber;
+  });
+  const matrix = new Array(maxRow);
+  for (let r = 1; r <= maxRow; r += 1) {
+    matrix[r - 1] = rowMap.get(r) ?? [];
+  }
+  return matrix;
+}
+
+function dateToIsoUtc(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return null;
+  const rounded = new Date(Math.round(d.getTime() / 1000) * 1000);
+  const y = rounded.getUTCFullYear();
+  if (y < 1990 || y > 2100) return null;
+  const m = rounded.getUTCMonth() + 1;
+  const day = rounded.getUTCDate();
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 function parseFlexibleDate(raw) {
   if (raw === null || raw === undefined || raw === "") return null;
-  if (typeof raw === "number") {
-    const parsed = XLSX.SSF.parse_date_code(raw);
-    if (!parsed || parsed.y < 1990 || parsed.y > 2100) return null;
-    return `${String(parsed.y).padStart(4, "0")}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+  if (raw instanceof Date) {
+    return dateToIsoUtc(raw);
+  }
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 1) {
+    const wholeDays = Math.floor(raw);
+    if (wholeDays === 60) return null;
+    const epochMs = wholeDays > 60 ? Date.UTC(1899, 11, 30) : Date.UTC(1899, 11, 31);
+    return dateToIsoUtc(new Date(epochMs + wholeDays * 86_400_000));
   }
   const str = String(raw).trim();
   const ymd = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
@@ -135,16 +216,18 @@ function parseFlexibleDate(raw) {
   return null;
 }
 
-function parseHireDateExcel(excelPath, requestedSheet) {
+async function parseHireDateExcel(excelPath, requestedSheet) {
   if (!fs.existsSync(excelPath)) {
     throw new Error(`Không tìm thấy file Excel ngày vào làm: ${excelPath}`);
   }
-  const workbook = XLSX.read(fs.readFileSync(excelPath), { type: "buffer" });
-  const sheetNames = requestedSheet ? [requestedSheet] : workbook.SheetNames;
-  for (const name of sheetNames) {
-    const sheet = workbook.Sheets[name];
-    if (!sheet) continue;
-    const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: true });
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(fs.readFileSync(excelPath));
+  const sheets = requestedSheet
+    ? [workbook.getWorksheet(requestedSheet)].filter(Boolean)
+    : workbook.worksheets;
+  for (const sheet of sheets) {
+    const name = sheet.name;
+    const matrix = sheetToMatrix(sheet);
     for (let r = 0; r < Math.min(matrix.length, 15); r += 1) {
       const row = matrix[r] ?? [];
       let msnvCol = -1;
@@ -186,20 +269,21 @@ function normalizeGender(raw) {
   return s;
 }
 
-function parseExcelRoster(excelPath, requestedSheet) {
+async function parseExcelRoster(excelPath, requestedSheet) {
   if (!fs.existsSync(excelPath)) {
     throw new Error(`Không tìm thấy file Excel: ${excelPath}`);
   }
   const buf = fs.readFileSync(excelPath);
-  const workbook = XLSX.read(buf, { type: "buffer" });
-  const sheetNames = workbook.SheetNames;
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buf);
+  const sheetNames = workbook.worksheets.map((ws) => ws.name);
   if (!sheetNames.length) {
     throw new Error("File Excel không có sheet nào.");
   }
 
   let sheetName = requestedSheet;
   if (!sheetName) {
-    const activeTabIdx = workbook.Workbook?.WBView?.[0]?.activeTab;
+    const activeTabIdx = workbook.views?.[0]?.activeTab;
     if (typeof activeTabIdx === "number" && sheetNames[activeTabIdx]) {
       sheetName = sheetNames[activeTabIdx];
     } else if (sheetNames.includes("Sheet2")) {
@@ -209,7 +293,7 @@ function parseExcelRoster(excelPath, requestedSheet) {
     }
   }
 
-  const sheet = workbook.Sheets[sheetName];
+  const sheet = workbook.getWorksheet(sheetName);
   if (!sheet) {
     throw new Error(
       `Không tìm thấy sheet "${sheetName}". Các sheet hiện có: ${sheetNames.join(", ")}`
@@ -217,7 +301,7 @@ function parseExcelRoster(excelPath, requestedSheet) {
   }
 
   // Row indexing matches columns: A=STT, B=MSNV, C=HỌ VÀ TÊN, D=TỔ, E=SỐ CD, F=GT, G=KHÓA, H=CHỨC VỤ, I..O=T2..CN, R=Ghi chú
-  const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false });
+  const matrix = sheetToMatrix(sheet);
   const records = [];
   const seenMsnv = new Set();
   const seenCd = new Set();
@@ -336,7 +420,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   if (opts.hireDateExcel) {
-    const parsed = parseHireDateExcel(opts.hireDateExcel, opts.sheet);
+    const parsed = await parseHireDateExcel(opts.hireDateExcel, opts.sheet);
     console.log(`\n📄 File ngày vào làm: ${opts.hireDateExcel}`);
     console.log(`📑 Sheet: ${parsed.sheetName} (dòng tiêu đề #${parsed.headerRow})`);
     console.log(`📅 Số dòng có ngày hợp lệ: ${parsed.rows.length}`);
@@ -378,7 +462,7 @@ async function main() {
     return;
   }
 
-  const { sheetName, records } = parseExcelRoster(opts.excel, opts.sheet);
+  const { sheetName, records } = await parseExcelRoster(opts.excel, opts.sheet);
 
   const leaders = records.filter((r) => r.isLeader);
   const caddies = records.filter((r) => !r.isLeader);

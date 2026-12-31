@@ -1,6 +1,13 @@
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 import { validatePasswordStrength } from "@/lib/auth/password-policy";
 import { sanitizeSpreadsheetCell } from "@/lib/excel/credentials-handover-excel";
+import {
+  addAoaWorksheet,
+  excelCellToString,
+  loadExcelJsWorkbook,
+  workbookToBuffer,
+  worksheetToMatrixWithMeta,
+} from "@/lib/excel/exceljs-helpers";
 import { ALL_ROLE_CODES, ROLE_META, canAssignRole } from "@/lib/rbac/permissions";
 import {
   formatDateTimeVi,
@@ -138,13 +145,13 @@ export function filterUsersForExport(params: {
  * Xuất danh sách tài khoản từ DB ra Excel (.xlsx).
  * TUYỆT ĐỐI KHÔNG bao gồm bất kỳ cột mật khẩu nào.
  */
-export function buildUsersExportWorkbook(params: {
+export async function buildUsersExportWorkbook(params: {
   users: SafeUserAccount[];
   employees: Array<
     Pick<Employee, "id" | "employeeCode" | "cdCode" | "employmentStatus">
   >;
   teams: Team[];
-}): Buffer {
+}): Promise<Buffer> {
   const empById = new Map(params.employees.map((e) => [e.id, e]));
   const teamById = new Map(params.teams.map((t) => [t.id, t]));
 
@@ -202,30 +209,19 @@ export function buildUsersExportWorkbook(params: {
     ];
   });
 
-  const ws = XLSX.utils.aoa_to_sheet([header, ...dataRows]);
-  ws["!cols"] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 26 },
-    { wch: 14 },
-    { wch: 10 },
-    { wch: 16 },
-    { wch: 28 },
-    { wch: 22 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 20 },
-    { wch: 20 },
-    { wch: 20 },
-  ];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "TaiKhoanHeThong");
-  return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+  const wb = new ExcelJS.Workbook();
+  addAoaWorksheet(
+    wb,
+    "TaiKhoanHeThong",
+    [header, ...dataRows],
+    [6, 28, 26, 14, 10, 16, 28, 22, 18, 16, 14, 20, 20, 20]
+  );
+  return workbookToBuffer(wb);
 }
 
-export function buildUsersImportTemplateWorkbook(teams: Team[]): Buffer {
+export async function buildUsersImportTemplateWorkbook(
+  teams: Team[]
+): Promise<Buffer> {
   const squadTeams = teams.filter((t) => t.teamType === "caddie_squad");
   const firstTeamCode = squadTeams[0]?.code || "T1";
 
@@ -251,18 +247,6 @@ export function buildUsersImportTemplateWorkbook(teams: Team[]): Buffer {
       "active",
       "",
     ],
-  ];
-
-  const ws1 = XLSX.utils.aoa_to_sheet(sheet1Rows);
-  ws1["!cols"] = [
-    { wch: 28 },
-    { wch: 26 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 30 },
-    { wch: 20 },
-    { wch: 22 },
-    { wch: 34 },
   ];
 
   const guideRows: Array<Array<string>> = [
@@ -293,13 +277,16 @@ export function buildUsersImportTemplateWorkbook(teams: Team[]): Buffer {
     ["locked", "Đã khóa tài khoản"],
   ];
 
-  const ws2 = XLSX.utils.aoa_to_sheet(guideRows);
-  ws2["!cols"] = [{ wch: 52 }, { wch: 38 }, { wch: 44 }];
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws1, "DanhSachTaiKhoan");
-  XLSX.utils.book_append_sheet(wb, ws2, "HuongDan");
-  return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+  const wb = new ExcelJS.Workbook();
+  addAoaWorksheet(
+    wb,
+    "DanhSachTaiKhoan",
+    sheet1Rows,
+    [28, 26, 14, 12, 30, 20, 22, 34],
+    [3, 4, 8]
+  );
+  addAoaWorksheet(wb, "HuongDan", guideRows, [52, 38, 44]);
+  return workbookToBuffer(wb);
 }
 
 function parseRoleCell(raw: string): { roles: RoleCode[]; invalid: string[] } {
@@ -364,7 +351,7 @@ export function stripPasswordsFromPreview(
   };
 }
 
-export function parseAndValidateUsersExcel(
+export async function parseAndValidateUsersExcel(
   buffer: Buffer,
   params: {
     existingUsers: SafeUserAccount[];
@@ -374,23 +361,17 @@ export function parseAndValidateUsersExcel(
     teams: Team[];
     actor: SessionUser;
   }
-): UsersExcelImportPreview {
-  const wb = XLSX.read(buffer, {
-    type: "buffer",
-    cellFormula: false,
-    sheetRows: USERS_IMPORT_MAX_ROWS + 15,
+): Promise<UsersExcelImportPreview> {
+  const wb = await loadExcelJsWorkbook(buffer, {
+    maxRows: USERS_IMPORT_MAX_ROWS + 100,
   });
-  const sheetName = wb.SheetNames.includes("DanhSachTaiKhoan")
-    ? "DanhSachTaiKhoan"
-    : wb.SheetNames[0];
-  if (!sheetName) {
+  const sheet =
+    wb.getWorksheet("DanhSachTaiKhoan") ?? wb.worksheets[0];
+  if (!sheet) {
     throw new Error("File Excel không có sheet nào.");
   }
-  const sheet = wb.Sheets[sheetName];
-  const matrix = XLSX.utils.sheet_to_json<Array<unknown>>(sheet, {
-    header: 1,
-    defval: "",
-    raw: false,
+  const { matrix, truncated } = worksheetToMatrixWithMeta(sheet, {
+    maxRows: USERS_IMPORT_MAX_ROWS + 50,
   });
 
   if (matrix.length < 2) {
@@ -453,9 +434,9 @@ export function parseAndValidateUsersExcel(
 
   const dataSlice = matrix.slice(headerIdx + 1);
   const nonEmptyCount = dataSlice.filter((r) =>
-    r.some((cell) => String(cell ?? "").trim() !== "")
+    r.some((cell) => excelCellToString(cell) !== "")
   ).length;
-  if (nonEmptyCount > USERS_IMPORT_MAX_ROWS) {
+  if (truncated || nonEmptyCount > USERS_IMPORT_MAX_ROWS) {
     throw new Error(
       `File vượt quá giới hạn tối đa ${USERS_IMPORT_MAX_ROWS} dòng dữ liệu.`
     );
@@ -485,19 +466,25 @@ export function parseAndValidateUsersExcel(
 
   for (let i = 0; i < dataSlice.length; i += 1) {
     const rawRow = dataSlice[i] ?? [];
-    if (!rawRow.some((cell) => String(cell ?? "").trim() !== "")) continue;
+    if (!rawRow.some((cell) => excelCellToString(cell) !== "")) continue;
 
     const rowNumber = headerIdx + i + 2;
-    const rawEmail = String(rawRow[emailCol] ?? "").trim().toLowerCase();
-    const rawName = nameCol >= 0 ? String(rawRow[nameCol] ?? "").trim() : "";
+    const rawEmail = excelCellToString(rawRow[emailCol]).toLowerCase();
+    const rawName = nameCol >= 0 ? excelCellToString(rawRow[nameCol]) : "";
     const rawMsnv =
-      msnvCol >= 0 ? String(rawRow[msnvCol] ?? "").trim().toUpperCase() : "";
-    const rawCd = cdCol >= 0 ? String(rawRow[cdCol] ?? "").trim() : "";
-    const rawRole = String(rawRow[roleCol] ?? "").trim();
-    const rawTeam = teamCol >= 0 ? String(rawRow[teamCol] ?? "").trim() : "";
-    const rawStatus = statusCol >= 0 ? String(rawRow[statusCol] ?? "").trim() : "";
+      msnvCol >= 0 ? excelCellToString(rawRow[msnvCol]).toUpperCase() : "";
+    const rawCd = cdCol >= 0 ? excelCellToString(rawRow[cdCol]) : "";
+    const rawRole = excelCellToString(rawRow[roleCol]);
+    const rawTeam = teamCol >= 0 ? excelCellToString(rawRow[teamCol]) : "";
+    const rawStatus = statusCol >= 0 ? excelCellToString(rawRow[statusCol]) : "";
+    const rawPasswordCell = passwordCol >= 0 ? rawRow[passwordCol] : "";
+    const passwordIsDate = rawPasswordCell instanceof Date;
     const rawPassword =
-      passwordCol >= 0 ? String(rawRow[passwordCol] ?? "") : "";
+      passwordCol >= 0
+        ? rawPasswordCell == null || passwordIsDate
+          ? ""
+          : String(rawPasswordCell)
+        : "";
 
     const errors: string[] = [];
 
@@ -625,7 +612,11 @@ export function parseAndValidateUsersExcel(
 
     // Optional initial password (only validated & used when creating new account)
     const hasCustomPassword = rawPassword.length > 0;
-    if (!existingUser && hasCustomPassword) {
+    if (!existingUser && passwordIsDate) {
+      errors.push(
+        'Ô "Mật khẩu khởi tạo" đang bị Excel tự đổi thành kiểu Ngày. Vui lòng định dạng cột sang Text (@) trước khi nhập.'
+      );
+    } else if (!existingUser && hasCustomPassword) {
       const strength = validatePasswordStrength(rawPassword);
       if (!strength.ok) {
         errors.push(`Mật khẩu khởi tạo yếu: ${strength.errors[0]}`);

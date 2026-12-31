@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import {
+  loadExcelJsWorkbook,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import {
   getOpsStatisticsForUser,
   listEmployeesForUser,
@@ -43,7 +46,7 @@ describe("Ops caddie change tracking, clean career labels & self-assessment CTA"
     resetSandboxDatabase(MASTER_USER);
   });
 
-  it("tracks guest-requested and self-requested caddie changes separately from shift swaps and exports to Excel", () => {
+  it("tracks guest-requested and self-requested caddie changes separately from shift swaps and exports to Excel", async () => {
     const caddies = listEmployeesForUser(MASTER_USER, { onlyCaddies: true });
     const target = caddies[0];
     expect(target).toBeTruthy();
@@ -82,20 +85,14 @@ describe("Ops caddie change tracking, clean career labels & self-assessment CTA"
     expect(after.totals.selfRequestedChangeCount).toBe(1);
     expect(after.totals.caddieChangeCount).toBe(2);
 
-    const buf = buildOpsStatisticsWorkbook(after);
-    const wb = XLSX.read(buf, { type: "buffer" });
-    const summaryRows = XLSX.utils.sheet_to_json<unknown[]>(
-      wb.Sheets["TongHop_TheoCD"],
-      { header: 1 }
-    );
+    const buf = await buildOpsStatisticsWorkbook(after);
+    const wb = await loadExcelJsWorkbook(buf);
+    const summaryRows = worksheetToMatrix(wb.getWorksheet("TongHop_TheoCD")!);
     const headerRow = summaryRows[2] as string[];
     expect(headerRow).toContain("Bị khách đổi CD");
     expect(headerRow).toContain("Xin đổi CD (phục vụ khách)");
 
-    const detailRows = XLSX.utils.sheet_to_json<unknown[]>(
-      wb.Sheets["ChiTiet_Nghi_DoiCa"],
-      { header: 1 }
-    );
+    const detailRows = worksheetToMatrix(wb.getWorksheet("ChiTiet_Nghi_DoiCa")!);
     const markLabels = detailRows.slice(1).map((r) => String(r[4] ?? ""));
     expect(markLabels).toContain("Bị khách đổi CD");
     expect(markLabels).toContain("Xin đổi CD (phục vụ khách)");

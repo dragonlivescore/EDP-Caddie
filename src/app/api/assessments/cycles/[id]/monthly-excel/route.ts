@@ -3,6 +3,11 @@ import { requireActiveApiSession } from "@/lib/auth/session";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
 import { getAssessmentRepository } from "@/lib/assessments/provider";
 import {
+  isOle2Buffer,
+  isZipBuffer,
+  LEGACY_XLS_ERROR_MESSAGE,
+} from "@/lib/excel/exceljs-helpers";
+import {
   buildMonthlyAssessmentTemplateWorkbook,
   getMonthlyExcelFileName,
   parseMonthlyAssessmentExcel,
@@ -122,15 +127,33 @@ export async function POST(
       );
     }
     const lowerName = file.name.toLowerCase();
-    if (!lowerName.endsWith(".xlsx") && !lowerName.endsWith(".xls")) {
+    if (lowerName.endsWith(".xls")) {
       return NextResponse.json(
-        { error: "Chỉ hỗ trợ định dạng file Excel (.xlsx hoặc .xls)." },
+        { error: LEGACY_XLS_ERROR_MESSAGE },
+        { status: 400 }
+      );
+    }
+    if (!lowerName.endsWith(".xlsx")) {
+      return NextResponse.json(
+        { error: "Chỉ hỗ trợ định dạng file Excel (.xlsx)." },
         { status: 400 }
       );
     }
 
     const repo = getAssessmentRepository();
     const buffer = Buffer.from(await file.arrayBuffer());
+    if (isOle2Buffer(buffer)) {
+      return NextResponse.json(
+        { error: LEGACY_XLS_ERROR_MESSAGE },
+        { status: 400 }
+      );
+    }
+    if (!isZipBuffer(buffer)) {
+      return NextResponse.json(
+        { error: "Nội dung tệp không phải file Excel (.xlsx) hợp lệ." },
+        { status: 400 }
+      );
+    }
 
     // Nhánh import dùng 1 lần tải snapshot duy nhất (an toàn dưới trần 50 subrequests Cloudflare Workers)
     if (mode === "import") {
@@ -197,7 +220,7 @@ export async function POST(
 
     let preview;
     try {
-      preview = parseMonthlyAssessmentExcel(buffer, assignments);
+      preview = await parseMonthlyAssessmentExcel(buffer, assignments);
     } catch (parseErr) {
       return NextResponse.json(
         {

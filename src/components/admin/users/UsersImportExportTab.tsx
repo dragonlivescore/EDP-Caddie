@@ -194,12 +194,12 @@ export function UsersImportExportTab({
           <div className="space-y-3">
             <div>
               <label className="block font-semibold text-[#13221d] mb-1">
-                Chọn file Excel (.xlsx / .xls, tối đa 5MB)
+                Chọn file Excel (.xlsx, tối đa 5MB)
               </label>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
                   setPreview(null);

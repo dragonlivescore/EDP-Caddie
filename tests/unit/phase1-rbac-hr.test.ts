@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
+import {
+  addAoaWorksheet,
+  loadExcelJsWorkbook,
+  workbookToBuffer,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 import {
   addPenaltySupplementForUser,
   authenticateSandboxUser,
@@ -313,7 +319,7 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     resetSandboxDatabase(ADMIN_USER);
   });
 
-  it("records penalties (incident date, violation content, penalty days), direct leave/shift-swap marks (no approval), swap support separation, custom date range & soft void", () => {
+  it("records penalties (incident date, violation content, penalty days), direct leave/shift-swap marks (no approval), swap support separation, custom date range & soft void", async () => {
     resetSandboxDatabase(ADMIN_USER);
 
     // Tổ trưởng Tổ 1 records penalty for CD 01 (Tổ 1) -> allowed
@@ -396,9 +402,9 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
 
     // Export 3-sheet Ops Excel report
     const decStats = getOpsStatisticsForUser(MASTER_USER, { month: "2026-12" });
-    const opsXlsx = buildOpsStatisticsWorkbook(decStats);
-    const parsedOps = XLSX.read(opsXlsx, { type: "buffer" });
-    expect(parsedOps.SheetNames).toEqual([
+    const opsXlsx = await buildOpsStatisticsWorkbook(decStats);
+    const parsedOps = await loadExcelJsWorkbook(opsXlsx);
+    expect(parsedOps.worksheets.map((ws) => ws.name)).toEqual([
       "TongHop_TheoCD",
       "ChiTiet_Phat",
       "ChiTiet_Nghi_DoiCa",
@@ -436,13 +442,13 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     resetSandboxDatabase(ADMIN_USER);
   });
 
-  it("validates Excel template with Mã số CD first, catches active duplicates, and scopes export", () => {
+  it("validates Excel template with Mã số CD first, catches active duplicates, and scopes export", async () => {
     resetSandboxDatabase(ADMIN_USER);
-    const templateBuf = buildEmployeeTemplateWorkbook();
+    const templateBuf = await buildEmployeeTemplateWorkbook();
     const { teams, positions } = getOrgMetadata();
     const existing = getRawEmployeesSnapshotForValidation();
 
-    const templatePreview = parseAndValidateEmployeeExcel(
+    const templatePreview = await parseAndValidateEmployeeExcel(
       templateBuf,
       existing,
       teams,
@@ -453,18 +459,17 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     expect(templatePreview.rows[2].cdCode).toBe("213");
 
     // Workbook with deliberate errors (duplicate Mã số CD in file & collision with CD 03)
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([
+    const wb = new ExcelJS.Workbook();
+    addAoaWorksheet(wb, "Test", [
       [...EXCEL_TEMPLATE_HEADERS],
       ["250", "Nguyễn Thị Hoa", "CD250", "2025-05-01", "T1", "Full-time", "B", "CADDIE_B", "active", "Tiếng Việt", "Vui vẻ", "Nữ", "1998-02-02", "0909250250"],
       ["250", "Trùng Mã CD Trong File", "CD251", "2025-05-01", "T2", "Part-time", "C", "CADDIE_C", "active", "Tiếng Việt", "", "Nữ", "", ""],
       ["3", "Trùng CD 03 Đang Làm", "CD999", "2025-05-01", "T3", "Full-time", "A", "CADDIE_A", "active", "Tiếng Việt", "", "Nam", "", ""],
       ["253", "Dòng Lỗi Định Dạng", "CD253", "not-a-date", "T9", "Full-time", "Z", "", "active", "", "", "", "", ""],
     ]);
-    XLSX.utils.book_append_sheet(wb, ws, "Test");
-    const badBuf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const badBuf = await workbookToBuffer(wb);
 
-    const preview = parseAndValidateEmployeeExcel(badBuf, existing, teams, positions);
+    const preview = await parseAndValidateEmployeeExcel(badBuf, existing, teams, positions);
     expect(preview.validInsertCount).toBe(1);
     expect(preview.errorCount).toBe(3);
     expect(preview.rows[1].errors.some((e) => e.includes("Trùng Mã số CD"))).toBe(true);
@@ -472,15 +477,12 @@ describe("v3.0 Phase 1 & Phase 2 — Mã số CD, GOM/CD Master RBAC, Phạt/Ngh
     expect(preview.rows[3].errors.length).toBeGreaterThanOrEqual(3);
 
     // Export helper masks PII & Total Score when options explicitly set to false
-    const trainerExport = buildEmployeeExportWorkbook(
+    const trainerExport = await buildEmployeeExportWorkbook(
       listEmployeesForUser(TRAINER_USER, { onlyCaddies: true }),
       { includePii: false, includeTotalScore: false }
     );
-    const parsedTrainer = XLSX.read(trainerExport, { type: "buffer" });
-    const trainerHeaders = XLSX.utils.sheet_to_json<string[]>(
-      parsedTrainer.Sheets[parsedTrainer.SheetNames[0]],
-      { header: 1 }
-    )[0];
+    const parsedTrainer = await loadExcelJsWorkbook(trainerExport);
+    const trainerHeaders = worksheetToMatrix(parsedTrainer.worksheets[0]!)[0] as string[];
     expect(trainerHeaders[0]).toBe("Mã số CD");
     expect(trainerHeaders).not.toContain("Điểm tổng EDP");
     expect(trainerHeaders).not.toContain("Số điện thoại");

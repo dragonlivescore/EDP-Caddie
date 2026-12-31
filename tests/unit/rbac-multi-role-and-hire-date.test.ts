@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
+import { addAoaWorksheet, workbookToBuffer } from "@/lib/excel/exceljs-helpers";
 import { handleAssessmentApiError } from "@/lib/assessments/http";
 import {
   createCycleForUser,
@@ -329,14 +330,14 @@ describe("RBAC multi-role, primary-team restrictions & hire-date Excel sync", ()
     expect(logs.some((l) => l.reason === "Rời đội Trainer")).toBe(true);
   });
 
-  it("scans Excel hire-date column across messy formats and updates only hireDate", () => {
+  it("scans Excel hire-date column across messy formats and updates only hireDate", async () => {
     const allEmps = getRawEmployeesSnapshotForValidation();
     const withCd = allEmps.filter((e) => e.cdCode && e.employmentStatus !== "resigned");
     const targetByCode = withCd[0];
     const targetByCd = withCd[1];
     const targetByName = withCd[2];
 
-    const wb = XLSX.utils.book_new();
+    const wb = new ExcelJS.Workbook();
     const sheetData = [
       ["DANH SÁCH NHÂN SỰ CADDIE HR"],
       ["MSNV", "SỐ CD", "HỌ VÀ TÊN", "Ngày vào làm"],
@@ -345,11 +346,10 @@ describe("RBAC multi-role, primary-team restrictions & hire-date Excel sync", ()
       ["", "", targetByName.fullName, "20/11/2024"],
       ["GF999999", "999", "Không tồn tại", "01/01/2025"],
     ];
-    const ws = XLSX.utils.aoa_to_sheet(sheetData);
-    XLSX.utils.book_append_sheet(wb, ws, "NhanSu");
-    const buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    addAoaWorksheet(wb, "NhanSu", sheetData);
+    const buffer = await workbookToBuffer(wb);
 
-    const preview = parseAndValidateHireDateExcel(buffer, allEmps);
+    const preview = await parseAndValidateHireDateExcel(buffer, allEmps);
     expect(preview.sheetName).toBe("NhanSu");
     expect(preview.headerRowNumber).toBe(2);
     expect(preview.totalRows).toBe(4);

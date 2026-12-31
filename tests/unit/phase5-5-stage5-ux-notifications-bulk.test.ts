@@ -44,7 +44,10 @@ import type {
   SupabaseQueryResult,
 } from "@/lib/supabase/query-client";
 import type { SessionUser } from "@/types/domain";
-import * as XLSX from "xlsx";
+import {
+  loadExcelJsWorkbook,
+  worksheetToMatrix,
+} from "@/lib/excel/exceljs-helpers";
 
 const GOM_USER: SessionUser = {
   id: "usr-gom",
@@ -725,12 +728,12 @@ describe("Phase 5.5 — C1 Executive Dashboard, C2 Notifications, C3 Search, C4 
     // Filtered Excel export by selected IDs respects RBAC redaction
     const visibleForLeader = listEmployeesForUser(LEADER_T1);
     const subset = visibleForLeader.slice(0, 3);
-    const wbBuffer = buildEmployeeExportWorkbook(subset, {
+    const wbBuffer = await buildEmployeeExportWorkbook(subset, {
       includePii: false,
       includeTotalScore: true,
     });
-    const wb = XLSX.read(wbBuffer, { type: "buffer" });
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]!]!);
+    const wb = await loadExcelJsWorkbook(wbBuffer);
+    const rows = worksheetToMatrix(wb.worksheets[0]!).slice(1);
     expect(rows.length).toBe(3);
   });
 
