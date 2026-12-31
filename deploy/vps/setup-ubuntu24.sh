@@ -29,9 +29,12 @@ echo "[setup] Bắt đầu cấu hình VPS Ubuntu 24.04 cho EDP Caddie"
 echo "====================================================================="
 
 # -----------------------------------------------------------------------------
-# 1. Tạo /swapfile 2 GB (bảo vệ RAM 2 GB khi có đỉnh truy cập)
+# 1. Tạo /swapfile 2 GB (chỉ khi hệ thống chưa có swap >= 1 GB)
 # -----------------------------------------------------------------------------
-if [[ ! -f /swapfile ]]; then
+EXISTING_SWAP_MB="$(free -m | awk '/^Swap:/ {print $2}')"
+if [[ "${EXISTING_SWAP_MB:-0}" -ge 1024 ]]; then
+  echo "[setup] Hệ thống đã có sẵn ${EXISTING_SWAP_MB} MB swap — bỏ qua bước tạo /swapfile."
+elif [[ ! -f /swapfile ]]; then
   echo "[setup] Tạo /swapfile 2 GB..."
   if ! fallocate -l 2G /swapfile 2>/dev/null; then
     dd if=/dev/zero of=/swapfile bs=1M count=2048 status=progress
@@ -39,13 +42,15 @@ if [[ ! -f /swapfile ]]; then
   chmod 600 /swapfile
   mkswap /swapfile
   swapon /swapfile
+  if ! grep -q '^/swapfile ' /etc/fstab; then
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
 else
-  echo "[setup] /swapfile đã tồn tại — bỏ qua bước tạo mới."
+  echo "[setup] /swapfile đã tồn tại — kích hoạt lại..."
   swapon /swapfile 2>/dev/null || true
-fi
-
-if ! grep -q '^/swapfile ' /etc/fstab; then
-  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  if ! grep -q '^/swapfile ' /etc/fstab; then
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
 fi
 
 cat > /etc/sysctl.d/99-edp-swap.conf <<'EOF'
@@ -206,6 +211,30 @@ if [[ "${DB_EXISTS}" != "1" ]]; then
 else
   echo "[setup] Database '${DB_NAME}' đã tồn tại."
 fi
+
+# Tiền khởi tạo extension, roles nộm & schema shim cho bare-metal PostgreSQL 16 (idempotent)
+# và cấp BYPASSRLS cho role ứng dụng (phân quyền được kiểm tra ở tầng 67 API routes).
+su - postgres -c "psql -v ON_ERROR_STOP=1 -d ${DB_NAME}" <<EOF
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS "unaccent";
+DO \$\$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    CREATE ROLE anon NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    CREATE ROLE authenticated NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    CREATE ROLE service_role NOLOGIN;
+  END IF;
+END \$\$;
+CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION ${DB_ROLE};
+CREATE SCHEMA IF NOT EXISTS storage AUTHORIZATION ${DB_ROLE};
+CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION ${DB_ROLE};
+GRANT ALL ON SCHEMA public TO ${DB_ROLE};
+ALTER ROLE ${DB_ROLE} WITH BYPASSRLS;
+EOF
 
 # -----------------------------------------------------------------------------
 # 7. Cài systemd unit, mẫu env, script backup & cron 02:30 sáng (nếu có sẵn cạnh script)

@@ -146,17 +146,25 @@ export function buildRemoteCutoverScript() {
     "TMP_ENV=\"$(mktemp /tmp/edp-cutover-src.XXXXXX)\"",
     "trap 'rm -f \"$TMP_ENV\"' EXIT",
     "cat > \"$TMP_ENV\"",
+    "chown postgres:postgres \"$TMP_ENV\"",
+    "chmod 600 \"$TMP_ENV\"",
     "if [[ ! -f /etc/edp-caddie/edp.env ]]; then echo '[cutover] LỖI: Thiếu /etc/edp-caddie/edp.env trên VPS.' >&2; exit 1; fi",
     "set -a; source /etc/edp-caddie/edp.env; set +a",
     "if [[ -z \"${DATABASE_URL:-}\" ]]; then echo '[cutover] LỖI: Thiếu DATABASE_URL trong /etc/edp-caddie/edp.env.' >&2; exit 1; fi",
+    "DB_NAME=\"$(node -e 'console.log(new URL(process.argv[1]).pathname.replace(/^\\/+/, \"\") || \"edp_caddie\")' \"$DATABASE_URL\")\"",
+    "LOCAL_PG_SUPER_URL=\"postgresql://postgres@/${DB_NAME}?host=/var/run/postgresql\"",
     "AVATAR_DIR=\"${AVATAR_STORAGE_DIR:-/var/lib/edp-caddie/avatars}\"",
     "mkdir -p \"$AVATAR_DIR\"",
+    "chmod o+x \"$(dirname \"$AVATAR_DIR\")\"",
+    "chown -R postgres:edp \"$AVATAR_DIR\"",
+    "chmod 770 \"$AVATAR_DIR\"",
     "cd /opt/edp-caddie",
     "echo '[cutover] 1/2 Đang đồng bộ sạch dữ liệu + mật khẩu + ảnh avatar từ Supabase sang VPS...'",
-    "node scripts/vps/migrate-from-supabase.mjs --clean-target --env-file \"$TMP_ENV\" --target \"$DATABASE_URL\" --avatar-dir \"$AVATAR_DIR\"",
+    "sudo -u postgres node scripts/vps/migrate-from-supabase.mjs --clean-target --env-file \"$TMP_ENV\" --target \"$LOCAL_PG_SUPER_URL\" --avatar-dir \"$AVATAR_DIR\"",
     "chown -R edp:edp \"$AVATAR_DIR\"",
+    "chmod 750 \"$AVATAR_DIR\"",
     "echo '[cutover] 2/2 Đang đối soát 100% số dòng trên 44 bảng, mật khẩu, fee, đánh giá và ảnh...'",
-    "node scripts/vps/verify-migration.mjs --env-file \"$TMP_ENV\" --target \"$DATABASE_URL\" --avatar-dir \"$AVATAR_DIR\"",
+    "sudo -u postgres node scripts/vps/verify-migration.mjs --env-file \"$TMP_ENV\" --target \"$LOCAL_PG_SUPER_URL\" --avatar-dir \"$AVATAR_DIR\"",
     "echo '[cutover] PASS 100% — Dữ liệu trên VPS khớp tuyệt đối với Supabase!'",
   ].join("\n");
 }
@@ -480,9 +488,14 @@ async function handleCutover(rootDir, flags) {
 
   console.log("\n[cutover] Đang kết nối VPS để đồng bộ dữ liệu lần cuối & đối soát 100%...");
   const remoteScript = buildRemoteCutoverScript();
+  const scriptB64 = Buffer.from(remoteScript, "utf8").toString("base64");
   const res = spawnSync(
     "ssh",
-    [...buildSshBaseArgs(conn), conn.target, "sudo", "bash", "-c", remoteScript],
+    [
+      ...buildSshBaseArgs(conn),
+      conn.target,
+      `sudo bash -euo pipefail -c "eval \\"\\$(echo '${scriptB64}' | base64 -d)\\""`,
+    ],
     {
       input: payload,
       stdio: ["pipe", "inherit", "inherit"],
