@@ -111,6 +111,9 @@ export function MyFeeSigningPanel({
   const [loadingDayEntries, setLoadingDayEntries] = useState<boolean>(false);
   const [remoteBdcDuplicateCount, setRemoteBdcDuplicateCount] =
     useState<number>(0);
+  const [remoteBdcDuplicateCdCodes, setRemoteBdcDuplicateCdCodes] = useState<
+    string[]
+  >([]);
 
   const [isBookingChecked, setIsBookingChecked] = useState<boolean>(false);
   const [isNightChecked, setIsNightChecked] = useState<boolean>(false);
@@ -243,9 +246,11 @@ export function MyFeeSigningPanel({
 
   const bdcTrimmed = bdcLast4.trim();
 
-  // Kiểm tra trùng mã BDC xuyên toàn sân trong đúng ngày feeDate (không bao giờ báo trùng khác ngày)
+  // Kiểm tra trùng mã BDC xuyên toàn sân trong đúng ngày feeDate
   useEffect(() => {
+    if (confirmOpen) return undefined;
     setRemoteBdcDuplicateCount(0);
+    setRemoteBdcDuplicateCdCodes([]);
     if (!bdcTrimmed || !/^\d{1,4}$/.test(bdcTrimmed) || !feeDate || !isOnline) {
       return undefined;
     }
@@ -262,10 +267,15 @@ export function MyFeeSigningPanel({
         });
         if (!res.ok) return;
         const json = (await res.json()) as {
-          data?: { duplicateCount?: number };
+          data?: { duplicateCount?: number; duplicateCdCodes?: string[] };
         };
         if (!controller.signal.aborted) {
           setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+          setRemoteBdcDuplicateCdCodes(
+            Array.isArray(json.data?.duplicateCdCodes)
+              ? json.data.duplicateCdCodes
+              : []
+          );
         }
       } catch {
         // Ignore aborted or offline
@@ -275,7 +285,7 @@ export function MyFeeSigningPanel({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [bdcTrimmed, feeDate, isOnline]);
+  }, [bdcTrimmed, feeDate, isOnline, confirmOpen]);
 
   // Quét trực tiếp 1 lượt trùng BDC xuyên toàn sân ngay khi mở modal Xác nhận ký fee
   // để không bỏ sót lượt vừa ký từ CD khác hoặc trường hợp bấm Ký ngay sau khi gõ BDC.
@@ -306,10 +316,15 @@ export function MyFeeSigningPanel({
         });
         if (!res.ok) return;
         const json = (await res.json()) as {
-          data?: { duplicateCount?: number };
+          data?: { duplicateCount?: number; duplicateCdCodes?: string[] };
         };
         if (!cancelled) {
           setRemoteBdcDuplicateCount(json.data?.duplicateCount ?? 0);
+          setRemoteBdcDuplicateCdCodes(
+            Array.isArray(json.data?.duplicateCdCodes)
+              ? json.data.duplicateCdCodes
+              : []
+          );
         }
       } catch {
         // Fail-open: mạng chậm / timeout / offline không chặn CD xác nhận ký fee
@@ -338,6 +353,29 @@ export function MyFeeSigningPanel({
     ).length;
     return Math.max(inServer + inOffline, remoteBdcDuplicateCount + inOffline);
   }, [bdcTrimmed, remoteBdcDuplicateCount, sameDayEntries, sameDayOffline]);
+
+  const { duplicateBdcCdLabel, isOnlySelfDuplicateBdc } = useMemo(() => {
+    if (!bdcTrimmed) return { duplicateBdcCdLabel: "", isOnlySelfDuplicateBdc: false };
+    const cdSet = new Set<string>(remoteBdcDuplicateCdCodes);
+    if (cdSet.size === 0) {
+      for (const e of sameDayEntries) {
+        if ((e.bdcLast4 ?? "").trim() === bdcTrimmed) {
+          const code = (e.employeeCdCode ?? e.cdCodeSnapshot ?? cdCode ?? "").trim();
+          if (code) cdSet.add(code);
+        }
+      }
+    }
+    const list = Array.from(cdSet);
+    if (list.length === 0) {
+      return { duplicateBdcCdLabel: "", isOnlySelfDuplicateBdc: false };
+    }
+    const selfNorm = (cdCode ?? "").trim();
+    const onlySelf = Boolean(selfNorm) && list.length === 1 && list[0] === selfNorm;
+    return {
+      duplicateBdcCdLabel: list.map((c) => `CD ${c}`).join(", "),
+      isOnlySelfDuplicateBdc: onlySelf,
+    };
+  }, [bdcTrimmed, cdCode, remoteBdcDuplicateCdCodes, sameDayEntries]);
 
   const selectedDaySummary = useMemo(() => {
     if (viewAllDays || !selectedDate) return null;
@@ -1233,10 +1271,16 @@ export function MyFeeSigningPanel({
               <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
               <span>
                 <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
-                <strong className="font-mono">{bdcTrimmed}</strong> đã xuất hiện ở{" "}
-                {duplicateBdcMatchesCount} lượt khác trong{" "}
-                <strong>Fee ngày {formatDateVi(feeDate)}</strong>. Vui lòng kiểm
-                tra lại (BDC ở 2 ngày khác nhau không tính trùng)!
+                <strong className="font-mono">{bdcTrimmed}</strong> đã có{" "}
+                {duplicateBdcMatchesCount} lượt ký fee khác
+                {duplicateBdcCdLabel ? (
+                  <>
+                    {" "}
+                    bởi <strong>{duplicateBdcCdLabel}</strong>
+                  </>
+                ) : null}{" "}
+                trong <strong>Fee ngày {formatDateVi(feeDate)}</strong>. Vui lòng
+                kiểm tra lại!
               </span>
             </div>
           )}
@@ -1707,12 +1751,43 @@ export function MyFeeSigningPanel({
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-950 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
-                  <strong className="font-mono">{bdcTrimmed}</strong> đã có{" "}
-                  <strong>{duplicateBdcMatchesCount} lượt ký khác</strong> trong
-                  ngày {formatDateVi(feeDate)}. Vui lòng kiểm tra lại hoặc báo
-                  quản lý kiểm tra (có thể người trước nhập nhầm, đổi CD hoặc 2
-                  CD đi chung số BDC) — bạn vẫn có thể bấm xác nhận để ký.
+                  {isOnlySelfDuplicateBdc ? (
+                    <>
+                      <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
+                      <strong className="font-mono">{bdcTrimmed}</strong> đã có{" "}
+                      <strong>{duplicateBdcMatchesCount} lượt ký fee khác</strong>{" "}
+                      của chính bạn (<strong>{duplicateBdcCdLabel}</strong>)
+                      trong ngày <strong>{formatDateVi(feeDate)}</strong>. Vui
+                      lòng kiểm tra lại để tránh ký trùng (nếu đúng thực tế vẫn
+                      bấm xác nhận ký bình thường).
+                    </>
+                  ) : (
+                    <>
+                      <strong>Cảnh báo trùng số BDC:</strong> Số BDC{" "}
+                      <strong className="font-mono">{bdcTrimmed}</strong> đã có{" "}
+                      <strong>{duplicateBdcMatchesCount} lượt ký fee khác</strong>
+                      {duplicateBdcCdLabel ? (
+                        <>
+                          {" "}
+                          bởi <strong>{duplicateBdcCdLabel}</strong>
+                        </>
+                      ) : null}{" "}
+                      trong ngày <strong>{formatDateVi(feeDate)}</strong>. Vui
+                      lòng kiểm tra lại hoặc báo{" "}
+                      <strong>{duplicateBdcCdLabel || "quản lý"}</strong> cùng
+                      kiểm tra (trong trường hợp{" "}
+                      {duplicateBdcCdLabel ? (
+                        <>
+                          <strong>{duplicateBdcCdLabel}</strong> nhập nhầm hoặc
+                          bạn là người đổi CD cho{" "}
+                          <strong>{duplicateBdcCdLabel}</strong>
+                        </>
+                      ) : (
+                        "người trước nhập nhầm hoặc bạn là người đổi CD"
+                      )}
+                      , vẫn bấm xác nhận ký bình thường).
+                    </>
+                  )}
                 </span>
               </div>
             )}

@@ -267,7 +267,7 @@ export function populateFeePeriodWorkbook(
         cell.alignment = { horizontal: "center", vertical: "middle" };
         cell.border = THIN_BORDER;
         if (hasPositiveVal) {
-          cell.numFmt = "0.##";
+          cell.numFmt = "General";
         }
       });
       totalCaLv += activeDaysCount;
@@ -286,7 +286,7 @@ export function populateFeePeriodWorkbook(
       totalCell.alignment = { horizontal: "center", vertical: "middle" };
       totalCell.fill = FILL_TOTAL_YELLOW;
       totalCell.border = THIN_BORDER;
-      totalCell.numFmt = "0.##";
+      totalCell.numFmt = "General";
 
       const caLvCell = row.getCell(caLvCol);
       caLvCell.value = {
@@ -344,7 +344,7 @@ export function populateFeePeriodWorkbook(
         cell.alignment = { horizontal: "center", vertical: "middle" };
         cell.fill = FILL_SUMMARY_ROW;
         cell.border = THIN_BORDER;
-        cell.numFmt = "0.##";
+        cell.numFmt = "General";
       });
 
       const grandTotalCell = footerRow.getCell(totalCol);
@@ -356,7 +356,7 @@ export function populateFeePeriodWorkbook(
       grandTotalCell.alignment = { horizontal: "center", vertical: "middle" };
       grandTotalCell.fill = FILL_TOTAL_YELLOW;
       grandTotalCell.border = THIN_BORDER;
-      grandTotalCell.numFmt = "0.##";
+      grandTotalCell.numFmt = "General";
 
       const caLvColLetter = columnIndexToLetter(caLvCol);
       const totalCaLvCell = footerRow.getCell(caLvCol);

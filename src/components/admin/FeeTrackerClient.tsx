@@ -2126,8 +2126,7 @@ export function FeeTrackerClient({
                         trong ngày {formatDateVi(feeDate)}.
                       </>
                     )}{" "}
-                    Vui lòng kiểm tra kỹ để tránh nhập trùng (BDC ở 2 ngày khác
-                    nhau không bị tính trùng)!
+                    Vui lòng kiểm tra kỹ để tránh nhập trùng!
                   </p>
                 </div>
               </div>

@@ -624,6 +624,8 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
     expect(
       (dailyTotalCell.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb
     ).toBe("FFFFFF00");
+    // ExcelJS omits built-in default "General" numFmt (id 0) on readback as undefined
+    expect([undefined, "General"]).toContain(dailyTotalCell.numFmt);
 
     // Đợt 3: Cột CA LV (col 39 = AM) tự điền công thức COUNT(...) & hàng TỔNG CỘNG dùng SUBTOTAL(9,...)
     const dailyCaLvCell = dailySheet.getRow(rowIdx).getCell(39);
@@ -649,8 +651,12 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
 
     // Verify dailySheet includes booking (10/12 -> col 22), night (20/12 -> col 32), and booking_night (21/12 -> col 33)
     expect(dailySheet.getRow(rowIdx).getCell(22).value).toBe(2);
+    expect([undefined, "General"]).toContain(dailySheet.getRow(rowIdx).getCell(22).numFmt);
     expect(dailySheet.getRow(rowIdx).getCell(32).value).toBe(0.5);
+    expect([undefined, "General"]).toContain(dailySheet.getRow(rowIdx).getCell(32).numFmt);
     expect(dailySheet.getRow(rowIdx).getCell(33).value).toBe(1);
+    expect([undefined, "General"]).toContain(dailySheet.getRow(footerRowNum).getCell(22).numFmt);
+    expect([undefined, "General"]).toContain(dailySheet.getRow(footerRowNum).getCell(38).numFmt);
 
     // Sheet 2 (FEE BOOKING) & Sheet 3 (FEE ĐÈN ĐÊM): mỗi lần ký luôn tính cố định = 1 lượt (18h)
     // Booking: 10/12 (36h -> 1) + 21/12 (18h -> 1) => tổng = 2
@@ -658,6 +664,7 @@ describe("Phase 8 — Module Ký fee (26–25, RBAC 3 lớp, 7-day window, Lock 
     expect(bookingTotalCell.value).toMatchObject({ result: 2 });
     expect(bookingSheet.getRow(rowIdx).getCell(8).value).toBeNull();
     expect(bookingSheet.getRow(rowIdx).getCell(22).value).toBe(1);
+    expect([undefined, "General"]).toContain(bookingSheet.getRow(rowIdx).getCell(22).numFmt);
     expect(bookingSheet.getRow(rowIdx).getCell(33).value).toBe(1);
 
     // Đèn đêm: 20/12 (9h -> 1) + 21/12 (18h -> 1) => tổng = 2

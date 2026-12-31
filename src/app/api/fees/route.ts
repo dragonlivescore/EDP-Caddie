@@ -7,7 +7,11 @@ import { VALID_FEE_HOLES } from "@/lib/fees/period";
 import { canSignSelfFee, hasPermission } from "@/lib/rbac/permissions";
 import { getPostgresQueryClient } from "@/lib/postgres/query-client";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
-import { formatDateVi, isValidIsoCalendarDate } from "@/lib/utils";
+import {
+  formatDateVi,
+  isValidIsoCalendarDate,
+  sortCdCodeAsc,
+} from "@/lib/utils";
 import type { FeeCategory } from "@/types/domain";
 
 const SignFeeSchema = z.object({
@@ -118,43 +122,83 @@ function classifyFeeMutationError(err: unknown, fallback: string): {
   return { status: 400, message: msg };
 }
 
-async function countDuplicateBdcOnDate(
+async function findDuplicateBdcOnDate(
   repo: ReturnType<typeof getFeeRepository>,
   feeDate: string,
   bdcLast4: string,
   excludeEntryId?: string
-): Promise<number> {
-  if (!bdcLast4) return 0;
+): Promise<{ count: number; cdCodes: string[] }> {
+  if (!bdcLast4) return { count: 0, cdCodes: [] };
   if (repo.mode === "postgres" || repo.mode === "supabase") {
     const dbClient =
       repo.mode === "postgres"
         ? getPostgresQueryClient()
         : createSupabaseAdminClient();
-    if (!dbClient) return 0;
+    if (!dbClient) return { count: 0, cdCodes: [] };
     try {
       let query = dbClient
         .from("fee_entries")
-        .select("id", { count: "exact", head: true })
+        .select("cd_code_snapshot", { count: "exact" })
         .eq("fee_date", feeDate)
         .eq("bdc_last4", bdcLast4)
-        .eq("is_voided", false);
+        .eq("is_voided", false)
+        .limit(20);
       if (excludeEntryId && isUuid(excludeEntryId)) {
         query = query.neq("id", excludeEntryId);
       }
-      const { count } = await query;
-      return count ?? 0;
+      const { data, count, error } = await query;
+      if (error) {
+        console.warn("[fees/checkBdc] query failed:", error.message ?? error);
+        return { count: 0, cdCodes: [] };
+      }
+      const rows = Array.isArray(data) ? data : [];
+      const cdSet = new Set<string>();
+      for (const row of rows) {
+        const raw =
+          typeof (row as { cd_code_snapshot?: unknown }).cd_code_snapshot ===
+          "string"
+            ? (row as { cd_code_snapshot: string }).cd_code_snapshot.trim()
+            : "";
+        if (raw) cdSet.add(raw);
+      }
+      const cdCodes = Array.from(cdSet).sort(sortCdCodeAsc).slice(0, 10);
+      return { count: count ?? rows.length, cdCodes };
     } catch {
-      return 0;
+      return { count: 0, cdCodes: [] };
     }
   }
   const db = loadSandboxDb();
-  return db.feeEntries.filter(
+  const empCdMap = new Map(db.employees.map((e) => [e.id, e.cdCode]));
+  const matches = db.feeEntries.filter(
     (e) =>
       !e.isVoided &&
       (!excludeEntryId || e.id !== excludeEntryId) &&
       e.feeDate === feeDate &&
       (e.bdcLast4 ?? "").trim() === bdcLast4
-  ).length;
+  );
+  const cdSet = new Set<string>();
+  for (const m of matches) {
+    const raw = (m.cdCodeSnapshot || empCdMap.get(m.employeeId) || "").trim();
+    if (raw) cdSet.add(raw);
+  }
+  return {
+    count: matches.length,
+    cdCodes: Array.from(cdSet).sort(sortCdCodeAsc).slice(0, 10),
+  };
+}
+
+function buildBdcDuplicateWarningText(
+  bdcLast4: string,
+  feeDate: string,
+  duplicateCount: number,
+  duplicateCdCodes: string[]
+): string {
+  const dateLabel = formatDateVi(feeDate);
+  if (duplicateCdCodes.length > 0) {
+    const cdList = duplicateCdCodes.map((c) => `CD ${c}`).join(", ");
+    return `Cảnh báo: Số BDC ${bdcLast4} đã có ${duplicateCount} lượt ký fee khác bởi ${cdList} trong ngày ${dateLabel}. Vui lòng kiểm tra lại hoặc báo ${cdList} cùng kiểm tra.`;
+  }
+  return `Cảnh báo: Số BDC ${bdcLast4} đã có ${duplicateCount} lượt ký fee khác trong ngày ${dateLabel}. Vui lòng kiểm tra lại hoặc báo quản lý kiểm tra.`;
 }
 
 export async function GET(request: Request) {
@@ -202,14 +246,21 @@ export async function GET(request: Request) {
           { status: 400 }
         );
       }
-      const duplicateCount = await countDuplicateBdcOnDate(
+      const dup = await findDuplicateBdcOnDate(
         repo,
         feeDate,
         checkBdc,
         excludeEntryId
       );
       return NextResponse.json(
-        { data: { feeDate, bdcLast4: checkBdc, duplicateCount } },
+        {
+          data: {
+            feeDate,
+            bdcLast4: checkBdc,
+            duplicateCount: dup.count,
+            duplicateCdCodes: dup.cdCodes,
+          },
+        },
         { status: 200 }
       );
     }
@@ -298,16 +349,21 @@ export async function POST(request: Request) {
     const warnings: string[] = [];
     const bdcTrimmed = (created.bdcLast4 ?? "").trim();
     if (bdcTrimmed) {
-      const otherBdcCount = await countDuplicateBdcOnDate(
+      const otherDup = await findDuplicateBdcOnDate(
         repo,
         created.feeDate,
         bdcTrimmed,
         created.id
       );
 
-      if (otherBdcCount > 0) {
+      if (otherDup.count > 0) {
         warnings.push(
-          `Cảnh báo: Số BDC ${bdcTrimmed} đã xuất hiện ở ${otherBdcCount} lượt ký khác trong ngày ${formatDateVi(created.feeDate)}. Vui lòng kiểm tra lại để tránh nhập trùng!`
+          buildBdcDuplicateWarningText(
+            bdcTrimmed,
+            created.feeDate,
+            otherDup.count,
+            otherDup.cdCodes
+          )
         );
       }
     }
@@ -350,15 +406,20 @@ export async function PATCH(request: Request) {
     const warnings: string[] = [];
     const bdcTrimmed = (updated.bdcLast4 ?? "").trim();
     if (bdcTrimmed) {
-      const otherBdcCount = await countDuplicateBdcOnDate(
+      const otherDup = await findDuplicateBdcOnDate(
         repo,
         updated.feeDate,
         bdcTrimmed,
         updated.id
       );
-      if (otherBdcCount > 0) {
+      if (otherDup.count > 0) {
         warnings.push(
-          `Cảnh báo: Số BDC ${bdcTrimmed} đã xuất hiện ở ${otherBdcCount} lượt ký khác trong ngày ${formatDateVi(updated.feeDate)}. Vui lòng kiểm tra lại để tránh nhập trùng!`
+          buildBdcDuplicateWarningText(
+            bdcTrimmed,
+            updated.feeDate,
+            otherDup.count,
+            otherDup.cdCodes
+          )
         );
       }
     }

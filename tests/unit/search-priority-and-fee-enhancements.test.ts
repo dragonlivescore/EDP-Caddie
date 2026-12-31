@@ -312,7 +312,7 @@ describe("CD-first search priority (no employeeCode) & Supabase assistant team f
     try {
       const { GET } = await import("@/app/api/fees/route");
 
-      // Same-day cross-caddie check returns duplicateCount = 1 with zero PII fields
+      // Same-day cross-caddie check returns duplicateCount = 1 and only CD code (no PII)
       const resSame = await GET(
         new Request(
           `http://localhost:3000/api/fees?checkBdc=7788&feeDate=${today}`
@@ -320,11 +320,16 @@ describe("CD-first search priority (no employeeCode) & Supabase assistant team f
       );
       expect(resSame.status).toBe(200);
       const bodySame = (await resSame.json()) as {
-        data: Record<string, unknown> & { duplicateCount: number };
+        data: Record<string, unknown> & {
+          duplicateCount: number;
+          duplicateCdCodes: string[];
+        };
       };
       expect(bodySame.data.duplicateCount).toBe(1);
+      expect(bodySame.data.duplicateCdCodes).toEqual([cd1.cdCode]);
       expect(Object.keys(bodySame.data).sort()).toEqual([
         "bdcLast4",
+        "duplicateCdCodes",
         "duplicateCount",
         "feeDate",
       ]);
