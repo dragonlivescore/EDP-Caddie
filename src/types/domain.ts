@@ -411,6 +411,11 @@ export interface FeeDailySummary {
   nightFee: number;
 }
 
+export interface FeePersonalRank {
+  rank: number;
+  totalRanked: number;
+}
+
 export interface FeePeriodOverview {
   periodCode: string;
   periodLabel: string;
@@ -435,6 +440,7 @@ export interface FeePeriodOverview {
   selectedDate: string | null;
   entries: FeeEntryView[];
   byCaddie: FeeCaddiePeriodSummary[];
+  myFeeRank?: FeePersonalRank | null;
 }
 
 export interface OpsCaddieSummary {

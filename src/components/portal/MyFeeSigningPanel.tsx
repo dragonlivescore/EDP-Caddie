@@ -18,6 +18,7 @@ import {
   ReceiptText,
   RefreshCw,
   ShieldAlert,
+  Trophy,
   WifiOff,
   X,
 } from "lucide-react";
@@ -50,6 +51,7 @@ import {
 } from "@/lib/offline/fee-queue";
 import { formatDateTimeVi, formatDateVi } from "@/lib/utils";
 import { FeeEditModal } from "@/components/fees/FeeEditModal";
+import { FeeHolesSelector } from "@/components/fees/FeeHolesSelector";
 import type {
   FeeCategory,
   FeeEntryView,
@@ -899,6 +901,18 @@ export function MyFeeSigningPanel({
             </p>
           </div>
         </div>
+        {overview.myFeeRank && overview.myFeeRank.rank > 0 && (
+          <div className="rounded-xl bg-gradient-to-r from-[#fff8e1] to-[#edf8f2] border border-amber-200/80 px-3 py-2 flex items-center gap-2 text-xs text-[#15342d]">
+            <Trophy className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Bạn đang đứng{" "}
+              <strong className="font-mono text-[#b45309]">
+                top #{overview.myFeeRank.rank}
+              </strong>{" "}
+              fee {isCurrentPeriod ? "kỳ tháng này" : `kỳ ${overview.periodLabel}`}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Thanh lịch cột ngày cá nhân 26 → 25 (nhìn rõ ngày nào đi bao nhiêu fee) */}
@@ -1197,7 +1211,7 @@ export function MyFeeSigningPanel({
                 htmlFor="my-fee-note"
                 className="block text-xs font-semibold text-[#15342d]"
               >
-                Ghi chú (tùy chọn)
+                Ghi chú (không bắt buộc)
               </label>
               <input
                 id="my-fee-note"
@@ -1211,35 +1225,8 @@ export function MyFeeSigningPanel({
             </div>
           </div>
 
-          {/* 8 Large Hole Buttons */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {FEE_HOLE_OPTIONS.map((opt) => {
-              const active = holes === opt.holes;
-              return (
-                <button
-                  key={opt.holes}
-                  type="button"
-                  onClick={() => setHoles(opt.holes)}
-                  className={`min-h-[50px] px-3 py-2 rounded-xl border flex items-center justify-between transition cursor-pointer ${
-                    active
-                      ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
-                      : "bg-white text-[#15342d] border-[#cfe5d8] hover:bg-[#f0f7f2]"
-                  }`}
-                >
-                  <span className="text-sm font-bold">{opt.label}</span>
-                  <span
-                    className={`text-xs font-mono font-bold px-2 py-0.5 rounded-lg ${
-                      active
-                        ? "bg-white/20 text-[#f6e2b3]"
-                        : "bg-[#f0f7f2] text-[#08634e]"
-                    }`}
-                  >
-                    {opt.shortFee}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Chọn số hố: 4 nút phổ biến (9-36 hố) + 1 ô gọn - / + từ 45 hố trở lên */}
+          <FeeHolesSelector value={holes} onChange={setHoles} />
 
           {/* Nhắc rõ khi chọn ký bù ngày hôm trước */}
           {feeDate !== todayIso && (
@@ -1339,7 +1326,7 @@ export function MyFeeSigningPanel({
                 value={cartNumber}
                 onChange={(e) => setCartNumber(e.target.value)}
                 maxLength={32}
-                placeholder="VD: 12, B05..."
+                placeholder="VD: 68"
                 className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-white text-base sm:text-sm font-mono text-[#15342d] focus:outline-none focus:border-[#08634e]"
               />
             </div>

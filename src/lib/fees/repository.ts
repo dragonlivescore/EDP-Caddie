@@ -28,6 +28,7 @@ import {
   isWithinSelfVoidWindow,
   parseStrictFeePeriodKey,
 } from "./period";
+import { computePersonalFeeRankFromEntries } from "./personal-rank";
 import {
   appendAuditLog,
   loadSandboxDb,
@@ -470,6 +471,18 @@ export function getFeePeriodOverviewForUser(
     })
     .map((entry) => toFeeEntryView(db, actor, entry, periodLocked, empMap, teamMap));
 
+  const myFeeRank =
+    filters?.employeeId &&
+    actor.employeeId &&
+    filters.employeeId === actor.employeeId
+      ? computePersonalFeeRankFromEntries(
+          db.feeEntries,
+          resolved.startDate,
+          resolved.endDate,
+          filters.employeeId
+        )
+      : undefined;
+
   return {
     periodCode: resolved.periodCode,
     periodLabel: resolved.periodLabel,
@@ -494,6 +507,7 @@ export function getFeePeriodOverviewForUser(
     selectedDate: activeSelectedDate,
     entries,
     byCaddie,
+    myFeeRank,
   };
 }
 

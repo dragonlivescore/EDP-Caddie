@@ -62,6 +62,7 @@ import {
   normalizeCdCode,
   sortCdCodeAsc,
 } from "@/lib/utils";
+import { FeeHolesSelector } from "@/components/fees/FeeHolesSelector";
 import type {
   FeeCategory,
   FeeEntryView,
@@ -1992,7 +1993,7 @@ export function FeeTrackerClient({
               {/* Optional note */}
               <div className="md:col-span-3 space-y-1.5">
                 <label className="block text-xs font-semibold text-[#15342d]">
-                  Ghi chú (tùy chọn)
+                  Ghi chú (không bắt buộc)
                 </label>
                 <input
                   type="text"
@@ -2005,39 +2006,15 @@ export function FeeTrackerClient({
               </div>
             </div>
 
-            {/* 8 LARGE HOLE TOUCH BUTTONS (2x4 on mobile, 4x2 on sm+) */}
+            {/* Chọn số hố: 4 nút phổ biến (9-36 hố) + 1 ô gọn - / + từ 45 hố trở lên */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#15342d]">
                 Chọn số hố phục vụ (tự quy đổi hệ số fee)
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {FEE_HOLE_OPTIONS.map((opt) => {
-                  const active = selectedHoles === opt.holes;
-                  return (
-                    <button
-                      key={opt.holes}
-                      type="button"
-                      onClick={() => setSelectedHoles(opt.holes)}
-                      className={`min-h-[52px] px-3 py-2.5 rounded-xl border text-center transition flex items-center justify-between gap-2 ${
-                        active
-                          ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
-                          : "bg-white text-[#15342d] border-[#cfe5d8] hover:bg-[#f0f7f2]"
-                      }`}
-                    >
-                      <span className="text-sm font-bold">{opt.label}</span>
-                      <span
-                        className={`text-xs font-mono font-bold px-2 py-0.5 rounded-lg ${
-                          active
-                            ? "bg-white/20 text-[#f6e2b3]"
-                            : "bg-[#f0f7f2] text-[#08634e]"
-                        }`}
-                      >
-                        {opt.shortFee}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <FeeHolesSelector
+                value={selectedHoles}
+                onChange={setSelectedHoles}
+              />
             </div>
 
             {/* 3 ô thông tin khách / BDC / Số xe ngay trên nút Xác nhận ký */}
@@ -2082,7 +2059,7 @@ export function FeeTrackerClient({
                   value={cartNumber}
                   onChange={(e) => setCartNumber(e.target.value)}
                   maxLength={32}
-                  placeholder="VD: 12, B05..."
+                  placeholder="VD: 68"
                   className="w-full h-11 px-3 rounded-xl border border-[#cfe5d8] bg-[#f8fbf9] text-sm font-mono text-[#15342d] focus:outline-none focus:ring-2 focus:ring-[#08634e]/30 focus:border-[#08634e]"
                 />
               </div>

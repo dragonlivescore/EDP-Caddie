@@ -11,6 +11,7 @@ import type {
   UpdateFeeInput,
   VoidFeeInput,
 } from "./interface";
+import { queryPersonalFeeRank } from "./personal-rank";
 import {
   getFeePeriodByKey,
   getFeePeriodForDate,
@@ -133,25 +134,46 @@ export class SupabaseFeeRepository implements FeeRepository {
       isValidIsoCalendarDate(rawSelected)
         ? rawSelected
         : undefined;
-    const snapshot = await loadSnapshotFromSupabase(client, {
-      org: true,
-      employees: true,
-      privateDetails: !detailFeeDate,
-      privateDetailsSelect: "employee_id, gender",
-      userRolesOnly: true,
-      fees: true,
-      feeFilter: {
-        startDate: resolved.startDate,
-        endDate: resolved.endDate,
-        periodCode: resolved.periodCode,
-        employeeId: filters?.employeeId,
-        excludeVoided: filters?.includeVoided === false,
-        detailFeeDate,
-      },
-    });
-    return runWithDbSnapshot(snapshot, () =>
+    const wantSelfRank = Boolean(
+      filters?.employeeId &&
+        actor.employeeId &&
+        filters.employeeId === actor.employeeId
+    );
+    const [snapshot, myFeeRank] = await Promise.all([
+      loadSnapshotFromSupabase(client, {
+        org: true,
+        employees: true,
+        privateDetails: !detailFeeDate,
+        privateDetailsSelect: "employee_id, gender",
+        userRolesOnly: true,
+        fees: true,
+        feeFilter: {
+          startDate: resolved.startDate,
+          endDate: resolved.endDate,
+          periodCode: resolved.periodCode,
+          employeeId: filters?.employeeId,
+          excludeVoided: filters?.includeVoided === false,
+          detailFeeDate,
+        },
+      }),
+      wantSelfRank &&
+      filters?.employeeId &&
+      !(this.customClientFactory && this.mode === "supabase")
+        ? queryPersonalFeeRank(
+            this.mode,
+            resolved.startDate,
+            resolved.endDate,
+            filters.employeeId
+          )
+        : Promise.resolve(undefined),
+    ]);
+    const overview = runWithDbSnapshot(snapshot, () =>
       getFeePeriodOverviewForUser(actor, filters)
     );
+    if (wantSelfRank) {
+      overview.myFeeRank = myFeeRank ?? null;
+    }
+    return overview;
   }
 
   async getFeeDayEntriesForUser(

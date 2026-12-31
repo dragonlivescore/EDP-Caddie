@@ -25,6 +25,7 @@ import {
   getTodayIsoVietnam,
   resolveDefaultFeeSelectedDate,
 } from "@/lib/fees/period";
+import { queryPersonalFeeRank } from "@/lib/fees/personal-rank";
 import { getFeePeriodOverviewForUser } from "@/lib/fees/repository";
 import type {
   CoursesAndEnrollmentsResult,
@@ -235,7 +236,8 @@ export async function loadMyProfilePageBootstrap(
   }
 
   const resolvedFeePeriod = getFeePeriodByKey(options?.feePeriodCode);
-  const [snapshot, activeAnnouncements] = await Promise.all([
+  const rankMode = isPostgresConfigured() ? "postgres" : "supabase";
+  const [snapshot, activeAnnouncements, myFeeRank] = await Promise.all([
     loadSnapshotFromSupabase(client, {
       org: true,
       skipDepartments: true,
@@ -265,6 +267,14 @@ export async function loadMyProfilePageBootstrap(
       idp: edpEnabled,
     }),
     loadAnnouncements(),
+    options?.customClientFactory
+      ? Promise.resolve(null)
+      : queryPersonalFeeRank(
+          rankMode,
+          resolvedFeePeriod.startDate,
+          resolvedFeePeriod.endDate,
+          empId
+        ),
   ]);
 
   const data = runWithDbSnapshot(snapshot, () =>
@@ -276,6 +286,9 @@ export async function loadMyProfilePageBootstrap(
       resolvedFeePeriod.periodCode
     )
   );
+  if (data.personalFeeOverview) {
+    data.personalFeeOverview.myFeeRank = myFeeRank;
+  }
 
   return {
     ...data,

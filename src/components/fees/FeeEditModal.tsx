@@ -19,6 +19,7 @@ import {
   isBookingFeeCategory,
   isNightFeeCategory,
 } from "@/lib/fees/period";
+import { FeeHolesSelector } from "@/components/fees/FeeHolesSelector";
 import { formatDateTimeVi, formatDateVi } from "@/lib/utils";
 import type { FeeCategory, FeeEntryView, FeeHoles } from "@/types/domain";
 
@@ -293,34 +294,7 @@ export function FeeEditModal({
           <span className="block text-xs font-semibold text-[#15342d]">
             Hệ số / Số hố ({selectedOpt.label} = {selectedOpt.shortFee} fee)
           </span>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {FEE_HOLE_OPTIONS.map((opt) => {
-              const active = holes === opt.holes;
-              return (
-                <button
-                  key={opt.holes}
-                  type="button"
-                  onClick={() => setHoles(opt.holes)}
-                  className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border flex items-center justify-between transition cursor-pointer ${
-                    active
-                      ? "bg-[#08634e] text-white border-[#08634e] shadow-xs"
-                      : "bg-white text-[#15342d] border-[#cfe5d8] hover:bg-[#f0f7f2]"
-                  }`}
-                >
-                  <span className="text-xs font-bold">{opt.label}</span>
-                  <span
-                    className={`text-xs font-mono font-bold px-1.5 py-0.5 rounded-md ${
-                      active
-                        ? "bg-white/20 text-[#f6e2b3]"
-                        : "bg-[#f0f7f2] text-[#08634e]"
-                    }`}
-                  >
-                    {opt.shortFee}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <FeeHolesSelector value={holes} onChange={setHoles} compact />
         </div>
 
         {/* 3. Đánh dấu Booking & Đèn đêm */}
@@ -453,7 +427,7 @@ export function FeeEditModal({
               value={cartNumber}
               onChange={(e) => setCartNumber(e.target.value)}
               maxLength={32}
-              placeholder="VD: 12, B05..."
+              placeholder="VD: 68"
               className="w-full h-10 px-3 rounded-xl border border-[#cfe5d8] bg-white text-base sm:text-sm font-mono text-[#15342d] focus:outline-none focus:border-[#08634e]"
             />
           </div>
@@ -477,7 +451,7 @@ export function FeeEditModal({
             htmlFor="edit-fee-note"
             className="block text-xs font-semibold text-[#15342d]"
           >
-            Ghi chú (tùy chọn)
+            Ghi chú (không bắt buộc)
           </label>
           <input
             id="edit-fee-note"
