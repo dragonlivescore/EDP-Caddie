@@ -1273,8 +1273,8 @@ export function MyFeeSigningPanel({
           )}
 
           {/* 3 ô thông tin khách / BDC / Số xe ngay trên nút Ký fee */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="space-y-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div className="col-span-2 sm:col-span-1 space-y-1 min-w-0">
               <label
                 htmlFor="my-fee-guest-name"
                 className="block text-xs font-semibold text-[#15342d]"
@@ -1292,7 +1292,7 @@ export function MyFeeSigningPanel({
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <label
                 htmlFor="my-fee-bdc-last4"
                 className="block text-xs font-semibold text-[#15342d]"
@@ -1313,7 +1313,7 @@ export function MyFeeSigningPanel({
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <label
                 htmlFor="my-fee-cart-number"
                 className="block text-xs font-semibold text-[#15342d]"

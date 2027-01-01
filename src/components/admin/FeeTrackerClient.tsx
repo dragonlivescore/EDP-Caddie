@@ -1280,60 +1280,62 @@ export function FeeTrackerClient({
       {/* TOP BAR: Period switcher + Lock status + Export Excel */}
       <section className="bg-white rounded-2xl border border-[#dce9e1] p-4 sm:p-5 shadow-2xs space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleSwitchPeriod(shiftFeePeriodKey(periodCode, -1))}
-              disabled={loadingPeriod}
-              className="w-9 h-9 rounded-xl border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] flex items-center justify-center disabled:opacity-50"
-              aria-label="Kỳ trước"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-nowrap w-full sm:w-auto min-w-0">
+              <button
+                type="button"
+                onClick={() => handleSwitchPeriod(shiftFeePeriodKey(periodCode, -1))}
+                disabled={loadingPeriod}
+                className="w-9 h-9 shrink-0 rounded-xl border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] flex items-center justify-center disabled:opacity-50 cursor-pointer"
+                aria-label="Kỳ trước"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
 
-            <div className="px-3.5 py-1.5 rounded-xl bg-[#f0f7f2] border border-[#cfe5d8]">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-bold text-[#15342d]">
-                  Kỳ {overview.periodLabel}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                    isLocked
-                      ? "bg-rose-100 text-rose-800"
-                      : "bg-[#e3f5ea] text-[#08634e]"
-                  }`}
-                >
-                  {isLocked ? (
-                    <>
-                      <Lock className="w-3 h-3" /> Đã khóa chốt
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3 h-3" /> Đang mở
-                    </>
-                  )}
-                </span>
+              <div className="min-w-0 flex-1 sm:flex-initial px-2.5 sm:px-3.5 py-1.5 rounded-xl bg-[#f0f7f2] border border-[#cfe5d8]">
+                <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 flex-wrap">
+                  <span className="text-xs sm:text-sm font-bold text-[#15342d] whitespace-nowrap">
+                    Kỳ {overview.periodLabel}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
+                      isLocked
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-[#e3f5ea] text-[#08634e]"
+                    }`}
+                  >
+                    {isLocked ? (
+                      <>
+                        <Lock className="w-3 h-3" /> Đã khóa chốt
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" /> Đang mở
+                      </>
+                    )}
+                  </span>
+                </div>
+                <p className="text-[11px] font-mono text-[#536d64] mt-0.5 truncate">
+                  {overview.rangeLabel}
+                </p>
               </div>
-              <p className="text-[11px] font-mono text-[#536d64] mt-0.5">
-                {overview.rangeLabel}
-              </p>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => handleSwitchPeriod(shiftFeePeriodKey(periodCode, 1))}
-              disabled={loadingPeriod}
-              className="w-9 h-9 rounded-xl border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] flex items-center justify-center disabled:opacity-50"
-              aria-label="Kỳ kế tiếp"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchPeriod(shiftFeePeriodKey(periodCode, 1))}
+                disabled={loadingPeriod}
+                className="w-9 h-9 shrink-0 rounded-xl border border-[#cfe5d8] bg-[#f7fbf8] text-[#15342d] hover:bg-[#eaf4ee] flex items-center justify-center disabled:opacity-50 cursor-pointer"
+                aria-label="Kỳ kế tiếp"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
 
             {periodCode !== initialOverview.periodCode && (
               <button
                 type="button"
                 onClick={() => handleSwitchPeriod(initialOverview.periodCode)}
-                className="text-xs font-semibold text-[#08634e] px-2.5 py-1.5 rounded-lg hover:bg-[#f0f7f2]"
+                className="text-xs font-semibold text-[#08634e] px-2.5 py-1.5 rounded-lg hover:bg-[#f0f7f2] cursor-pointer"
               >
                 Về kỳ hiện tại
               </button>
@@ -2039,8 +2041,8 @@ export function FeeTrackerClient({
             </div>
 
             {/* 3 ô thông tin khách / BDC / Số xe ngay trên nút Xác nhận ký */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="col-span-2 sm:col-span-1 space-y-1.5 min-w-0">
                 <label className="block text-xs font-semibold text-[#15342d]">
                   Tên khách
                 </label>
@@ -2054,7 +2056,7 @@ export function FeeTrackerClient({
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 min-w-0">
                 <label className="block text-xs font-semibold text-[#15342d]">
                   4 số cuối BDC
                 </label>
@@ -2071,7 +2073,7 @@ export function FeeTrackerClient({
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 min-w-0">
                 <label className="block text-xs font-semibold text-[#15342d]">
                   Số xe
                 </label>
@@ -2227,41 +2229,47 @@ export function FeeTrackerClient({
         {/* Sub-view tabs + Search + Team Filter */}
         <div className="p-4 border-b border-[#e8f0eb] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#f0f7f2] border border-[#dce9e1]">
+            <div className="flex sm:inline-flex flex-nowrap items-center gap-0.5 sm:gap-1 p-1 rounded-xl bg-[#f0f7f2] border border-[#dce9e1] w-full sm:w-auto max-w-full overflow-x-auto">
               <button
                 type="button"
                 onClick={() => setSubView("entries")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
                   subView === "entries"
                     ? "bg-white text-[#08634e] shadow-2xs"
                     : "text-[#536d64] hover:text-[#15342d]"
                 }`}
               >
-                Nhật ký lượt ký ({filteredEntries.length})
+                <span className="sm:hidden">Nhật ký</span>
+                <span className="hidden sm:inline">Nhật ký lượt ký</span>
+                <span className="tabular-nums">({filteredEntries.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSubView("summary")}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
                   subView === "summary"
                     ? "bg-white text-[#08634e] shadow-2xs"
                     : "text-[#536d64] hover:text-[#15342d]"
                 }`}
               >
-                Tổng hợp theo CD ({filteredSummary.length})
+                <span className="sm:hidden">Theo CD</span>
+                <span className="hidden sm:inline">Tổng hợp theo CD</span>
+                <span className="tabular-nums">({filteredSummary.length})</span>
               </button>
               {canViewLeaderboard && (
                 <button
                   type="button"
                   onClick={() => setSubView("ranking")}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
                     subView === "ranking"
                       ? "bg-white text-[#b45309] shadow-2xs"
                       : "text-[#536d64] hover:text-[#15342d]"
                   }`}
                 >
-                  <Trophy className="w-3.5 h-3.5" />
-                  Xếp hạng Fee ({filteredRanking.length})
+                  <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                  <span className="sm:hidden">Xếp hạng</span>
+                  <span className="hidden sm:inline">Xếp hạng Fee</span>
+                  <span className="tabular-nums">({filteredRanking.length})</span>
                 </button>
               )}
             </div>

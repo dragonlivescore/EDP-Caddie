@@ -374,8 +374,8 @@ export function FeeEditModal({
         </div>
 
         {/* 4. Tên khách / 4 số cuối BDC / Số xe */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="space-y-1">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="col-span-2 sm:col-span-1 space-y-1 min-w-0">
             <label
               htmlFor="edit-fee-guest-name"
               className="block text-xs font-semibold text-[#15342d]"
@@ -393,7 +393,7 @@ export function FeeEditModal({
             />
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <label
               htmlFor="edit-fee-bdc"
               className="block text-xs font-semibold text-[#15342d]"
@@ -414,7 +414,7 @@ export function FeeEditModal({
             />
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <label
               htmlFor="edit-fee-cart"
               className="block text-xs font-semibold text-[#15342d]"
